@@ -3,9 +3,10 @@
 Wrist-worn seizure detection on the Seeed Studio XIAO nRF52840 Sense
 (ECE-GY 6483 Embedded Challenge, Fall 2026). Educational prototype, not a medical device.
 
-This repository is the team's shared PlatformIO project. It currently contains
-**Task A: IMU data acquisition**. Detection (Task B) and alerts/BLE (Task C) build on
-the interface in [docs/INTERFACE.md](docs/INTERFACE.md).
+This repository is the team's shared PlatformIO project. **Task A: IMU data
+acquisition** provides the interface in [docs/INTERFACE.md](docs/INTERFACE.md).
+The **Task B detection draft** and its outputs for Task C are documented in
+[docs/PART_B.md](docs/PART_B.md).
 
 ## What Task A does
 
