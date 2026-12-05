@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#071823">
+  <meta name="description" content="SynapSense Project">
+  <title>SynapSense | Monitor</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #071823; --panel: #102431; --panel-soft: #122b38; --line: #244250;
+      --text: #f3f9fb; --muted: #9cb3bd; --mint: #67e3c6; --red: #ff8c98;
+      --amber: #ffc888; --radius: 22px;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; color: var(--text); background: radial-gradient(ellipse 70% 35% at 60% -5%, #153d45 0%, transparent 70%), var(--bg); }
+    button { font: inherit; cursor: pointer; }
+    button:disabled { opacity: .42; cursor: not-allowed; }
+    button:focus-visible, summary:focus-visible { outline: 3px solid #eecb83; outline-offset: 3px; }
+    .app { max-width: 780px; margin: 0 auto; padding: 26px 20px 50px; }
+    .header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 32px; }
+    .identity { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .brand { font-size: 23px; font-weight: 800; line-height: 1.15; letter-spacing: -.85px; }
+    .tagline { color: var(--muted); font-size: 11px; margin-top: 4px; letter-spacing: .5px; }
+    .connection-pill { display: inline-flex; align-items: center; gap: 7px; border: 1px solid #35515b; border-radius: 999px; padding: 8px 11px; background: #122936; color: #b2c5ce; white-space: nowrap; font-size: 12px; font-weight: 650; }
+    .connection-pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #8297a1; }
+    .connection-pill.online { color: #adf4df; border-color: #327b73; }
+    .connection-pill.online::before { background: var(--mint); }
+    .connection-pill.demo { color: #ffd49c; border-color: #816243; }
+    .connection-pill.demo::before { background: var(--amber); }
+    .headline { margin-bottom: 21px; }
+    .headline h1 { font-size: clamp(25px, 4.5vw, 34px); letter-spacing: -1.25px; line-height: 1.14; margin: 0 0 8px; }
+    .headline p { color: var(--muted); font-size: 14px; line-height: 1.5; margin: 0; }
+    .card { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+    .monitor-card { padding: 30px 30px 25px; border-color: #2c595b; background: radial-gradient(ellipse 80% 80% at 100% 0%, #174f4d66, transparent 75%), var(--panel); transition: border-color .18s, background .18s; }
+    .monitor-card.alert, .monitor-card.demo { border-color: #a45563; background: radial-gradient(ellipse 85% 85% at 100% 0%, #6b314066, transparent 75%), var(--panel); }
+    .monitor-card.candidate, .monitor-card.fault { border-color: #8a6b49; }
+    .eyebrow { color: #a5bec6; font-size: 11px; letter-spacing: 1.55px; font-weight: 800; text-transform: uppercase; }
+    .status { margin: 24px 0 29px; }
+    .status-title { font-size: clamp(25px, 4.5vw, 34px); font-weight: 790; letter-spacing: -1px; line-height: 1.12; }
+    .status-text { font-size: 13px; line-height: 1.6; color: #adc2cc; margin-top: 8px; max-width: 480px; }
+    .actions { border-top: 1px solid #2b4b59; padding-top: 22px; display: flex; gap: 10px; flex-wrap: wrap; }
+    .button { min-height: 44px; padding: 11px 16px; border: 1px solid #365465; border-radius: 12px; color: #dcecf0; font-size: 13px; font-weight: 740; background: #193443; }
+    .button:active:not(:disabled) { transform: translateY(1px); }
+    .button.primary { color: #073034; background: var(--mint); border-color: var(--mint); }
+    .button.primary:hover:not(:disabled) { background: #96f1db; }
+    .button.secondary { background: transparent; }
+    .button.subtle { background: transparent; border-color: transparent; color: #b7c8d0; }
+    .notice { margin-top: 17px; border-radius: 11px; background: #202e32; border: 1px solid #766347; padding: 11px 13px; color: #f1d5ac; font-size: 12px; line-height: 1.5; }
+    .notice[hidden] { display: none; }
+    .summary { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }
+    .summary-cell { background: #0f2532; border: 1px solid var(--line); border-radius: 15px; padding: 17px 19px; }
+    .summary-label { color: var(--muted); font-size: 12px; margin-bottom: 7px; }
+    .summary-value { font-weight: 730; font-size: 18px; letter-spacing: -.45px; overflow-wrap: anywhere; }
+    .history { margin-top: 28px; padding: 22px; }
+    .history-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 17px; }
+    .history h2 { font-size: 17px; letter-spacing: -.3px; margin: 0; }
+    .history-count { color: var(--muted); font-size: 12px; }
+    .events { display: grid; gap: 10px; }
+    .empty { padding: 32px 10px; text-align: center; background: #0d202d; border: 1px dashed #375260; border-radius: 13px; color: var(--muted); font-size: 13px; }
+    .event { border: 1px solid #2b4655; background: var(--panel-soft); border-left: 3px solid var(--red); border-radius: 12px; padding: 13px 15px; }
+    .event.test { border-left-color: var(--amber); }
+    .event-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .event-title { font-size: 13px; font-weight: 750; }
+    .event-chip { padding: 4px 7px; font-size: 10px; font-weight: 760; border-radius: 5px; white-space: nowrap; color: #ffbdc7; background: #492d38; }
+    .event.test .event-chip { color: #ffd49f; background: #45392c; }
+    .event-sub { margin-top: 7px; font-size: 12px; color: #a5bac5; line-height: 1.5; }
+    .history-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 17px; }
+    .history-actions .button { min-height: 36px; padding: 7px 11px; font-size: 11px; }
+    .footer { margin: 22px auto 0; text-align: center; color: #8da6b1; font-size: 11px; line-height: 1.65; max-width: 600px; }
+    .toast { display: none; position: fixed; z-index: 10; bottom: max(18px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); width: min(550px, calc(100vw - 28px)); padding: 16px; border-radius: 16px; background: #482630; border: 1px solid #ed8999; box-shadow: 0 14px 45px #0009; }
+    .toast.show { display: flex; gap: 13px; align-items: flex-start; }
+    .toast strong { display: block; font-size: 14px; margin-bottom: 4px; }
+    .toast p { margin: 0; font-size: 12px; line-height: 1.5; color: #ffd8df; }
+    .toast button { margin-left: auto; flex: none; border: 0; border-radius: 8px; width: 30px; height: 30px; background: #613845; color: white; font-weight: 700; }
+    @media(max-width:600px) {
+      .app { padding: 19px 15px 37px; }
+      .header { margin-bottom: 27px; }
+      .brand { font-size: 20px; }
+      .tagline { font-size: 10px; }
+      .connection-pill { font-size: 11px; padding: 7px 9px; }
+      .monitor-card { padding: 23px 19px 20px; }
+      .status { margin: 20px 0 24px; }
+      .status-text { font-size: 12px; }
+      .actions .primary { flex: 1 1 160px; }
+      .actions .secondary, .actions .subtle { flex: 1 1 auto; }
+      .summary-cell { padding: 14px 15px; }
+      .summary-value { font-size: 17px; }
+      .history { padding: 18px 16px; }
+    }
+    @media(max-width:360px) {
+      .brand { font-size: 18px; }
+      .tagline { font-size: 9px; }
+      .identity { gap: 8px; }
+      .connection-pill { font-size: 10px; }
+      .status-title { font-size: 24px; }
+    }
+    @media(prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <header class="header">
+      <div class="identity">
+        <div><div class="brand">SynapSense<span style="color:var(--mint)">.</span></div><div class="tagline">Wearable monitoring</div></div>
+      </div>
+      <div class="connection-pill" id="connectionPill" aria-live="polite"><span id="connectionPillText">Disconnected</span></div>
+    </header>
+
+    <section class="card monitor-card" id="statusPanel" aria-labelledby="statusHeading">
+      <div class="eyebrow">Current status</div>
+      <div class="status">
+
+        <div>
+          <div class="status-title" id="statusHeading" role="status" aria-live="polite">Disconnected</div>
+          <div class="status-text" id="stateDescription">Connect to your wearable to receive live updates</div>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="button primary" type="button" id="connectBtn">Connect wearable</button>
+        <button class="button secondary" type="button" id="disconnectBtn" disabled>Disconnect</button>
+        <button class="button subtle" type="button" id="demoBtn">Try demo alert</button>
+        <button class="button secondary" type="button" id="soundBtn" aria-pressed="false">Enable sound</button>
+      </div>
+      <div class="notice" id="notice" role="status" hidden></div>
+    </section>
+
+    <div class="summary" aria-label="Connection summary">
+      <div class="summary-cell"><div class="summary-label">Device</div><div class="summary-value" id="deviceMetric">Offline</div></div>
+      <div class="summary-cell"><div class="summary-label">Events this session</div><div class="summary-value" id="countMetric">0</div></div>
+    </div>
+
+    <section class="card history" aria-labelledby="historyTitle">
+      <div class="history-header"><h2 id="historyTitle">Event history</h2><span class="history-count" id="historyCount">0 events</span></div>
+      <div class="events" id="eventsList"><div class="empty">No events yet.</div></div>
+      <div class="history-actions">
+        <button class="button secondary" id="exportBtn" type="button" disabled>Export CSV</button>
+        <button class="button secondary" id="clearBtn" type="button" disabled>Clear history</button>
+      </div>
+    </section>
+    <footer class="footer">ECE-GY-6483 Real Time Embedded System Group Project by GROUP 14 (Hongrui Zhuang, Aditya Gupta, Tianqi Zhen)</footer>
+  </main>
+
+  <div class="toast" id="alertToast" role="alert" aria-live="assertive">
+    <svg viewBox="0 0 24 24" width="25" height="25" fill="none" style="flex:none;color:#ffacba" aria-hidden="true"><path d="m12 3 10 18H2L12 3Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 9v5m0 3v.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    <div><strong id="toastTitle">Suspected motion event</strong><p id="toastText">An event was received from the wearable.</p></div>
+    <button type="button" id="dismissBtn" aria-label="Dismiss alert">×</button>
+  </div>
+
+  <script>
+    'use strict';
+
+    const SERVICE_UUID = 'c6b1d0e0-3c2a-4b7f-92bc-4a5f35d60a11';
+    const NOTIFY_UUID = 'c6b1d0e1-3c2a-4b7f-92bc-4a5f35d60a11';
+    const NAME_PREFIX = 'SynapSense';
+    const $ = id => document.getElementById(id);
+    let device = null, notifyChar = null, connected = false, busy = false;
+    let deviceState = 'disconnected', demoSession = false;
+    const history = [], seenPackets = new Set(), maxHistory = 100;
+    const stateMap = { 0:'monitoring', 1:'candidate', 2:'alert', 3:'cooldown', 4:'fault' };
+    const descriptions = {
+      disconnected: ['Disconnected','Connect to your wearable to receive live updates'],
+      connected: ['Connected','Bluetooth connected'],
+      monitoring: ['Monitoring','No suspected motion event reported'],
+      candidate: ['Checking movement','The wearable is evaluating a motion pattern'],
+      alert: ['Motion alert','A suspected seizure-related motion pattern was reported'],
+      cooldown: ['Cooldown','The wearable is preventing duplicate alerts'],
+      fault: ['Device issue','Check your wearable device'],
+      demo: ['Demo alert','This is test']
+    };
+    const timestamp = () => new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'});
+    function log(message) { console.info('[SynapSense ' + timestamp() + '] ' + message); }
+    function notice(message) { $('notice').textContent = message; $('notice').hidden = !message; }
+    function setState(next) {
+      deviceState = next;
+      const [label, desc] = descriptions[next] || descriptions.connected;
+      $('statusHeading').textContent = label;
+      $('stateDescription').textContent = desc;
+      $('statusPanel').classList.toggle('alert',next === 'alert');
+      $('statusPanel').classList.toggle('demo',next === 'demo');
+      $('statusPanel').classList.toggle('candidate',next === 'candidate');
+      $('statusPanel').classList.toggle('fault',next === 'fault');
+    }
+    function updateUI() {
+      const support = !!navigator.bluetooth && window.isSecureContext;
+      $('connectBtn').disabled = !support || connected || busy;
+      $('connectBtn').textContent = busy ? 'Connecting…' : 'Connect wearable';
+      $('disconnectBtn').disabled = !connected || busy;
+      $('deviceMetric').textContent = connected ? (device && device.name || 'Connected') : 'Offline';
+      $('countMetric').textContent = String(history.length);
+      $('historyCount').textContent = history.length + (history.length === 1 ? ' event' : ' events');
+      $('exportBtn').disabled = history.length === 0;
+      $('clearBtn').disabled = history.length === 0;
+      const pill = $('connectionPill');
+      pill.className = connected ? 'connection-pill online' : (demoSession ? 'connection-pill demo' : 'connection-pill');
+      $('connectionPillText').textContent = connected ? 'Connected' : (demoSession ? 'Demo mode' : 'Disconnected');
+    }
+    function checkBluetoothSupport() {
+      if (!window.isSecureContext) notice('Bluetooth connection requires HTTPS');
+      else if (!navigator.bluetooth) notice('This browser does not support Web Bluetooth');
+      else notice('');
+    }
+    let soundEnabled = false;
+    let audioContext = null;
+    let soundNodes = [];
+    let alarmBuffer = null;
+    let alarmLoadPromise = null;
+
+    function loadAlarmSound() {
+      if (!audioContext) return Promise.resolve(null);
+      if (alarmBuffer) return Promise.resolve(alarmBuffer);
+      if (alarmLoadPromise) return alarmLoadPromise;
+      alarmLoadPromise = (async () => {
+        const response = await fetch('alarm.mp3');
+        if (!response.ok) throw new Error('alarm.mp3 returned HTTP ' + response.status);
+        const bytes = await response.arrayBuffer();
+        alarmBuffer = await audioContext.decodeAudioData(bytes);
+        return alarmBuffer;
+      })().catch(error => {
+        log('Custom alarm unavailable: ' + (error.message || error));
+        alarmLoadPromise = null;
+        return null;
+      });
+      return alarmLoadPromise;
+    }
+
+    function updateSoundButton() {
+      const btn = $('soundBtn');
+      const audioAvailable = !!(window.AudioContext || window.webkitAudioContext);
+      btn.disabled = !audioAvailable;
+      btn.textContent = !audioAvailable ? 'Sound unavailable' : (soundEnabled ? 'Mute sound' : 'Enable sound');
+      btn.setAttribute('aria-pressed', String(soundEnabled));
+    }
+    function stopAlertSound() {
+      if (!audioContext) return;
+      const now = audioContext.currentTime;
+      soundNodes.splice(0).forEach(({osc,gain}) => {
+        try {
+          gain.gain.cancelScheduledValues(now);
+          gain.gain.setTargetAtTime(0, now, 0.01);
+          osc.stop(now + 0.08);
+        } catch (_) { /* oscillator may already be stopped */ }
+      });
+    }
+    function playTones(test) {
+      if (!audioContext) return;
+      stopAlertSound();
+      const start = audioContext.currentTime + 0.045;
+      // Short two-note TEST chime, longer alternating E-event alert.
+      const notes = test ? [659, 880] : [740, 880, 740, 880, 740, 880];
+      const step = test ? 0.30 : 0.36;
+      const duration = test ? 0.19 : 0.24;
+      notes.forEach((pitch, index) => {
+        const t = start + index * step;
+        const osc = audioContext.createOscillator();
+        const gain = audioContext.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(pitch, t);
+        gain.gain.setValueAtTime(0, t);
+        gain.gain.linearRampToValueAtTime(0.085, t + 0.025);
+        gain.gain.setValueAtTime(0.085, t + duration - 0.055);
+        gain.gain.linearRampToValueAtTime(0, t + duration);
+        osc.connect(gain);
+        gain.connect(audioContext.destination);
+        soundNodes.push({osc,gain});
+        osc.onended = () => {
+          soundNodes = soundNodes.filter(node => node.osc !== osc);
+          osc.disconnect(); gain.disconnect();
+        };
+        osc.start(t);
+        osc.stop(t + duration + 0.015);
+      });
+    }
+    function playCustomAlarm() {
+      if (!audioContext || !alarmBuffer) {
+        playTones(false);
+        return;
+      }
+      stopAlertSound();
+      const source = audioContext.createBufferSource();
+      const gain = audioContext.createGain();
+      source.buffer = alarmBuffer;
+      gain.gain.value = 0.50;
+      source.connect(gain);
+      gain.connect(audioContext.destination);
+      soundNodes.push({osc: source, gain}); // compatible with stopAlertSound()
+      source.onended = () => {
+        soundNodes = soundNodes.filter(node => node.osc !== source);
+        source.disconnect();
+        gain.disconnect();
+      };
+      source.start();
+      source.stop(audioContext.currentTime + Math.min(alarmBuffer.duration, 6));
+    }
+
+    async function toggleSound() {
+      if (soundEnabled) {
+        soundEnabled = false;
+        stopAlertSound();
+        updateSoundButton();
+        return;
+      }
+      const AudioClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioClass) { notice('Audio is not supported in this browser'); return; }
+      try {
+        if (!audioContext) audioContext = new AudioClass();
+        const resumePromise = audioContext.resume();
+        playTones(true); // audible confirmation chime
+        await resumePromise;
+        if (audioContext.state !== 'running') throw Error('Audio was blocked by the browser');
+        soundEnabled = true;
+        const loaded = await loadAlarmSound();
+        if (loaded) {
+            log('Custom alarm loaded successfully');
+            notice('');
+        } else {
+            notice('Could not load alarm.mp3. Using default alert sound.');
+        }
+      } catch (error) {
+        soundEnabled = false;
+        stopAlertSound();
+        log('Unable to enable audio: ' + (error.message || error));
+        notice('Unable to enable audio');
+      }
+      updateSoundButton();
+    }
+    function hideToast() {
+      $('alertToast').classList.remove('show');
+      stopAlertSound();
+      if (navigator.vibrate) { try { navigator.vibrate(0); } catch (_) {} }
+    }
+    function showToast(test, score) {
+      $('toastTitle').textContent = test ? 'Demo / test alert' : 'Suspected motion event';
+      $('toastText').textContent = test
+        ? 'This is test, No real seizure was detected'
+        : 'The wearable reported a matching motion pattern (rule score ' + score + '/100). Not a diagnosis';
+      $('alertToast').classList.add('show');
+      if (soundEnabled && audioContext && audioContext.state === 'running') {
+        if (test) playTones(true);
+        else playCustomAlarm();
+      }
+      if (!test && navigator.vibrate) {
+        try { navigator.vibrate([180,100,180]); } catch (_) { /* optional */ }
+      }
+    }
+    function appendEvent({test, sequence, uptime, score, raw}) {
+      history.unshift({test,sequence,uptime,score,raw,time:new Date()});
+      if (history.length > maxHistory) history.pop();
+      renderEvents(); updateUI(); showToast(test,score);
+    }
+    function renderEvents() {
+      const list = $('eventsList');
+      list.replaceChildren();
+      if (!history.length) {
+        const empty = document.createElement('div');
+        empty.className = 'empty'; empty.textContent = 'Empty';
+        list.append(empty); return;
+      }
+      history.forEach(ev => {
+        const card = document.createElement('article');
+        card.className = 'event' + (ev.test ? ' test' : '');
+        const head = document.createElement('div'); head.className = 'event-head';
+        const title = document.createElement('span'); title.className = 'event-title';
+        title.textContent = ev.test ? 'Simulated alert' : 'Suspected motion event';
+        const chip = document.createElement('span'); chip.className = 'event-chip';
+        chip.textContent = ev.test ? 'TEST' : 'DEVICE';
+        head.append(title,chip);
+        const details = document.createElement('div'); details.className = 'event-sub';
+        details.textContent = ev.time.toLocaleString() + ' · Rule score ' + ev.score + '/100';
+        card.append(head,details); list.append(card);
+      });
+    }
+    function parsePacket(raw) {
+      const parts = raw.trim().split(',');
+      const kind = parts[0];
+      if (kind === 'E' || kind === 'T') {
+        if (parts.length !== 4) throw Error('Invalid event field count');
+        const values = parts.slice(1).map(x => /^\d+$/.test(x) ? Number(x) : NaN);
+        const [sequence,uptime,score] = values;
+        if (!values.every(Number.isSafeInteger) || sequence < 0 || sequence > 999 || uptime > 4294967295 || score > 100) throw Error('Invalid event values');
+        const key = kind + ':' + sequence + ':' + uptime;
+        if (seenPackets.has(key)) return;
+        seenPackets.add(key);
+        if (seenPackets.size > 150) seenPackets.clear();
+        if (kind === 'E') setState('alert');
+        else if (!connected) setState('demo');
+        appendEvent({test:kind === 'T',sequence,uptime,score,raw});
+      } else if (kind === 'S') {
+        if (parts.length < 2 || parts.length > 3 || !/^\d+$/.test(parts[1])) throw Error('Invalid status fields');
+        const state = Number(parts[1]);
+        if (!(state in stateMap)) throw Error('Unrecognized status code');
+        if (parts.length === 3 && !/^\d+$/.test(parts[2])) throw Error('Invalid battery reading');
+        setState(stateMap[state]); updateUI();
+      } else throw Error('Unknown packet type');
+    }
+    function onCharacteristicChanged(event) {
+      const data = event.target.value;
+      const raw = new TextDecoder('utf-8').decode(data.buffer.slice(data.byteOffset,data.byteOffset + data.byteLength));
+      log('RX ' + raw);
+      try { parsePacket(raw); } catch(err) { log('Bad BLE packet: ' + err.message); }
+    }
+    function onDisconnected() {
+      log('Wearable disconnected');
+      connected = false; busy = false; notifyChar = null; demoSession = false;
+      setState('disconnected'); updateUI();
+    }
+    async function connect() {
+      if (busy || connected) return;
+      if (!navigator.bluetooth || !window.isSecureContext) { checkBluetoothSupport(); return; }
+      busy = true; notice(''); updateUI();
+      try {
+        // User action is required for the Bluetooth chooser on iOS Bluefy / Chrome.
+        device = await navigator.bluetooth.requestDevice({
+          filters:[{namePrefix:NAME_PREFIX}], optionalServices:[SERVICE_UUID]
+        });
+        device.addEventListener('gattserverdisconnected',onDisconnected);
+        const server = await device.gatt.connect();
+        const service = await server.getPrimaryService(SERVICE_UUID);
+        notifyChar = await service.getCharacteristic(NOTIFY_UUID);
+        notifyChar.addEventListener('characteristicvaluechanged',onCharacteristicChanged);
+        await notifyChar.startNotifications();
+        connected = true; demoSession = false;
+        setState('connected'); log('Subscribed to BLE notifications.');
+      } catch(err) {
+        log('Connection failed: ' + (err.message || String(err)));
+        if (device && device.gatt && device.gatt.connected) device.gatt.disconnect();
+        connected = false; notifyChar = null;
+        setState('disconnected');
+        // A canceled chooser should not leave an alarming error on the page.
+        if (err.name !== 'NotFoundError') notice('Could not connect, try again');
+      } finally { busy = false; updateUI(); }
+    }
+    function disconnect() {
+      if (device && device.gatt && device.gatt.connected) device.gatt.disconnect();
+      else onDisconnected();
+    }
+    function simulate() {
+      const sequence = Math.floor(Math.random() * 900) + 100;
+      demoSession = !connected;
+      if (!connected) setState('demo');
+      appendEvent({test:true,sequence,uptime:125400,score:84,raw:'LOCAL DEMO'});
+      log('Simulated local demo. No BLE event was received.');
+    }
+    function exportCsv() {
+      if (!history.length) return;
+      const quote = x => '"' + String(x).replace(/"/g,'""') + '"';
+      const rows = [['type','local_time','sequence','device_uptime_ms','rule_score','raw_packet'],
+        ...history.map(ev => [ev.test ? 'TEST':'DEVICE_EVENT',ev.time.toISOString(),ev.sequence,ev.uptime,ev.score,ev.raw])];
+      const csv = rows.map(row => row.map(quote).join(',')).join('\r\n');
+      const url = URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+      const a = document.createElement('a');
+      a.href = url; a.download = 'synapsense-events.csv';
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),500);
+    }
+    function clearHistory() { history.length = 0; seenPackets.clear(); renderEvents(); updateUI(); }
+    $('connectBtn').addEventListener('click',connect);
+    $('disconnectBtn').addEventListener('click',disconnect);
+    $('demoBtn').addEventListener('click',simulate);
+    $('soundBtn').addEventListener('click',toggleSound);
+    $('dismissBtn').addEventListener('click',hideToast);
+    $('exportBtn').addEventListener('click',exportCsv);
+    $('clearBtn').addEventListener('click',clearHistory);
+    checkBluetoothSupport(); updateUI(); updateSoundButton(); renderEvents();
+    log('Dashboard ready.');
+  </script>
+</body>
+</html>
