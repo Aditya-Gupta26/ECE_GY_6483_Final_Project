@@ -1,0 +1,55 @@
+// arduino_fake.h - control and inspection API for the Arduino / ArduinoBLE / console
+// fakes in this directory (used by tests_independent/alerts and tests_independent/glue).
+#pragma once
+#include <stdint.h>
+#include <string>
+#include <vector>
+
+class BLECharacteristic;
+class BLEService;
+
+namespace fake {
+
+// Arduino clock and pins.
+extern uint32_t millis_now;
+struct PinWrite { int pin; int value; uint32_t t_ms; };
+struct PinModeCall { int pin; int mode; };
+std::vector<PinWrite> &pin_writes();
+std::vector<PinModeCall> &pin_modes();
+
+// ArduinoBLE.
+struct BleWrite {
+    std::string value;     // bytes passed to writeValue (as text)
+    int length;            // length argument
+    bool delivered;        // a notification really went out: peer connected and subscribed
+    uint32_t t_ms;
+};
+struct Ble {
+    // scripted behaviour
+    int begin_result = 1;          // BLE.begin()
+    int advertise_result = 1;      // BLE.advertise()
+    bool connected = false;        // BLE.connected()
+    bool subscribed = false;       // characteristic.subscribed()
+    bool notify_fails = false;     // a delivered notification returns 0 (e.g. no buffer)
+    // recorded
+    long begin_calls = 0, advertise_calls = 0, poll_calls = 0;
+    std::string device_name, local_name;
+    std::vector<std::string> calls;                   // order of BLE calls
+    std::vector<BLEService *> services_added;
+    std::vector<BLECharacteristic *> characteristics; // every constructed characteristic
+    std::vector<std::string> service_uuids;           // every constructed service
+    std::vector<std::pair<std::string, std::string>> attached;   // (service uuid, characteristic uuid)
+    std::vector<BleWrite> writes;
+    std::string value;             // current characteristic value (what a GATT read returns)
+};
+Ble &ble();
+
+// console.h
+std::vector<std::string> &console_printf_lines();   // console_printf output (text as formatted)
+std::vector<std::string> &console_writes();         // console_write buffers
+extern bool console_listening;                      // return value of console_* calls
+
+// Serial (C smoke build only)
+extern std::string serial_input;
+
+}  // namespace fake

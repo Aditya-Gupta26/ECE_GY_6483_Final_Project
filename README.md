@@ -6,7 +6,8 @@ Wrist-worn seizure detection on the Seeed Studio XIAO nRF52840 Sense
 This repository is the team's shared PlatformIO project. **Task A: IMU data
 acquisition** provides the interface in [docs/INTERFACE.md](docs/INTERFACE.md).
 The **Task B detection draft** and its outputs for Task C are documented in
-[docs/PART_B.md](docs/PART_B.md).
+[docs/PART_B.md](docs/PART_B.md). **Task C** (LED + BLE alerts, phone dashboard) and how
+the three parts run together are in [docs/INTEGRATION.md](docs/INTEGRATION.md).
 
 ## What Task A does
 
@@ -116,10 +117,17 @@ real recordings for B.
   threshold of 70, but did not stay above it long enough to trigger.
 - `xiao_detect` reports one JSON status line per update over USB serial.
   See [the Task B interface](docs/PART_B.md) for the output fields.
-- Testing with live IMU data on the XIAO and integration with Task C's
-  webpage and BLE alerts are pending. The score measures how closely the
-  motion matches the current rules. The thresholds still need evaluation
-  with recorded wrist data.
+- The score measures how closely the motion matches the current rules. The
+  thresholds still need evaluation with recorded wrist data.
+
+### Integration status (branch `Integrations`)
+
+- A + B + C combined in `xiao_integrated` (and `xiao_integrated_rec`, which also
+  records); both build with no warnings in project files.
+- Independent tests for B, C and the glue (`tests_independent/`) found no bugs in B's or
+  C's code; one race in the glue was fixed. Open design questions for B and C are listed
+  in [docs/INTEGRATION.md](docs/INTEGRATION.md#open-issues-from-the-independent-tests-2026-12-05).
+- End-to-end test on the board (BLE to nRF Connect and the dashboard): pending.
 
 ## Layout
 
@@ -131,7 +139,10 @@ lib/imu_core/src/         hardware-independent code (also compiled into the host
 host_tests/               unit tests that run on a laptop: sh host_tests/run_tests.sh
 tools/                    recording checker, synthetic data generator, their tests
 data/synthetic/           synthetic recordings for B (illustrative, not clinical)
-docs/                     interface, bring-up test plan, recording protocol, PDF text
+docs/                     interface, bring-up test plan, recording protocol, PDF text,
+                          Part B, integration (A + B + C)
+web/                      phone dashboard (Web Bluetooth), Task C
+tests_independent/        independent test suite (fakes, simulator, protocol checks)
 ```
 
 ## Building
@@ -144,6 +155,10 @@ The first XIAO build downloads Seeed's platform (pinned to release 1.1.1).
 | `xiao` (default) | XIAO nRF52840 Sense | 52 Hz, CSV recorder |
 | `xiao_rec104` | XIAO | 104 Hz, for B's recording sessions |
 | `xiao_teleplot` | XIAO | 52 Hz, live plots in Teleplot (Recitation 6) |
+| `xiao_detect` | XIAO | A + B: live detector, one JSON line per second |
+| `xiao_c_smoke` | XIAO | C only: BLE smoke test, no IMU |
+| `xiao_integrated` | XIAO | **A + B + C**: detector, LED and BLE alerts |
+| `xiao_integrated_rec` | XIAO | A + B + C plus the CSV recorder (for testing) |
 | `disco` | B-L475E-IOT01A course board | same firmware on the course board |
 | `xiao_wdt`, `xiao_test_powercut`, `xiao_test_watchdog` | XIAO | bring-up tests 8 and 9 only |
 

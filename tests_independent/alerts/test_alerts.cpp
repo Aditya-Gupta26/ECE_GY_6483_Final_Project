@@ -1,0 +1,565 @@
+// test_alerts.cpp - independent tests for src/Alerts.cpp (Task C) on host fakes of
+// Arduino.h / ArduinoBLE.h / console.h (tests_independent/fakes/arduino).
+//
+//   test_alerts <scenario> [dump-file]
+//
+// Alerts.cpp keeps its state in file-static variables, so each scenario runs in its
+// own process. Expectations come from include/Alerts.h, the task brief (status every
+// 5 s and on change, 20-byte notifications, LED active low / 220 ms half period /
+// 6 s, BLE only when connected and subscribed, score <= 100) and the phone
+// dashboard's protocol (web/index.html): "S,<0-4>" and "<E|T>,<seq 0-999>,<uptime ms>,<score 0-100>".
+#include "Alerts.h"
+#include "ArduinoBLE.h"
+#include "arduino_fake.h"
+#include "check.h"
+
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <string>
+#include <vector>
+
+using fake::ble;
+using fake::millis_now;
+
+static const char *kServiceUuid = "c6b1d0e0-3c2a-4b7f-92bc-4a5f35d60a11";
+static const char *kNotifyUuid = "c6b1d0e1-3c2a-4b7f-92bc-4a5f35d60a11";
+
+static std::vector<std::string> delivered_from(size_t first_write)
+{
+    std::vector<std::string> out;
+    for (size_t i = first_write; i < ble().writes.size(); i++)
+        if (ble().writes[i].delivered) out.push_back(ble().writes[i].value);
+    return out;
+}
+
+static std::string join(const std::vector<std::string> &v)
+{
+    std::string s;
+    for (auto &x : v) s += (s.empty() ? "" : " | ") + x;
+    return "[" + s + "]";
+}
+
+// LED level as the user sees it: true = lit. Active LOW.
+static bool led_lit_at(uint32_t t_ms_rel, uint32_t base, bool *known)
+{
+    bool lit = false;
+    *known = false;
+    for (auto &w : fake::pin_writes()) {
+        if (w.pin != LED_BUILTIN) continue;
+        if ((int32_t)(w.t_ms - base) > (int32_t)t_ms_rel) break;
+        lit = (w.value == LOW);
+        *known = true;
+    }
+    return lit;
+}
+
+static void step_until(uint32_t end, uint32_t step)
+{
+    while ((int32_t)(end - millis_now) > 0) {
+        millis_now += step;
+        Alerts::update();
+    }
+}
+
+// Every value written to the characteristic must fit one default-MTU notification
+// (23 - 3 = 20 bytes) and be printable ASCII.
+static void check_all_writes_well_formed()
+{
+    SECTION("all writes: <= 20 printable bytes");
+    for (auto &w : ble().writes) {
+        CHECK_MSG(w.length >= 1 && w.length <= 20, w.value);
+        bool printable = true;
+        for (char c : w.value) printable = printable && c >= 0x20 && c < 0x7f;
+        CHECK_MSG(printable, w.value);
+    }
+}
+
+static std::string ev(char kind, unsigned seq, unsigned long up, unsigned score)
+{
+    return std::string(1, kind) + "," + std::to_string(seq) + "," + std::to_string(up) + "," + std::to_string(score);
+}
+
+// ------------------------------------------------------------------ scenarios
+static void sc_formats()
+{
+    SECTION("begin: LED, GATT layout, names, initial value");
+    ble().connected = true;
+    ble().subscribed = true;
+    millis_now = 100;
+    Alerts::begin();
+    bool mode_ok = false;
+    for (auto &m : fake::pin_modes()) mode_ok = mode_ok || (m.pin == LED_BUILTIN && m.mode == OUTPUT);
+    CHECK(mode_ok);
+    CHECK(!fake::pin_writes().empty());
+    if (!fake::pin_writes().empty()) {
+        CHECK_EQ(fake::pin_writes()[0].pin, LED_BUILTIN);
+        CHECK_EQ(fake::pin_writes()[0].value, HIGH);    // active LOW: HIGH = LED off
+    }
+    CHECK_EQ(ble().begin_calls, 1L);
+    CHECK_EQ(ble().advertise_calls, 1L);
+    CHECK_EQ(ble().local_name, std::string("SynapSense"));    // dashboard filters namePrefix 'SynapSense'
+    CHECK_EQ(ble().device_name, std::string("SynapSense"));
+    CHECK_EQ(ble().service_uuids.size(), (size_t)1);
+    CHECK_EQ(ble().characteristics.size(), (size_t)1);
+    if (ble().service_uuids.size() == 1) CHECK_EQ(ble().service_uuids[0], std::string(kServiceUuid));
+    if (ble().characteristics.size() == 1) {
+        BLECharacteristic *c = ble().characteristics[0];
+        CHECK_EQ(std::string(c->uuid_), std::string(kNotifyUuid));
+        CHECK(c->props_ & BLENotify);
+        CHECK(c->valueSize_ >= 20);
+        CHECK(!c->fixedLength_);                        // fixed length would pad short messages
+    }
+    CHECK_EQ(ble().attached.size(), (size_t)1);
+    if (ble().attached.size() == 1) {
+        CHECK_EQ(ble().attached[0].first, std::string(kServiceUuid));
+        CHECK_EQ(ble().attached[0].second, std::string(kNotifyUuid));
+    }
+    CHECK_EQ(ble().services_added.size(), (size_t)1);
+    // characteristic attached and service added before advertising starts
+    size_t i_add = 99, i_adv = 0;
+    for (size_t i = 0; i < ble().calls.size(); i++) {
+        if (ble().calls[i] == "addService") i_add = i;
+        if (ble().calls[i] == "advertise") i_adv = i;
+    }
+    CHECK(i_add < i_adv);
+    CHECK_EQ(ble().value, std::string("S,0"));
+    CHECK(Alerts::isConnected());
+
+    SECTION("status codes 0-4 on state change");
+    const Alerts::State order[] = {Alerts::State::Candidate, Alerts::State::Alert, Alerts::State::Cooldown,
+                                   Alerts::State::Fault, Alerts::State::Monitoring};
+    const char *codes[] = {"S,1", "S,2", "S,3", "S,4", "S,0"};
+    for (int k = 0; k < 5; k++) {
+        size_t w0 = ble().writes.size();
+        Alerts::setState(order[k]);
+        auto d = delivered_from(w0);
+        CHECK_EQ_MSG(d.size(), (size_t)1, join(d));
+        if (d.size() == 1) CHECK_EQ(d[0], std::string(codes[k]));
+    }
+    size_t w0 = ble().writes.size();
+    Alerts::setState(Alerts::State::Monitoring);   // unchanged: nothing sent
+    CHECK_EQ(ble().writes.size(), w0);
+
+    SECTION("suspected event: E,<seq>,<millis>,<score>");
+    millis_now = 12345;
+    w0 = ble().writes.size();
+    CHECK(Alerts::sendSuspectedEvent(82));
+    auto d = delivered_from(w0);
+    CHECK(!d.empty());
+    if (!d.empty()) CHECK_EQ(d.back(), std::string("E,1,12345,82"));
+    for (size_t k = 0; k + 1 < d.size(); k++) CHECK_EQ_MSG(d[k], std::string("S,2"), join(d));   // only an Alert status may precede it
+    w0 = ble().writes.size();
+    Alerts::setState(Alerts::State::Alert);         // state is now Alert: no change, nothing sent
+    CHECK_EQ(ble().writes.size(), w0);
+    bool logged = false;
+    for (auto &l : fake::console_printf_lines()) logged = logged || l.find("E,1,12345,82") != std::string::npos;
+    CHECK(logged);
+
+    SECTION("test event: T, shares the sequence counter, no state change");
+    millis_now = 20000;
+    w0 = ble().writes.size();
+    CHECK(Alerts::sendTestEvent(50));
+    d = delivered_from(w0);
+    CHECK_EQ_MSG(d.size(), (size_t)1, join(d));
+    if (d.size() == 1) CHECK_EQ(d[0], std::string("T,2,20000,50"));
+    w0 = ble().writes.size();
+    Alerts::setState(Alerts::State::Alert);
+    CHECK_EQ(ble().writes.size(), w0);
+    check_all_writes_well_formed();
+}
+
+// Sequence range, wrap, worst case length; also dumps every delivered message with the
+// interpretation the test intended (for the dashboard parity test).
+static void sc_sequence(const char *dump_path)
+{
+    ble().connected = true;
+    ble().subscribed = true;
+    millis_now = 0;
+    Alerts::begin();
+    std::ofstream dump;
+    if (dump_path) dump.open(dump_path);
+    auto dump_line = [&](const std::string &raw, const std::string &json_rest) {
+        if (dump_path) dump << "{\"raw\":\"" << raw << "\"," << json_rest << "}\n";
+    };
+
+    SECTION("status codes");
+    const Alerts::State st[] = {Alerts::State::Candidate, Alerts::State::Alert, Alerts::State::Cooldown,
+                                Alerts::State::Fault, Alerts::State::Monitoring};
+    const int code[] = {1, 2, 3, 4, 0};
+    for (int k = 0; k < 5; k++) {
+        size_t w0 = ble().writes.size();
+        Alerts::setState(st[k]);
+        auto d = delivered_from(w0);
+        CHECK_EQ(d.size(), (size_t)1);
+        if (d.size() == 1) dump_line(d[0], "\"type\":\"S\",\"state\":" + std::to_string(code[k]));
+    }
+
+    SECTION("sequence 1..999, wrap to 0, all fields, all scores, extreme uptimes");
+    const uint32_t uptimes[] = {0u, 1u, 9u, 10u, 99u, 100u, 999u, 1000u, 65535u, 65536u, 999999u,
+                                1000000000u, 2147483647u, 2147483648u, 4294967294u, 4294967295u};
+    const size_t n_up = sizeof uptimes / sizeof uptimes[0];
+    unsigned expected_seq = 0;
+    long bad = 0;
+    for (int k = 1; k <= 3000; k++) {   // 3000: every seq 0..999 occurs as both E and T
+        expected_seq = (expected_seq + 1) % 1000;
+        char kind = (k % 3 == 0) ? 'T' : 'E';
+        uint32_t up = (k % 7 == 0) ? uptimes[(k / 7) % n_up] : (uint32_t)(1000u + 37u * (uint32_t)k);
+        unsigned score_in = (unsigned)(k % 256);
+        if (expected_seq == 999) { up = 4294967295u; score_in = 255; }   // longest possible message
+        millis_now = up;
+        size_t w0 = ble().writes.size();
+        bool ok = (kind == 'E') ? Alerts::sendSuspectedEvent((uint8_t)score_in) : Alerts::sendTestEvent((uint8_t)score_in);
+        unsigned score = score_in > 100 ? 100 : score_in;
+        std::string want = ev(kind, expected_seq, up, score);
+        auto d = delivered_from(w0);
+        bool good = ok && !d.empty() && d.back() == want;
+        if (!good) {
+            bad++;
+            CHECK_MSG(good, "k=" + std::to_string(k) + " want " + want + " got " + join(d));
+        }
+        if (!d.empty()) {   // in delivery order: an optional "S,2" first, then the event
+            for (size_t j = 0; j + 1 < d.size(); j++) dump_line(d[j], "\"type\":\"S\",\"state\":2");
+            dump_line(d.back(), std::string("\"type\":\"") + kind + "\",\"seq\":" + std::to_string(expected_seq) +
+                                    ",\"uptime\":" + std::to_string(up) + ",\"score\":" + std::to_string(score));
+        }
+        if (expected_seq == 999) CHECK_EQ(want.size(), (size_t)20);   // worst case is exactly 20 bytes
+    }
+    CHECK_EQ(bad, 0L);
+    check_all_writes_well_formed();
+}
+
+static void sc_status()
+{
+    ble().connected = true;
+    ble().subscribed = true;
+    millis_now = 0;
+    Alerts::begin();
+    size_t w0 = ble().writes.size();
+    long polls0 = ble().poll_calls;
+
+    SECTION("periodic status every 5 s (10 ms loop)");
+    long updates = 0;
+    for (uint32_t t = 10; t <= 60000; t += 10) {
+        millis_now = t;
+        Alerts::update();
+        updates++;
+    }
+    std::vector<uint32_t> times;
+    for (size_t i = w0; i < ble().writes.size(); i++) {
+        CHECK_EQ(ble().writes[i].value, std::string("S,0"));
+        times.push_back(ble().writes[i].t_ms);
+    }
+    CHECK_EQ(times.size(), (size_t)12);
+    for (size_t i = 0; i < times.size(); i++) CHECK_EQ(times[i], (uint32_t)(5000 * (i + 1)));
+    CHECK_EQ(ble().poll_calls - polls0, updates);      // BLE serviced on every update()
+
+    SECTION("state change: immediate status; repeats of the same state: nothing extra");
+    w0 = ble().writes.size();
+    millis_now = 62345;
+    Alerts::setState(Alerts::State::Candidate);
+    CHECK_EQ(ble().writes.size(), w0 + 1);
+    if (ble().writes.size() == w0 + 1) {
+        CHECK_EQ(ble().writes.back().value, std::string("S,1"));
+        CHECK_EQ(ble().writes.back().t_ms, 62345u);
+    }
+    w0 = ble().writes.size();
+    for (uint32_t t = 62350; t <= 90000; t += 10) {
+        millis_now = t;
+        Alerts::update();
+        if (t % 1000 == 0) Alerts::setState(Alerts::State::Candidate);   // glue re-reports the same state each second
+    }
+    times.clear();
+    for (size_t i = w0; i < ble().writes.size(); i++) {
+        CHECK_EQ(ble().writes[i].value, std::string("S,1"));         // periodic status carries the current state
+        times.push_back(ble().writes[i].t_ms);
+    }
+    // 62350..90000 holds the periodic instants 65000, 70000, ..., 90000
+    CHECK_EQ(times.size(), (size_t)6);
+    for (size_t i = 1; i < times.size(); i++) CHECK_EQ(times[i] - times[i - 1], 5000u);
+
+    SECTION("irregular loop timing: interval 5000 <= dt < 5000 + longest pass");
+    w0 = ble().writes.size();
+    uint32_t lcg = 12345;
+    uint32_t maxstep = 0;
+    for (int k = 0; k < 20000; k++) {
+        lcg = lcg * 1103515245u + 12345u;
+        uint32_t step = 1 + (lcg >> 16) % 37;
+        if (step > maxstep) maxstep = step;
+        millis_now += step;
+        Alerts::update();
+    }
+    times.clear();
+    for (size_t i = w0; i < ble().writes.size(); i++) times.push_back(ble().writes[i].t_ms);
+    CHECK(times.size() > 50);
+    for (size_t i = 1; i < times.size(); i++) {
+        uint32_t dt = times[i] - times[i - 1];
+        CHECK_MSG(dt >= 5000 && dt < 5000 + maxstep, std::to_string(dt));
+    }
+
+    SECTION("periodic status across the 49.7-day millis() wrap");
+    millis_now = 4294967295u - 12000u;
+    Alerts::update();   // may or may not send; establishes a reference
+    w0 = ble().writes.size();
+    for (int k = 0; k < 3000; k++) { millis_now += 10; Alerts::update(); }   // 30 s, crosses the wrap
+    times.clear();
+    for (size_t i = w0; i < ble().writes.size(); i++) times.push_back(ble().writes[i].t_ms);
+    CHECK(times.size() >= 5 && times.size() <= 6);
+    for (size_t i = 1; i < times.size(); i++) CHECK_EQ(times[i] - times[i - 1], 5000u);
+    check_all_writes_well_formed();
+}
+
+static void sc_gating()
+{
+    ble().connected = false;
+    ble().subscribed = false;
+    millis_now = 50;
+    Alerts::begin();
+    const size_t after_begin = ble().writes.size();
+
+    SECTION("not connected, not subscribed: nothing written; LED still blinks");
+    CHECK(!Alerts::isConnected());
+    Alerts::setState(Alerts::State::Candidate);
+    millis_now = 1000;
+    CHECK(!Alerts::sendSuspectedEvent(90));
+    CHECK(!Alerts::sendTestEvent(90));
+    step_until(12000, 10);   // includes two periodic status instants
+    CHECK_EQ(ble().writes.size(), after_begin);
+    bool known = false;
+    CHECK(led_lit_at(100, 1000, &known));
+    CHECK(known);
+
+    SECTION("connected but not subscribed: nothing written");
+    ble().connected = true;
+    CHECK(Alerts::isConnected());
+    Alerts::setState(Alerts::State::Fault);
+    CHECK(!Alerts::sendSuspectedEvent(70));
+    step_until(24000, 10);
+    CHECK_EQ(ble().writes.size(), after_begin);
+    if (ble().value == "S,0")
+        chk::note("RISK: while no central is subscribed the characteristic value is never updated; a phone "
+                  "that READS it (e.g. nRF Connect 'read') sees \"" + ble().value + "\" although the state is Fault/Alert");
+
+    SECTION("subscribed but not connected: nothing written");
+    ble().connected = false;
+    ble().subscribed = true;
+    Alerts::setState(Alerts::State::Cooldown);
+    CHECK(!Alerts::sendTestEvent(10));
+    step_until(36000, 10);
+    CHECK_EQ(ble().writes.size(), after_begin);
+
+    SECTION("connected and subscribed: status, events and periodic status go out");
+    ble().connected = true;
+    size_t w0 = ble().writes.size();
+    Alerts::setState(Alerts::State::Monitoring);
+    millis_now = 36100;
+    CHECK(Alerts::sendTestEvent(10));
+    step_until(46000, 10);
+    auto d = delivered_from(w0);
+    CHECK(d.size() >= 3);
+    if (d.size() >= 2) {
+        CHECK_EQ(d[0], std::string("S,0"));
+        // sequence numbers were consumed by the undelivered events (the counter does not
+        // depend on delivery): 4 events were attempted before this one
+        CHECK_EQ(d[1], std::string("T,5,36100,10"));
+    }
+    for (size_t i = 2; i < d.size(); i++) CHECK_EQ(d[i], std::string("S,0"));
+
+    SECTION("notification refused by the stack: send reports false");
+    ble().notify_fails = true;
+    CHECK(!Alerts::sendSuspectedEvent(88));
+    ble().notify_fails = false;
+
+    SECTION("disconnect again: nothing more is written");
+    ble().connected = false;
+    w0 = ble().writes.size();
+    Alerts::setState(Alerts::State::Fault);
+    step_until(60000, 10);
+    CHECK_EQ(ble().writes.size(), w0);
+    check_all_writes_well_formed();
+}
+
+// Expected LED (lit = LOW) for an event at time 0: lit in [440k, 440k + 220) while < 6000.
+static bool expect_lit(uint32_t rel)
+{
+    if (rel >= 6000) return false;
+    return (rel / 220) % 2 == 0;
+}
+
+static void check_blink(uint32_t base, const char *what)
+{
+    long mism = 0;
+    for (uint32_t rel = 0; rel < 7000; rel++) {
+        bool known = false;
+        bool lit = led_lit_at(rel, base, &known);
+        if (lit != expect_lit(rel)) {
+            if (mism < 5) CHECK_MSG(lit == expect_lit(rel), std::string(what) + " rel=" + std::to_string(rel));
+            mism++;
+        }
+    }
+    CHECK_EQ_MSG(mism, 0L, what);
+}
+
+static void sc_led()
+{
+    ble().connected = true;
+    ble().subscribed = true;
+    millis_now = 1000;
+    Alerts::begin();
+
+    SECTION("blink: active low, 220 ms half period, 6 s, 1 ms updates");
+    millis_now = 2000;
+    Alerts::sendTestEvent(80);
+    Alerts::update();
+    step_until(9000, 1);
+    check_blink(2000, "1ms loop");
+    // pulses and redundant writes
+    int pulses = 0, prev = HIGH;
+    bool redundant = false;
+    uint32_t last_t = 0;
+    for (auto &w : fake::pin_writes()) {
+        if (w.pin != LED_BUILTIN || w.t_ms < 2000) continue;
+        if (w.value == prev) redundant = true;
+        if (w.value == LOW) pulses++;
+        prev = w.value;
+        last_t = w.t_ms;
+    }
+    CHECK_EQ(pulses, 14);          // 6000 ms / 440 ms = 13.6 -> on-phases start at 0, 440, ..., 5720
+    CHECK(!redundant);
+    CHECK_EQ(prev, HIGH);          // ends dark
+    CHECK_EQ(last_t, 7940u);       // last falling edge: 2000 + 5940
+
+    SECTION("blink with the integrated loop's 10 ms passes");
+    fake::pin_writes().clear();
+    millis_now = 20000;
+    Alerts::sendSuspectedEvent(90);
+    step_until(28000, 10);
+    pulses = 0;
+    for (auto &w : fake::pin_writes())
+        if (w.pin == LED_BUILTIN && w.value == LOW) pulses++;
+    CHECK_EQ(pulses, 14);
+    bool known = false;
+    CHECK(!led_lit_at(6010, 20000, &known));
+    CHECK(led_lit_at(15, 20000, &known));
+
+    SECTION("a second event restarts the 6 s pattern");
+    fake::pin_writes().clear();
+    millis_now = 30000;
+    Alerts::sendTestEvent(80);
+    step_until(33000, 1);
+    Alerts::sendTestEvent(81);
+    Alerts::update();
+    step_until(41000, 1);
+    check_blink(33000, "retrigger");
+
+    SECTION("blink across the millis() wrap");
+    fake::pin_writes().clear();
+    millis_now = 4294967295u - 2999u;
+    uint32_t base = millis_now;
+    Alerts::sendTestEvent(80);
+    Alerts::update();
+    step_until(base + 7000u, 1);
+    check_blink(base, "wrap");
+}
+
+static void sc_init_fail()
+{
+    ble().begin_result = 0;
+    ble().connected = true;     // even if the fake claims a peer, nothing may be sent
+    ble().subscribed = true;
+    millis_now = 10;
+    Alerts::begin();
+
+    SECTION("BLE.begin() fails: LED configured, BLE untouched afterwards");
+    bool mode_ok = false;
+    for (auto &m : fake::pin_modes()) mode_ok = mode_ok || (m.pin == LED_BUILTIN && m.mode == OUTPUT);
+    CHECK(mode_ok);
+    CHECK(!fake::pin_writes().empty() && fake::pin_writes()[0].value == HIGH);
+    CHECK_EQ(ble().advertise_calls, 0L);
+    CHECK(ble().services_added.empty());
+    CHECK(ble().writes.empty());
+    bool msg = false;
+    for (auto &l : fake::console_printf_lines()) msg = msg || l.find("fail") != std::string::npos;
+    CHECK(msg);
+    CHECK(!Alerts::isConnected());
+
+    SECTION("events and states after the failure");
+    Alerts::setState(Alerts::State::Fault);
+    millis_now = 100;
+    CHECK(!Alerts::sendSuspectedEvent(90));
+    Alerts::update();
+    step_until(12000, 1);
+    CHECK(ble().writes.empty());
+    CHECK_EQ(ble().poll_calls, 0L);
+    check_blink(100, "LED without BLE");
+}
+
+static void sc_adv_fail()
+{
+    ble().advertise_result = 0;
+    ble().connected = true;
+    ble().subscribed = true;
+    millis_now = 10;
+    Alerts::begin();
+    const size_t w_begin = ble().writes.size();
+
+    SECTION("advertise() fails: BLE treated as unavailable");
+    CHECK(!Alerts::isConnected());
+    bool msg = false;
+    for (auto &l : fake::console_printf_lines()) msg = msg || l.find("advertis") != std::string::npos;
+    CHECK(msg);
+    Alerts::setState(Alerts::State::Candidate);
+    millis_now = 200;
+    CHECK(!Alerts::sendSuspectedEvent(95));
+    Alerts::update();
+    step_until(12000, 1);
+    CHECK_EQ(ble().writes.size(), w_begin);
+    CHECK_EQ(ble().poll_calls, 0L);
+    CHECK_EQ(ble().advertise_calls, 1L);
+    chk::note("NOTE: after an advertising failure BLE stays off until reset (no retry)");
+    check_blink(200, "LED after advertising failure");
+}
+
+static void sc_clamp()
+{
+    ble().connected = true;
+    ble().subscribed = true;
+    millis_now = 5;
+    Alerts::begin();
+    SECTION("score clamped to 0..100 in E and T");
+    const unsigned scores[] = {0, 1, 50, 99, 100, 101, 150, 200, 254, 255};
+    unsigned seq = 0;
+    for (unsigned s : scores) {
+        for (char kind : {'E', 'T'}) {
+            seq++;
+            millis_now += 1000;
+            size_t w0 = ble().writes.size();
+            if (kind == 'E') Alerts::sendSuspectedEvent((uint8_t)s); else Alerts::sendTestEvent((uint8_t)s);
+            auto d = delivered_from(w0);
+            CHECK(!d.empty());
+            if (!d.empty()) CHECK_EQ(d.back(), ev(kind, seq, millis_now, s > 100 ? 100 : s));
+        }
+    }
+    check_all_writes_well_formed();
+}
+
+int main(int argc, char **argv)
+{
+    const std::string sc = argc > 1 ? argv[1] : "";
+    if (sc == "formats") sc_formats();
+    else if (sc == "sequence") sc_sequence(argc > 2 ? argv[2] : nullptr);
+    else if (sc == "status") sc_status();
+    else if (sc == "gating") sc_gating();
+    else if (sc == "led") sc_led();
+    else if (sc == "init_fail") sc_init_fail();
+    else if (sc == "adv_fail") sc_adv_fail();
+    else if (sc == "clamp") sc_clamp();
+    else if (sc == "--list") {
+        std::printf("formats sequence status gating led init_fail adv_fail clamp\n");
+        return 0;
+    } else {
+        std::printf("unknown scenario '%s'\n", sc.c_str());
+        return 2;
+    }
+    return chk::report(("alerts:" + sc).c_str());
+}

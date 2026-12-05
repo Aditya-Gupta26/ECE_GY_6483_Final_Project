@@ -68,6 +68,9 @@ Longest possible message: `E,999,4294967295,100`, exactly 20 bytes.
 
 Notifications are only sent while a phone is connected and subscribed; an event that
 happens with no phone connected still blinks the LED but is not stored for later.
+Without a subscriber the characteristic's value isn't updated either, so **reading** it
+(nRF Connect's "read" button) shows the `S,0` written at start-up, or the last message
+sent while subscribed, not the current state. Always enable notifications.
 
 ## The dashboard (`web/index.html`)
 
@@ -99,6 +102,23 @@ plays built-in tones.
 
 Keep the recordings from steps 3–9 in `data/recordings/` (see
 [RECORDING_PROTOCOL.md](RECORDING_PROTOCOL.md)) so B can tune the detector on them.
+
+## Open issues (from the independent tests, 2026-12-05)
+
+The independent suite (`tests_independent/`: detector, alerts, glue, dashboard protocol)
+found no outright bugs in B's or C's code. One race in the glue was fixed; the rest are
+design questions for their owners, to settle with real recordings.
+
+| # | Finding | Owner | Status |
+|---|---|---|---|
+| 1 | The glue read the clock *before* copying the window: a sample stored in between looked newer than "now", the window was judged stale, and the phone showed Fault with a healthy sensor | glue (`main_xiao.cpp`) | **Fixed**: the clock is read after the copy, as in B's `xiao_detect`. The `race` scenario in `tests_independent/glue/test_glue_e2e.cpp` fails on the old code |
+| 2 | The 2 s persistence is effectively under 1 s of vigorous motion (each score looks back 4 s): a 0.75 s burst alerts | B | open |
+| 3 | Intermittent shaking can give 2–3 events in one episode (cooldown re-arms quickly) | B | open |
+| 4 | Rhythmic motion at about 0.9–1.3 Hz never alerts (below the autocorrelation lag range) | B | open: clonic jerks can slow into this range |
+| 5 | Likely false alarms: vigorous tooth brushing, running with a big arm swing, whisking, shaking water off the hands | B | open: check with recordings (checklist step 9) |
+| 6 | Without a subscriber the BLE value isn't updated, so a read shows a stale `S,0` | C | open: documented above; demo with notifications on |
+| 7 | Shaking without wrist rotation tops out at score 65, below the Candidate threshold (70) | B | note |
+| 8 | Warm-up (first 4 s) is not shown on the phone; no retry if BLE advertising fails at start-up | C | note |
 
 ## Tests
 

@@ -13,7 +13,11 @@
 # Steps: imu_core unit/property tests (26/52/104 Hz builds, ASan+UBSan), compile-time ODR
 # guard, register map vs ST drivers, lsm6.cpp driver on a simulated register file, console.cpp,
 # imu_acquisition.cpp and recorder.cpp on fake Mbed RTOS objects, Python tools incl.
-# C-vs-Python differential tests. Exit status is non-zero if any step fails.
+# C-vs-Python differential tests; then (added for the A+B+C integration) the Task B detector
+# (unit tests, characterisation tables, data/synthetic replay), Task C Alerts.cpp on fake
+# Arduino/ArduinoBLE, main_xiao.cpp in the xiao_integrated configuration (with fakes, and end
+# to end with the real detector and Alerts), and the phone dashboard's packet parser (node)
+# against every message the firmware produced. Exit status is non-zero if any step fails.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
@@ -132,6 +136,66 @@ if $CXX $STRICT $SAN -I$CORE_SRC $T/py/diff_harness.cpp $CORE_SRC/*.cpp -o "$BUI
         --work "$BUILD/pywork" --recorder-out "$BUILD/recout"
     record "python tools" $?
 else record "python tools (harness build)" 1; fi
+
+# ---------------------------------------------------------------- 6. Task B detector
+DET_SRC="src/motion_detector.cpp $CORE_SRC/sample_checks.cpp $CORE_SRC/imu_sample.cpp"
+DET_INC="-I$T/common -I$T/detector -Iinclude -I$CORE_SRC"
+step "src/motion_detector.cpp: validity, score, state machine, wrap-around (ASan+UBSan)"
+if $CXX $STRICT $SAN $DET_INC $T/detector/test_detector.cpp $DET_SRC -o "$BUILD/test_detector"; then
+    "$BUILD/test_detector"; record "detector: unit tests" $?
+else record "detector unit tests (build)" 1; fi
+
+step "detector characterisation + data/synthetic replay (optimised build; tables also in \$BUILD/detector_characterisation.md)"
+if $CXX -std=c++14 -Wall -Wextra -Werror -O2 $DET_INC $T/detector/characterize.cpp $DET_SRC -o "$BUILD/characterize"; then
+    "$BUILD/characterize" data/synthetic/*.csv > "$BUILD/detector_characterisation.md"; rc=$?
+    cat "$BUILD/detector_characterisation.md"
+    record "detector: synthetic replay + documented must/must-not alert cases" $rc
+else record "detector characterisation (build)" 1; fi
+
+# ---------------------------------------------------------------- 7. Task C alerts
+ARD_INC="-I$T/fakes/arduino -I$T/common -Iinclude"
+step "src/Alerts.cpp on fake Arduino / ArduinoBLE / console (ASan+UBSan)"
+if $CXX $STRICT $SAN -DSYNAPSENSE_BLE=1 $ARD_INC $T/alerts/test_alerts.cpp src/Alerts.cpp \
+        $T/fakes/arduino/arduino_fake.cpp -o "$BUILD/test_alerts"; then
+    for sc in $("$BUILD/test_alerts" --list); do
+        if [ "$sc" = "sequence" ]; then "$BUILD/test_alerts" "$sc" "$BUILD/fw_messages.jsonl"
+        else "$BUILD/test_alerts" "$sc"; fi
+        record "alerts: $sc" $?
+    done
+else record "alerts (build)" 1; fi
+
+# ---------------------------------------------------------------- 8. integration glue
+GLUE_DEFS="-DIMU_ODR_HZ=52 -DSYNAPSENSE_RECORDER=0 -DSYNAPSENSE_WATCHDOG=1 -DSYNAPSENSE_DETECTION=1 -DSYNAPSENSE_BLE=1"
+GLUE_INC="-I$T/fakes/arduino -I$T/fakes -I$T/common -I$T/detector -Iinclude -I$CORE_SRC"
+step "src/main_xiao.cpp (xiao_integrated flags) with fake IMU / detector / Alerts (ASan+UBSan)"
+if $CXX $STRICT $SAN $GLUE_DEFS $GLUE_INC $T/glue/test_glue.cpp src/main_xiao.cpp \
+        $T/fakes/arduino/arduino_fake.cpp -o "$BUILD/test_glue"; then
+    for sc in $("$BUILD/test_glue" --list); do
+        "$BUILD/test_glue" "$sc"; record "glue: $sc" $?
+    done
+else record "glue (build)" 1; fi
+
+step "src/main_xiao.cpp + real detector + real Alerts, generated IMU stream (ASan+UBSan)"
+rm -f "$BUILD"/glue_json_*.txt
+if $CXX $STRICT $SAN $GLUE_DEFS $GLUE_INC $T/glue/test_glue_e2e.cpp src/main_xiao.cpp src/Alerts.cpp $DET_SRC \
+        $T/fakes/arduino/arduino_fake.cpp -o "$BUILD/test_glue_e2e"; then
+    for sc in $("$BUILD/test_glue_e2e" --list); do
+        "$BUILD/test_glue_e2e" "$sc" "$BUILD/glue_json_$sc.txt"; record "glue end-to-end: $sc" $?
+    done
+    python3 -I $T/glue/check_json.py "$BUILD"/glue_json_*.txt; record "glue: JSON status lines parse (python json)" $?
+else record "glue end-to-end (build)" 1; fi
+
+# ---------------------------------------------------------------- 9. phone dashboard protocol
+step "web/index.html parsePacket vs every firmware message (node)"
+if command -v node >/dev/null 2>&1; then
+    if [ -s "$BUILD/fw_messages.jsonl" ]; then
+        node $T/protocol/test_protocol.js "$ROOT" "$BUILD/fw_messages.jsonl"; record "protocol parity (dashboard)" $?
+    else
+        echo "  no firmware message dump (alerts: sequence failed to build or run)"; record "protocol parity (no message dump)" 1
+    fi
+else
+    echo "  node not found"; record "protocol parity (node not found)" 1
+fi
 
 printf '\n== summary (build dir: %s)%s\n' "$BUILD" "$RESULTS"
 if [ "$FAILED" = "0" ]; then echo "ALL INDEPENDENT TESTS PASSED"; else echo "SOME INDEPENDENT TESTS FAILED"; fi

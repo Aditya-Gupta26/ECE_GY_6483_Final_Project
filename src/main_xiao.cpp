@@ -126,8 +126,12 @@ void loop()
         lastDetectionMs = now;
         const auto count = imu_get_latest(s_window, imu::kWindowLen);
         const auto status = imu_get_status();
+        // Read the clock again AFTER the copy: a sample stored between the read above
+        // and the copy would otherwise look newer than "now", and the window would be
+        // judged stale (a false Fault on the phone). B's xiao_detect does the same.
+        const uint32_t windowNow = imu_now_ms();
         const auto result = s_detector.update(status.sensor_ok ? s_window : nullptr,
-                                               count, now);
+                                               count, windowNow);
 #if defined(SYNAPSENSE_BLE)
         if (!status.sensor_ok) {
             Alerts::setState(Alerts::State::Fault);
