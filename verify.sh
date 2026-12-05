@@ -2,8 +2,11 @@
 # Re-run every check that doesn't need a board:
 #   1. C++ unit tests for lib/imu_core (strict warnings + sanitizers)
 #   2. Python tests for the recording tools
-#   3. The independent test suite in tests_independent/ (if present)
-#   4. Build every PlatformIO environment and make sure none of OUR files has a warning
+#   3. Part B replay test: the detector on every file in data/synthetic/
+#   4. The independent test suite in tests_independent/ (if present)
+#   5. Build every PlatformIO environment and make sure none of OUR files has a warning
+#      (warnings inside the framework or downloaded libraries such as ArduinoBLE are
+#      not ours and are ignored)
 #
 #   sh verify.sh            # everything
 #   sh verify.sh quick      # skip the slow course-board (disco) build
@@ -30,6 +33,17 @@ else
     cat "$LOGDIR/tools.log"; fail=1
 fi
 
+step "Part B replay test (host_tests/test_motion_detector.cpp on data/synthetic)"
+if c++ -std=c++14 -Wall -Wextra -Werror -Iinclude -Ilib/imu_core/src \
+        host_tests/test_motion_detector.cpp src/motion_detector.cpp \
+        lib/imu_core/src/sample_checks.cpp lib/imu_core/src/imu_sample.cpp \
+        -o "$LOGDIR/motion-test" > "$LOGDIR/motion_test.log" 2>&1 &&
+   "$LOGDIR/motion-test" data/synthetic/*.csv >> "$LOGDIR/motion_test.log" 2>&1; then
+    sed 's|^data/synthetic/||' "$LOGDIR/motion_test.log"
+else
+    cat "$LOGDIR/motion_test.log"; fail=1
+fi
+
 if [ -f tests_independent/run_all.sh ]; then
     step "Independent test suite (tests_independent; fetches ST's register files)"
     if sh tests_independent/run_all.sh > "$LOGDIR/independent.log" 2>&1; then
@@ -44,11 +58,11 @@ for env in $ENVS; do
     if [ "${1:-}" = "quick" ] && [ "$env" = "disco" ]; then continue; fi
     step "build: $env"
     if "$PIO" run -e "$env" > "$LOGDIR/build_$env.log" 2>&1; then
-        ours=$(grep -E 'warning:|error:' "$LOGDIR/build_$env.log" | grep -v '/.platformio/packages/' | wc -l | tr -d ' ')
+        ours=$(grep -E 'warning:|error:' "$LOGDIR/build_$env.log" | grep -v '/.platformio/packages/' | grep -v 'libdeps/' | wc -l | tr -d ' ')
         grep -E 'RAM:|Flash:' "$LOGDIR/build_$env.log"
         if [ "$ours" != "0" ]; then
             echo "  $ours warning(s) in project files:"
-            grep -E 'warning:|error:' "$LOGDIR/build_$env.log" | grep -v '/.platformio/packages/'
+            grep -E 'warning:|error:' "$LOGDIR/build_$env.log" | grep -v '/.platformio/packages/' | grep -v 'libdeps/'
             fail=1
         else
             echo "  OK, no warnings in project files"
