@@ -13,6 +13,13 @@
 #include "board.h"
 #include "imu_acquisition.h"
 #include "recorder.h"
+#if defined(SYNAPSENSE_DETECTION)
+#include <cstdio>
+#include "console.h"
+#include "motion_detector.h"
+static synapsense::Detector s_detector;
+static ImuSample s_window[imu::kWindowLen];
+#endif
 
 using namespace std::chrono_literals;
 
@@ -67,5 +74,19 @@ void setup()
 
 void loop()
 {
+#if defined(SYNAPSENSE_DETECTION)
+    const auto count = imu_get_latest(s_window, imu::kWindowLen);
+    const auto status = imu_get_status();
+    const auto result = s_detector.update(status.sensor_ok ? s_window : nullptr,
+                                          count, imu_now_ms());
+    char line[96];
+    const int length = std::snprintf(
+        line, sizeof(line), "{\"newEvent\":%s,\"state\":\"%s\",\"score\":%u,\"valid\":%s}\n",
+        result.newEvent ? "true" : "false", synapsense::stateName(result.state),
+        result.score, result.valid ? "true" : "false");
+    if (length > 0 && static_cast<size_t>(length) < sizeof(line)) {
+        console_write(line, static_cast<size_t>(length));
+    }
+#endif
     rtos::ThisThread::sleep_for(1s);
 }

@@ -3,9 +3,10 @@
 Wrist-worn seizure detection on the Seeed Studio XIAO nRF52840 Sense
 (ECE-GY 6483 Embedded Challenge, Fall 2026). Educational prototype, not a medical device.
 
-This repository is the team's shared PlatformIO project. It currently contains
-**Task A: IMU data acquisition**. Detection (Task B) and alerts/BLE (Task C) build on
-the interface in [docs/INTERFACE.md](docs/INTERFACE.md).
+This repository is the team's shared PlatformIO project. **Task A: IMU data
+acquisition** provides the interface in [docs/INTERFACE.md](docs/INTERFACE.md).
+The **Task B detection draft** and its outputs for Task C are documented in
+[docs/PART_B.md](docs/PART_B.md).
 
 ## What Task A does
 
@@ -26,6 +27,38 @@ Ring buffer: last 10 s (520 samples, 8.3 KB)  →  B copies the latest 4 s every
 Health counters (ImuStatus)                   →  C reports faults separately from alerts
 Recorder thread (low priority)                →  CSV over USB for B's recordings
 ```
+
+
+## What Task B does
+
+Task B reads the latest 4 seconds of six-axis IMU data from Task A's ring
+buffer once per second. It looks for sustained, rhythmic wrist motion
+associated with a suspected event and provides the outputs Task C needs
+for the webpage and alerts.
+
+```text
+Task A ring buffer (52 Hz)
+    ↓ copy the latest 208 samples once per second
+Window quality check: enough samples, no gaps or clipping, fresh data
+    ↓
+Measure acceleration and rotation intensity
+Estimate how regularly the motion repeats using autocorrelation
+    ↓
+Update motion match score (0–100) and detection state
+    ↓
+Monitoring → Candidate → Alert → Cooldown
+    ↓
+Report newEvent, state, score, and valid to Task C
+```
+
+| Design choice | Why |
+|---|---|
+| Four-second window, updated every second | Captures several cycles of repetitive motion while keeping the status display responsive. |
+| Combine motion intensity and periodicity | A single strong movement can raise intensity, while sustained repetitive motion also produces a strong periodicity score. |
+| Require a match to persist before alerting | Brief repetitive activity can raise the score without triggering an event. |
+| Emit `newEvent` only when entering `Alert` | Task C gets one trigger per confirmed event, even while the state remains `Alert`. |
+| Wait for the score to fall during cooldown | Allows the detector to rearm after the motion subsides and avoids repeated alerts during one sustained episode. |
+| Report `valid` separately | Task C can display warm-up or a data-quality issue when the detector has no usable window. |
 
 | Design choice | Why | Course material |
 |---|---|---|
@@ -72,6 +105,21 @@ with zero missed samples; axis directions mapped; no clipping under hard shaking
 outage counted exactly; the watchdog resets a hung system and doesn't interfere with
 uploads, so it is now on in the XIAO builds; live Teleplot plots work. Not yet done:
 real recordings for B.
+
+### Task B status
+
+- Both PlatformIO environments, `xiao` and `xiao_detect`, build successfully.
+- The C++ detector passed all five synthetic CSV replay tests. The target
+  motion triggered once. Rest, walking, brushing, and clapping triggered
+  zero times.
+- The brushing sample briefly reached a score of 73, above the candidate
+  threshold of 70, but did not stay above it long enough to trigger.
+- `xiao_detect` reports one JSON status line per update over USB serial.
+  See [the Task B interface](docs/PART_B.md) for the output fields.
+- Testing with live IMU data on the XIAO and integration with Task C's
+  webpage and BLE alerts are pending. The score measures how closely the
+  motion matches the current rules. The thresholds still need evaluation
+  with recorded wrist data.
 
 ## Layout
 
