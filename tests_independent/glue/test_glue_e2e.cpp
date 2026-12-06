@@ -73,6 +73,8 @@ uint32_t imu_total_samples(void) { return 0; }
 // ---- board.h, sleep
 const char *board_reset_cause(void) { return "power-on"; }
 void board_watchdog_kick(void) {}
+void board_watchdog_kick_all(void) {}
+void board_watchdog_kick_loop(void) {}
 void board_console_init(void) {}
 void board_watchdog_start(uint32_t) {}
 void board_imu_power_on(void) {}
@@ -178,6 +180,26 @@ static void sc_episode(const char *json_out)
     uint32_t back = 0;
     for (auto &x : n) if (x.imu_ms > off * 1000 && x.v == "S,0" && !back) back = x.imu_ms;
     CHECK_MSG(back >= off * 1000 + 10000 && back < off * 1000 + 13000, "rearmed at " + std::to_string(back));
+    SECTION("episode: the event's 4 s window is saved and written out (# ev,<csv>)");
+    {
+        int headers = 0, rows = 0;
+        long first_t = -1, last_t = -1;
+        for (auto &l : fake::console_printf_lines()) {
+            if (l.rfind("event at t_ms=", 0) == 0) headers++;
+            if (l.rfind("ev,", 0) == 0) {
+                rows++;
+                long t = -1;
+                CHECK(std::sscanf(l.c_str(), "ev,%ld,", &t) == 1);
+                if (first_t < 0) first_t = t;
+                last_t = t;
+            }
+        }
+        CHECK_EQ(headers, 1);
+        CHECK_EQ(rows, (int)imu::kWindowLen);
+        // the window ends at the event and spans ~4 s
+        CHECK_MSG(last_t <= (long)ev_t && last_t > (long)ev_t - 250, "last " + std::to_string(last_t));
+        CHECK_MSG(last_t - first_t > 3800 && last_t - first_t < 4100, "span " + std::to_string(last_t - first_t));
+    }
     SECTION("episode: LED blinks after the event");
     int pulses = 0;
     uint32_t first_on = 0;

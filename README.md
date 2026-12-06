@@ -113,21 +113,30 @@ real recordings for B.
 - The C++ detector passed all five synthetic CSV replay tests. The target
   motion triggered once. Rest, walking, brushing, and clapping triggered
   zero times.
-- The brushing sample briefly reached a score of 73, above the candidate
-  threshold of 70, but did not stay above it long enough to trigger.
+- The brushing sample briefly reaches a score of 70 (73 before the revision
+  below), the candidate threshold, but not for long enough to trigger.
 - `xiao_detect` reports one JSON status line per update over USB serial.
   See [the Task B interface](docs/PART_B.md) for the output fields.
 - The score measures how closely the motion matches the current rules. The
   thresholds still need evaluation with recorded wrist data.
+- Revised on the `Integrations` branch (2026-12-05) after an independent
+  characterisation: real rhythm peaks only, sustained motion (3 s), one alert per
+  episode, clipping no longer a fault. See
+  [PART_B.md](docs/PART_B.md#revision-on-the-integrations-branch-2026-12-05).
 
 ### Integration status (branch `Integrations`)
 
 - A + B + C combined in `xiao_integrated` (and `xiao_integrated_rec`, which also
-  records); both build with no warnings in project files.
-- Independent tests for B, C and the glue (`tests_independent/`) found no bugs in B's or
-  C's code; one race in the glue was fixed. Open design questions for B and C are listed
-  in [docs/INTEGRATION.md](docs/INTEGRATION.md#open-issues-from-the-independent-tests-2026-12-05).
-- End-to-end test on the board (BLE to nRF Connect and the dashboard): pending.
+  records); all builds compile with no warnings in project files.
+- Independent tests for B, C and the glue (`tests_independent/`); what they found and
+  what was fixed or changed is listed in
+  [docs/INTEGRATION.md](docs/INTEGRATION.md#open-issues-from-the-independent-tests-2026-12-05).
+- Strengthened: two-channel watchdog (acquisition thread and main loop), BLE value
+  always current, events kept while no phone is subscribed, BLE start-up retried, the
+  event's 4 s window saved, uploads retried automatically with the watchdog on.
+- Verified on the XIAO (2026-12-05): 20 min at rest with BLE advertising, 0 missed
+  samples, no false alarm; the `xiao_hil` self-test (synthetic motion through the real
+  detector, LED, IMU power cut). Pending: BLE to a phone / the dashboard, real shaking.
 
 ## Layout
 
@@ -142,6 +151,8 @@ data/synthetic/           synthetic recordings for B (illustrative, not clinical
 docs/                     interface, bring-up test plan, recording protocol, PDF text,
                           Part B, integration (A + B + C)
 web/                      phone dashboard (Web Bluetooth), Task C
+tools/                    also: upload retry (dfu_upload_retry.py), BLE test from a Mac
+                          (ble_central.swift)
 tests_independent/        independent test suite (fakes, simulator, protocol checks)
 ```
 
@@ -159,12 +170,14 @@ The first XIAO build downloads Seeed's platform (pinned to release 1.1.1).
 | `xiao_c_smoke` | XIAO | C only: BLE smoke test, no IMU |
 | `xiao_integrated` | XIAO | **A + B + C**: detector, LED and BLE alerts |
 | `xiao_integrated_rec` | XIAO | A + B + C plus the CSV recorder (for testing) |
+| `xiao_hil` | XIAO | A + B + C hardware self-test, no shaking needed |
 | `disco` | B-L475E-IOT01A course board | same firmware on the course board |
 | `xiao_wdt`, `xiao_test_powercut`, `xiao_test_watchdog` | XIAO | bring-up tests 8 and 9 only |
 
 ```sh
 pio run -e xiao                      # build
-pio run -e xiao -t upload            # build and upload (board on USB)
+pio run -e xiao -t upload            # build and upload (board on USB; with the watchdog
+                                     # on, expect "Upload attempt 2 of 3": see docs/INTEGRATION.md)
 pio device monitor -e xiao           # watch the output
 pio device monitor -e xiao > rest.csv    # record to a file (Ctrl+C to stop; Recitation 1)
 python3 tools/check_recording.py rest.csv --rest

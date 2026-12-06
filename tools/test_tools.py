@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the recording tools.   Run:  python3 tools/test_tools.py
+"""Tests for the recording tools and the upload wrapper.   Run:  python3 tools/test_tools.py
 
 Pure Python 3 standard library (unittest).
 """
@@ -7,11 +7,13 @@ Pure Python 3 standard library (unittest).
 import contextlib
 import io
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 import check_recording  # noqa: E402
 import imu_csv  # noqa: E402
 import synth_imu  # noqa: E402
@@ -201,6 +203,47 @@ class Parsing(unittest.TestCase):
             self.assertEqual(code, 2)
         finally:
             os.unlink(name)
+
+
+
+class UploadRetry(unittest.TestCase):
+    """tools/dfu_upload_retry.py: retries an upload until "Device programmed." appears."""
+
+    def run_wrapper(self, fail_times):
+        # A stand-in for adafruit-nrfutil that fails `fail_times` times, then succeeds.
+        with tempfile.TemporaryDirectory() as d:
+            counter = os.path.join(d, "n")
+            fake = os.path.join(d, "fake_nrfutil.py")
+            with open(fake, "w") as f:
+                f.write(
+                    "import os, sys\n"
+                    f"p = {counter!r}\n"
+                    "n = int(open(p).read()) if os.path.exists(p) else 0\n"
+                    "open(p, 'w').write(str(n + 1))\n"
+                    f"if n < {fail_times}:\n"
+                    "    print('Failed to upgrade target. Error is: write failed: [Errno 6] Device not configured')\n"
+                    "else:\n"
+                    "    print('Activating new firmware')\n"
+                    "    print('Device programmed.')\n"
+                    "sys.exit(0)\n")   # like adafruit-nrfutil: status 0 even on failure
+            r = subprocess.run([sys.executable, os.path.join(HERE, "dfu_upload_retry.py"), d, "--",
+                                sys.executable, fake], capture_output=True, text=True, timeout=60)
+            calls = int(open(counter).read())
+        return r.returncode, r.stdout, calls
+
+    def test_first_attempt_works(self):
+        code, out, calls = self.run_wrapper(0)
+        self.assertEqual((code, calls), (0, 1))
+
+    def test_retries_after_a_cut_off_attempt(self):
+        code, out, calls = self.run_wrapper(1)
+        self.assertEqual((code, calls), (0, 2))
+        self.assertIn("Upload attempt 2 of 3", out)
+
+    def test_reports_failure_after_three_attempts(self):
+        code, out, calls = self.run_wrapper(5)
+        self.assertEqual((code, calls), (1, 3))
+        self.assertIn("UPLOAD FAILED", out)
 
 
 if __name__ == "__main__":

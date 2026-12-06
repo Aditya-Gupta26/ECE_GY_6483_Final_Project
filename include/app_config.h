@@ -36,3 +36,12 @@
 #ifndef SYNAPSENSE_TEST_STARVE
 #define SYNAPSENSE_TEST_STARVE 0
 #endif
+
+// Hardware self-test of the A+B+C firmware that needs no shaking (env xiao_hil,
+// docs/INTEGRATION.md): reports how long setup() takes; from 20 s to 35 s of IMU time
+// the detector gets a synthetic 3 Hz motion in place of the real axis values (real
+// timestamps, so the window checks stay real); the IMU's power is cut at 60 s and
+// restored at 62 s; the red LED's output is sampled and reported every second.
+#ifndef SYNAPSENSE_TEST_HIL
+#define SYNAPSENSE_TEST_HIL 0
+#endif

@@ -62,6 +62,10 @@ void board_watchdog_kick(void)
     if (s_watchdog_started) mbed::Watchdog::get_instance().kick();
 }
 
+// One-channel watchdog (IWDG); main_disco.cpp's loop only sleeps.
+void board_watchdog_kick_loop(void) {}
+void board_watchdog_kick_all(void) { board_watchdog_kick(); }
+
 const char *board_reset_cause(void)
 {
     static const char *cause = nullptr;

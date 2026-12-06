@@ -216,7 +216,9 @@ than `watchdog`, the board's bootloader probably cleared the reset reason: note 
 | 6 Clipping | 2026-11-30 | PASS | 0 clipped; peaks 5.4 g / 759 dps (~3x / 2.6x headroom); shaking at 4.7 Hz, 94–99.6% of energy below 10 Hz, <0.5% above 15 Hz |
 | 7 Teleplot | 2026-11-30 | PASS | six live traces; flat: az_mg ≈ 1021, gyro offsets visible (gy ≈ -1890, gz ≈ 2310 mdps); ~52.7 values/s per trace |
 | 8 Fault recovery | 2026-11-30 | PASS | ok=0 + stalls=1 at ~20.4 s, board kept running; recovered on attempt 3, data back at 23.0 s; gap 2,747 ms = exactly 142 missed counted; failed attempts take ~0.5 s each (I2C timeouts) |
-| 9a Watchdog running + upload | 2026-11-30 | PASS | 2 min with no reset; re-upload with the watchdog running worked (the bootloader keeps it fed) |
+| 9a Watchdog running + upload | 2026-11-30 | PASS, corrected 2026-12-05 | 2 min with no reset; re-upload with the watchdog running worked (the bootloader keeps it fed). **Correction:** measured again on 2026-12-05, the first upload attempt is always cut off ~7 s in (the bootloader doesn't feed the watchdog while erasing the flash); that watchdog reset stops the watchdog, so a second attempt works. PlatformIO printed SUCCESS either way, which hid this. The upload now retries automatically (`tools/dfu_upload_retry.py`, see docs/INTEGRATION.md) |
 | 9b Watchdog reset | 2026-11-30 | PASS | reset ~2 s after starvation began, reboot with reset_cause=watchdog and imu_ok=1, repeated every ~33 s |
 
 Watchdog switched on in the `xiao`, `xiao_rec104` and `xiao_teleplot` builds after 9a/9b.
+Since 2026-12-05 it has two channels, one fed by the acquisition thread and one by
+`loop()` (`include/board.h`); checked on the board with the `xiao_hil` self-test.

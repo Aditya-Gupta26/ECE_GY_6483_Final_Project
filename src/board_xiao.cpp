@@ -76,17 +76,29 @@ void board_watchdog_start(uint32_t timeout_ms)
                         | (WDT_CONFIG_HALT_Pause << WDT_CONFIG_HALT_Pos);   // pause under a debugger
         // timeout [s] = (CRV + 1) / 32768   (Product Specification, WDT chapter)
         NRF_WDT->CRV = (uint32_t)(((uint64_t)timeout_ms * 32768u) / 1000u) - 1u;
-        NRF_WDT->RREN = (WDT_RREN_RR0_Enabled << WDT_RREN_RR0_Pos);
+        // Two reload registers, one per channel: RR[0] the acquisition thread, RR[1]
+        // the main loop. The counter reloads only when both have been written (6.36.1).
+        NRF_WDT->RREN = (WDT_RREN_RR0_Enabled << WDT_RREN_RR0_Pos)
+                      | (WDT_RREN_RR1_Enabled << WDT_RREN_RR1_Pos);
         NRF_WDT->TASKS_START = 1;
     }
-    board_watchdog_kick();
+    board_watchdog_kick_all();
 }
 
-void board_watchdog_kick(void)
+// Write the reload value to register i if a watchdog is running with it enabled
+// (a watchdog left running by an older firmware may have only RR[0] enabled).
+static void wdt_reload(uint32_t i)
 {
-    // Kick whenever a watchdog is running, including one left running by a previous
-    // firmware across a soft reset. The reload value must be written to every enabled
-    // reload register (a previous firmware may have enabled more than RR[0]).
+    if (wdt_running() && (NRF_WDT->RREN & (1u << i))) NRF_WDT->RR[i] = WDT_RR_RR_Reload;
+}
+
+void board_watchdog_kick(void)      { wdt_reload(0); }
+void board_watchdog_kick_loop(void) { wdt_reload(1); }
+
+void board_watchdog_kick_all(void)
+{
+    // Every enabled reload register: start-up only, before the threads that own the
+    // channels are running (a previous firmware may have enabled other registers).
     if (!wdt_running()) return;
     const uint32_t enabled = NRF_WDT->RREN;
     for (uint32_t i = 0; i < 8; i++) {

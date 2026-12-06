@@ -20,11 +20,34 @@
 #include "console.h"
 #endif
 #if defined(SYNAPSENSE_DETECTION)
+#include <cmath>
 #include <cstdio>
+#include <cstring>
 #include "console.h"
+#include "imu_format.h"
 #include "motion_detector.h"
 static synapsense::Detector s_detector;
 static ImuSample s_window[imu::kWindowLen];
+
+// The brief (section 4, step 6): on a suspected event, "timestamp it, save a short
+// sensor-data window". The 4 s window that triggered the latest event is kept in RAM
+// and written to the console as comment lines ("# ev,<csv>"), which the recording
+// tools skip; with no computer listening, the writes return at once.
+static ImuSample s_event_window[imu::kWindowLen];
+static void save_event_window(const ImuSample *window, uint32_t count, unsigned score)
+{
+    std::memcpy(s_event_window, window, count * sizeof(ImuSample));
+    if (!console_printf("event at t_ms=%lu score=%u: %lu samples follow (ev," IMU_CSV_COLUMNS ")",
+                        (unsigned long)imu_now_ms(), score, (unsigned long)count)) {
+        return;
+    }
+    char line[64];
+    for (uint32_t i = 0; i < count; i++) {
+        const int length = imu_format_csv(line, sizeof line, &s_event_window[i]);
+        if (length <= 1) break;
+        if (!console_printf("ev,%.*s", length - 1, line)) break;   // without its newline
+    }
+}
 #endif
 
 using namespace std::chrono_literals;
@@ -42,9 +65,10 @@ static Alerts::State mapDetectorState(synapsense::State value)
 }
 #endif
 
-#if SYNAPSENSE_TEST_POWER_CUT
-// Test 8: cut the IMU's power at 20 s, restore it at 22 s. Timeout callbacks run in
-// interrupt context (Recitation 5); a single GPIO register write is fine there.
+#if SYNAPSENSE_TEST_POWER_CUT || SYNAPSENSE_TEST_HIL
+// Test 8: cut the IMU's power at 20 s, restore it at 22 s (the self-test: 60 s / 62 s).
+// Timeout callbacks run in interrupt context (Recitation 5); a single GPIO register
+// write is fine there.
 static mbed::Timeout s_cut;
 static mbed::Timeout s_restore;
 static void cut_power(void)     { board_imu_power_set(false); }
@@ -65,22 +89,89 @@ static void starve_task(void)
 }
 #endif
 
+#if SYNAPSENSE_TEST_HIL
+// Hardware self-test (env xiao_hil; see app_config.h and docs/INTEGRATION.md).
+static uint32_t s_boot_entry_ms, s_boot_imu_ms, s_boot_ble_ms, s_boot_end_ms;
+static uint32_t s_boot_resetreas, s_boot_wdt_crv;
+static bool s_boot_wdt_running;
+static uint32_t s_led_on_passes, s_led_passes, s_led_edges;
+static bool s_led_was_on;
+
+static void hil_sample_led(void)
+{
+    const bool on = ((NRF_P0->OUT >> 26) & 1u) == 0u;   // red LED on P0.26, active-low
+    if (on != s_led_was_on) s_led_edges++;
+    s_led_was_on = on;
+    if (on) s_led_on_passes++;
+    s_led_passes++;
+}
+
+// Replace the axis values of the samples stamped 20-35 s with a vigorous 3 Hz motion
+// (1.5 g and 300 dps peaks, on top of gravity). The timestamps stay real, so the
+// detector's freshness and gap checks still judge the real acquisition.
+static void hil_inject(ImuSample *w, uint32_t n)
+{
+    const float kTwoPi = 6.2831853f;
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t t = w[i].t_ms;
+        if (t < 20000u || t >= 35000u) continue;
+        const float phase = kTwoPi * 3.0f * static_cast<float>(t % 1000u) / 1000.0f;
+        w[i].acc[0]  = static_cast<int16_t>((1.0f + 1.5f * std::sin(phase)) / imu::kAccGPerLsb);
+        w[i].acc[1]  = static_cast<int16_t>(0.8f * std::sin(phase + 1.0f) / imu::kAccGPerLsb);
+        w[i].gyro[0] = static_cast<int16_t>(300.0f * std::sin(phase + 0.5f) / imu::kGyroDpsPerLsb);
+        w[i].gyro[2] = static_cast<int16_t>(200.0f * std::sin(phase + 2.0f) / imu::kGyroDpsPerLsb);
+    }
+}
+
+static void hil_report(void)
+{
+    static uint32_t reports = 0;
+    console_printf("hil t=%lu led_on=%lu/%lu led_edges=%lu", (unsigned long)imu_now_ms(),
+                   (unsigned long)s_led_on_passes, (unsigned long)s_led_passes,
+                   (unsigned long)s_led_edges);
+    s_led_on_passes = s_led_passes = s_led_edges = 0;
+    if (reports++ % 10u == 0u) {
+        console_printf("hil boot setup_entry_ms=%lu imu_start_done_ms=%lu ble_begin_done_ms=%lu "
+                       "setup_done_ms=%lu resetreas=0x%lx wdt_running_at_entry=%d wdt_crv=%lu",
+                       (unsigned long)s_boot_entry_ms, (unsigned long)s_boot_imu_ms,
+                       (unsigned long)s_boot_ble_ms, (unsigned long)s_boot_end_ms,
+                       (unsigned long)s_boot_resetreas, s_boot_wdt_running ? 1 : 0,
+                       (unsigned long)s_boot_wdt_crv);
+    }
+}
+#endif
+
 void setup()
 {
 #if defined(SYNAPSENSE_C_SMOKE)
-    board_watchdog_kick();
+    board_watchdog_kick_all();
     board_console_init();
     Alerts::begin();
     console_printf("C smoke test: send 't' for TEST or 'e' for manual E, no IMU detection");
 #else
+#if SYNAPSENSE_TEST_HIL
+    s_boot_entry_ms = millis();
+    s_boot_resetreas = NRF_POWER->RESETREAS;    // reading doesn't clear it
+    s_boot_wdt_running = (NRF_WDT->RUNSTATUS & WDT_RUNSTATUS_RUNSTATUS_Msk) != 0;
+    s_boot_wdt_crv = NRF_WDT->CRV;
+#endif
     const char *cause = board_reset_cause();   // read first, before anything can change it
     // A watchdog started by a previous firmware keeps running through a soft reset
-    // (nRF52840 PS 5.3.6.8): keep it fed from the very start.
-    board_watchdog_kick();
+    // (nRF52840 PS 5.3.6.8): keep it fed from the very start, and between the slow
+    // start-up steps (IMU power-up and configuration, BLE start-up).
+    board_watchdog_kick_all();
     board_console_init();
     bool imu_ok = imu_start();
+    board_watchdog_kick_all();
+#if SYNAPSENSE_TEST_HIL
+    s_boot_imu_ms = millis();
+#endif
 #if defined(SYNAPSENSE_BLE)
     Alerts::begin();
+    board_watchdog_kick_all();
+#endif
+#if SYNAPSENSE_TEST_HIL
+    s_boot_ble_ms = millis();
 #endif
 #if SYNAPSENSE_WATCHDOG
     board_watchdog_start(SYNAPSENSE_WATCHDOG_TIMEOUT_MS);
@@ -95,6 +186,11 @@ void setup()
     s_cut.attach(&cut_power, 20s);
     s_restore.attach(&restore_power, 22s);
 #endif
+#if SYNAPSENSE_TEST_HIL
+    s_cut.attach(&cut_power, 60s);
+    s_restore.attach(&restore_power, 62s);
+    s_boot_end_ms = millis();
+#endif
 #if SYNAPSENSE_TEST_STARVE
     s_starve.start(mbed::callback(starve_task));
 #endif
@@ -103,13 +199,16 @@ void setup()
 
 void loop()
 {
+    // The main loop's own watchdog channel (board.h): if this loop hangs (detector,
+    // BLE), the board resets even though the acquisition thread is still running.
+    board_watchdog_kick_loop();
 #if defined(SYNAPSENSE_BLE)
     Alerts::update();
 #endif
 #if defined(SYNAPSENSE_C_SMOKE)
     // A stand-alone smoke test of the new Mbed / ArduinoBLE adapter.
     // A/B processing is deliberately disabled in this build.
-    board_watchdog_kick(); // watchdog from previous firmware may still run
+    board_watchdog_kick_all(); // no acquisition thread here; a previous firmware's watchdog may still run
     if (Serial.available()) {
         const char cmd = Serial.read();
         if (cmd == 't' || cmd == 'T') Alerts::sendTestEvent(82);
@@ -126,12 +225,17 @@ void loop()
         lastDetectionMs = now;
         const auto count = imu_get_latest(s_window, imu::kWindowLen);
         const auto status = imu_get_status();
+#if SYNAPSENSE_TEST_HIL
+        hil_inject(s_window, count);
+        hil_report();
+#endif
         // Read the clock again AFTER the copy: a sample stored between the read above
         // and the copy would otherwise look newer than "now", and the window would be
         // judged stale (a false Fault on the phone). B's xiao_detect does the same.
         const uint32_t windowNow = imu_now_ms();
         const auto result = s_detector.update(status.sensor_ok ? s_window : nullptr,
                                                count, windowNow);
+        if (result.newEvent) save_event_window(s_window, count, result.score);
 #if defined(SYNAPSENSE_BLE)
         if (!status.sensor_ok) {
             Alerts::setState(Alerts::State::Fault);
@@ -157,6 +261,9 @@ void loop()
             console_write(line, static_cast<size_t>(length));
         }
     }
+#endif
+#if SYNAPSENSE_TEST_HIL
+    hil_sample_led();
 #endif
 #if defined(SYNAPSENSE_BLE)
     rtos::ThisThread::sleep_for(10ms);  // BLE serviced ~100x per second

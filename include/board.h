@@ -36,12 +36,19 @@ size_t board_console_write(const char *buf, size_t len);
 // false (course board UART), the recorder repeats its header periodically instead.
 bool board_console_detects_connection(void);
 
-// Hardware watchdog (Lecture 12): resets the board unless kicked within timeout_ms.
-// board_watchdog_kick() kicks whenever a watchdog is running, even one started by a
-// previous firmware: on the nRF52840 a soft reset does not stop the watchdog
-// (Product Specification v1.1, 5.3.6.8 Reset behavior).
+// Hardware watchdog (Lecture 12) with two channels: the acquisition thread kicks one
+// (board_watchdog_kick), the main loop the other (board_watchdog_kick_loop). The board
+// resets unless EVERY channel was kicked within timeout_ms, so a hung main loop
+// (detector, BLE) is caught as well as a hung acquisition thread. On the XIAO each
+// channel is one of the nRF52840 WDT's reload registers (PS v1.1, 6.36.1: the counter
+// reloads only when all enabled registers have been written). The course board's
+// watchdog has one channel: there board_watchdog_kick_loop() does nothing.
+// The kicks act whenever a watchdog is running, even one started by a previous
+// firmware: on the nRF52840 a soft reset does not stop the watchdog (PS v1.1, 5.3.6.8).
 void board_watchdog_start(uint32_t timeout_ms);
-void board_watchdog_kick(void);
+void board_watchdog_kick(void);        // the acquisition thread's channel
+void board_watchdog_kick_loop(void);   // the main loop's channel
+void board_watchdog_kick_all(void);    // every channel: during start-up only
 
 // Reset the whole chip (all peripherals and pins), as if restarted.
 void board_system_reset(void);

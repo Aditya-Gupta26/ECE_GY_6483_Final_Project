@@ -48,6 +48,7 @@ synapsense::Result deflt = {false, synapsense::State::Monitoring, 0, true};
 struct ACall { std::string what; int arg; long pass; };
 std::vector<ACall> alerts;
 long updates = 0;
+long loop_kicks = 0;   // board_watchdog_kick_loop() calls
 // board
 std::vector<std::string> board;
 uint32_t wdt_timeout = 0;
@@ -110,6 +111,8 @@ bool isConnected() { return true; }
 // ---- fakes: board.h and rtos sleep
 const char *board_reset_cause(void) { g::board.push_back("reset_cause"); return "power-on"; }
 void board_watchdog_kick(void) { g::board.push_back("wdt_kick"); }
+void board_watchdog_kick_all(void) { g::board.push_back("wdt_kick_all"); }
+void board_watchdog_kick_loop(void) { g::loop_kicks++; }
 void board_console_init(void) { g::board.push_back("console_init"); }
 void board_watchdog_start(uint32_t t) { g::board.push_back("wdt_start"); g::wdt_timeout = t; }
 void board_imu_power_on(void) {}
@@ -178,7 +181,9 @@ static void sc_setup()
     boot(0);
     std::string order;
     for (auto &b : g::board) order += b + " ";
-    CHECK_EQ(order, std::string("reset_cause wdt_kick console_init imu_start Alerts::begin wdt_start "));
+    // (updated 2026-12-05: every watchdog channel is fed between the slow start-up steps)
+    CHECK_EQ(order, std::string("reset_cause wdt_kick_all console_init imu_start wdt_kick_all Alerts::begin "
+                                "wdt_kick_all wdt_start "));
     CHECK_EQ(g::wdt_timeout, 2000u);
     CHECK_EQ(g::start_calls, 1L);
 }
@@ -191,6 +196,7 @@ static void sc_cadence()
     const long passes = 12000;
     run_passes(passes);
     CHECK_EQ(g::updates, passes);
+    CHECK_EQ(g::loop_kicks, passes);     // the loop's watchdog channel is fed every pass
     long bad_sleep = 0;
     for (auto s : g::sleeps) bad_sleep += (s != 10);
     CHECK_EQ(bad_sleep, 0L);

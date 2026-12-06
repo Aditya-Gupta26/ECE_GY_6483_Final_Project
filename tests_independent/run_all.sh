@@ -168,7 +168,7 @@ else record "alerts (build)" 1; fi
 GLUE_DEFS="-DIMU_ODR_HZ=52 -DSYNAPSENSE_RECORDER=0 -DSYNAPSENSE_WATCHDOG=1 -DSYNAPSENSE_DETECTION=1 -DSYNAPSENSE_BLE=1"
 GLUE_INC="-I$T/fakes/arduino -I$T/fakes -I$T/common -I$T/detector -Iinclude -I$CORE_SRC"
 step "src/main_xiao.cpp (xiao_integrated flags) with fake IMU / detector / Alerts (ASan+UBSan)"
-if $CXX $STRICT $SAN $GLUE_DEFS $GLUE_INC $T/glue/test_glue.cpp src/main_xiao.cpp \
+if $CXX $STRICT $SAN $GLUE_DEFS $GLUE_INC $T/glue/test_glue.cpp src/main_xiao.cpp $CORE_SRC/imu_format.cpp \
         $T/fakes/arduino/arduino_fake.cpp -o "$BUILD/test_glue"; then
     for sc in $("$BUILD/test_glue" --list); do
         "$BUILD/test_glue" "$sc"; record "glue: $sc" $?
@@ -177,7 +177,7 @@ else record "glue (build)" 1; fi
 
 step "src/main_xiao.cpp + real detector + real Alerts, generated IMU stream (ASan+UBSan)"
 rm -f "$BUILD"/glue_json_*.txt
-if $CXX $STRICT $SAN $GLUE_DEFS $GLUE_INC $T/glue/test_glue_e2e.cpp src/main_xiao.cpp src/Alerts.cpp $DET_SRC \
+if $CXX $STRICT $SAN $GLUE_DEFS $GLUE_INC $T/glue/test_glue_e2e.cpp src/main_xiao.cpp src/Alerts.cpp $DET_SRC $CORE_SRC/imu_format.cpp \
         $T/fakes/arduino/arduino_fake.cpp -o "$BUILD/test_glue_e2e"; then
     for sc in $("$BUILD/test_glue_e2e" --list); do
         "$BUILD/test_glue_e2e" "$sc" "$BUILD/glue_json_$sc.txt"; record "glue end-to-end: $sc" $?

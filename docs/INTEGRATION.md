@@ -1,7 +1,8 @@
 # A + B + C integration
 
 How the three parts fit together on branch `Integrations`, how to build and run the
-combined firmware, the BLE message format, and the end-to-end test on the board.
+combined firmware, the BLE message format, the hardware self-test, and the end-to-end
+test on the board.
 
 ## How the parts connect
 
@@ -21,15 +22,35 @@ Task C  LED blink on an event + BLE notifications "SynapSense"          src/Aler
 
 `loop()` in `src/main_xiao.cpp` is the glue: it calls `Alerts::update()` every pass
 (BLE needs frequent servicing; the LED blink runs from there too) and runs B's detector
-when at least 1 s has passed on `imu_now_ms()`:
+when at least 1 s has passed on `imu_now_ms()`. The clock is read again after the window
+is copied, so a sample stored in between can't make the window look stale.
 
 | Detector / sensor result | Sent to C |
 |---|---|
 | IMU fault (`sensor_ok` false) | state `Fault` |
-| valid window, `newEvent` | `E` event message, LED blinks 6 s, state `Alert` |
+| valid window, `newEvent` | `E` event message, LED blinks 6 s, state `Alert`; the 4 s window is saved (below) |
 | valid window, no new event | state Monitoring / Candidate / Alert / Cooldown |
-| full window but invalid (gap, clipping, stale) | state `Fault` |
+| full window but invalid (gap in the data, stale) | state `Fault` |
 | fewer than 4 s of data yet (start-up) | nothing (warm-up) |
+
+Clipped samples no longer make a window invalid (see "Detector revision" below), so
+violent shaking is reported as motion, not as a fault.
+
+**Saved event window.** The brief asks to "timestamp [an event], save a short
+sensor-data window". On every new event the 4 s window that triggered it is copied into
+RAM and written to the serial console as comment lines, which the recording tools skip:
+
+```
+# event at t_ms=24109 score=100: 208 samples follow (ev,t_ms,ax,ay,az,gx,gy,gz)
+# ev,20026,-160,-1110,1768,20,-31,30
+...
+```
+
+**Watchdog.** The hardware watchdog has two channels (`include/board.h`): the
+acquisition thread feeds one, `loop()` the other, and the board resets unless both were
+fed within 2 s (nRF52840 PS v1.1, 6.36.1: the counter reloads only when every enabled
+reload register has been written). Before, only the acquisition thread fed it, so a hung
+detector or BLE stack would have gone unnoticed while the IMU kept running.
 
 ## Builds
 
@@ -40,6 +61,7 @@ when at least 1 s has passed on `imu_now_ms()`:
 | `xiao_c_smoke` | C only (no IMU): type `t` (test event) or `e` (event) in the serial monitor | C's log lines |
 | **`xiao_integrated`** | **A + B + C** | one JSON line per second, C's log lines |
 | `xiao_integrated_rec` | A + B + C **plus** A's CSV recorder | CSV + `# status` + JSON + C's log lines |
+| `xiao_hil` | `xiao_integrated_rec` + the hardware self-test (below) | as above + `# hil` lines |
 
 `xiao_integrated_rec` is the one to use for testing: its `# status` lines show A's health
 (`polled`, `missed`, ...) while BLE is running, and the CSV it records can be replayed
@@ -51,6 +73,17 @@ pio run -e xiao_integrated_rec -t upload
 pio device monitor -e xiao_integrated_rec > integrated_run.csv
 python3 tools/check_recording.py integrated_run.csv
 ```
+
+**Uploading with the watchdog on.** The upload trigger is a soft reset, which doesn't
+stop the nRF52840 watchdog. The bootloader feeds it while it handles USB but not while it
+erases the flash (about 7 s), so the first attempt is cut off ("write failed: Device not
+configured"). That reset stops the watchdog, and the next attempt works. Measured on the
+board on 2026-12-05: from firmware without the watchdog, every upload works first time;
+from firmware with it, every first attempt fails about 7 s in. `tools/pio_upload_retry.py`
+(an `extra_scripts` entry in `platformio.ini`) retries automatically and reports a real
+failure; before, PlatformIO printed SUCCESS even when the upload had failed. One `pio run
+-t upload` is enough; expect "Upload attempt 2 of 3" in the output. A side effect: after an
+upload the new firmware reports `reset_cause=watchdog` (from the cut-off attempt).
 
 ## BLE messages (C → phone)
 
@@ -66,11 +99,15 @@ is plain text, at most 20 bytes:
 
 Longest possible message: `E,999,4294967295,100`, exactly 20 bytes.
 
-Notifications are only sent while a phone is connected and subscribed; an event that
-happens with no phone connected still blinks the LED but is not stored for later.
-Without a subscriber the characteristic's value isn't updated either, so **reading** it
-(nRF Connect's "read" button) shows the `S,0` written at start-up, or the last message
-sent while subscribed, not the current state. Always enable notifications.
+- Notifications go only to a phone that is connected and has subscribed (enabled
+  notifications).
+- The characteristic's value is always the latest message, so a phone that only
+  **reads** it (nRF Connect's read button) sees the current state.
+- An event that happens while no phone is subscribed still blinks the LED and is
+  **kept** (up to 8, the oldest dropped). When a phone subscribes, the kept events are
+  sent oldest first with their original sequence number and uptime, then the current
+  state. The dashboard ignores repeats (it keys events on type, sequence and uptime).
+- If BLE fails to start or to advertise, it is retried every 5 s; the LED works anyway.
 
 ## The dashboard (`web/index.html`)
 
@@ -78,13 +115,51 @@ A single self-contained page using Web Bluetooth. Browsers only allow Web Blueto
 secure pages, so it won't work as a file opened from disk on a phone:
 
 - **Laptop (Chrome or Edge):** `cd web && python3 -m http.server 8000`, then open
-  `http://localhost:8000` (localhost counts as secure).
-- **Phone:** host the page over HTTPS (for example GitHub Pages), or use the
-  nRF Connect app instead (iOS Safari has no Web Bluetooth; the Bluefy browser does).
+  `http://localhost:8000` (localhost counts as secure), or use the hosted copy at
+  https://tianqizhen426.github.io/SynapSense-Web/ (identical to `web/index.html`).
+- **Phone:** the hosted copy (HTTPS) in Chrome on Android, or the nRF Connect app
+  (iOS Safari has no Web Bluetooth; the Bluefy browser does).
 
 It shows the current state, a pop-up with sound and vibration on an event, the event
 history, and can export events as CSV. `alarm.mp3` is optional: without it, the page
 plays built-in tones.
+
+## BLE from a Mac without a phone (`tools/ble_central.swift`)
+
+A small CoreBluetooth program that does what the phone does: finds `SynapSense`,
+connects, subscribes and prints every message with the time. macOS asks once whether
+the terminal app (e.g. VS Code) may use Bluetooth.
+
+```sh
+swiftc -O tools/ble_central.swift -o /tmp/ble_central \
+  -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker tools/ble_central_Info.plist
+/tmp/ble_central 120                          # listen for 2 minutes
+/tmp/ble_central 120 "30:unsub,40:read,50:sub"  # also test reading without subscribing
+```
+
+## Hardware self-test (`xiao_hil`, no shaking needed)
+
+```sh
+pio run -e xiao_hil -t upload
+pio device monitor -e xiao_hil > selftest.csv     # 3 minutes
+```
+
+What it does and what to expect (times are IMU time, from start-up):
+
+| Time | Test | Expected |
+|---|---|---|
+| start | `# hil boot ...` every 10 s: how long `setup()` took, the reset reason register, whether a watchdog was already running | setup well under the 2 s watchdog |
+| 20–35 s | a synthetic 3 Hz motion (1.5 g, 300 dps) replaces the real axis values in the window handed to the detector; the timestamps stay real, so the window checks still judge the real acquisition | Candidate, Alert 3 s later with exactly one `E` (kept for later if no phone), `# event at ...` + 208 `# ev,` lines, LED blinking about 6 s |
+| 35–50 s | motion stops | Cooldown, then Monitoring after 10 s of quiet |
+| 60–62 s | the IMU's power is cut and restored (as bring-up test 8) | `valid:false` (Fault on BLE), then recovery to Monitoring |
+| every second | `# hil t=... led_on=a/b led_edges=c`: the red LED's output sampled every loop pass | activity only while blinking |
+
+Result on the XIAO, 2026-12-05 (`data/recordings/2026-12-05_selftest_hil_1.csv`):
+setup 470 ms (IMU 283 ms, BLE 185 ms); Candidate at 21.1 s (score 87), Alert and one
+event at 24.1 s, 208 window rows, `E,1,24185,100 -> no subscriber, kept for later`, LED
+active 7 s at ~50 % with 4–5 edges/s, Cooldown 26.1 s, Monitoring 47.2 s; IMU power cut:
+invalid from 61.3 s, valid again 67.3 s, 140 samples counted as missed, 3 recoveries; no
+reset in 3 minutes (two-channel watchdog fed correctly).
 
 ## End-to-end test on the board
 
@@ -94,31 +169,66 @@ plays built-in tones.
 | 2 | nRF Connect: scan, connect to `SynapSense`, enable notifications on `c6b1d0e1-…` | `S,0` arrives at least every 5 s |
 | 3 | Leave the board still for 30 s | JSON `"state":"Monitoring","valid":true`, low score; no `E` |
 | 4 | Watch the `# status` lines while connected | `polled`, `missed`, `spurious` stay 0: BLE does not disturb acquisition |
-| 5 | Shake the board hard and rhythmically for 10 s | Candidate, then Alert; LED blinks for 6 s; phone receives `E,<seq>,<ms>,<score>` |
-| 6 | Keep still afterwards | Cooldown, then back to Monitoring; no second `E` for the same shaking |
-| 7 | Disconnect the phone, shake again | LED still blinks; nothing is sent |
+| 5 | Shake the board hard and rhythmically for 10 s | Candidate, then Alert about 3 s later; LED blinks for 6 s; phone receives `E,<seq>,<ms>,<score>`; serial shows `# event at ...` and the window |
+| 6 | Keep still afterwards | Cooldown, then Monitoring after 10 s of stillness; no second `E` for the same shaking, even with short pauses |
+| 7 | Disable notifications (or disconnect), shake again for 10 s, then enable them again | LED blinks; on re-subscribing the phone receives the kept `E`, then the state |
 | 8 | Dashboard on a laptop (see above): connect, repeat step 5 | status panel and event history update; alert pop-up |
 | 9 | Everyday motion: walk around, mime brushing teeth, clap (30 s each) | ideally no `E`; record what happens for B |
+
+Already verified on the XIAO without a phone (2026-12-05), board still on a desk with
+BLE advertising:
+
+- before the strengthening: 20 minutes (`data/recordings/2026-12-05_integrated_rest_desk.csv`):
+  63,179 samples, 52.64 Hz, 0 missed, 0 polled (every sample came by interrupt), 0 errors,
+  the detector Monitoring / valid / score 0 throughout, no resets;
+- the final firmware: the self-test above, and 10 minutes at rest
+  (`data/recordings/2026-12-05_integrated_final_rest_desk.csv`): 31,601 samples, 0 missed,
+  0 polled, 0 errors, Monitoring / valid / score 0 throughout, no resets.
+
+Steps 2, 7, 8 and the real shaking in 5, 6 and 9 still need a person and a phone.
 
 Keep the recordings from steps 3–9 in `data/recordings/` (see
 [RECORDING_PROTOCOL.md](RECORDING_PROTOCOL.md)) so B can tune the detector on them.
 
-## Open issues (from the independent tests, 2026-12-05)
+## Detector revision (2026-12-05)
 
-The independent suite (`tests_independent/`: detector, alerts, glue, dashboard protocol)
-found no outright bugs in B's or C's code. One race in the glue was fixed; the rest are
-design questions for their owners, to settle with real recordings.
+The independent characterisation (`tests_independent/detector/characterize.cpp`, run by
+`run_all.sh`) showed where B's draft disagreed with the brief. The revision keeps B's
+interface and design (intensity × rhythm score, the four states); the details and the
+before/after numbers are in [PART_B.md](PART_B.md#revision-on-the-integrations-branch-2026-12-05).
+In short: rhythm needs a real autocorrelation peak at 1.5–6 Hz; the newest second must be
+intense too; Candidate must hold 3 s; one alert per episode (10 s of quiet to re-arm);
+clipping no longer invalidates a window.
+
+| Case (synthetic, characterisation) | Before | After |
+|---|---|---|
+| tonic–clonic example: onset to alert | 3.1 s, 1 event | 4.1 s, 1 event |
+| weak tonic–clonic example | 5.5 s, 1 event | 6.5 s, 1 event |
+| slowing clonic (2→0.7 Hz) | 1–2 events | 1 event |
+| shortest strong (3 g) burst that alerts | 0.75–1 s | 3.5–4 s |
+| shaking water off the hands (1.5 s) | alert | no alert |
+| intermittent shaking, 2 s on / 5 s off | 3 events | none |
+| running with a big arm swing (1.4 Hz) | alert | no alert |
+| slow arm motion 0.6–0.8 Hz from 0.25 g | alert | no alert |
+| continuous vigorous brushing, whisking | alert | alert (needs real data / personal calibration) |
+| data/synthetic replay | 1 event for the target, 0 for the rest | same |
+
+## Open issues (from the independent tests, 2026-12-05)
 
 | # | Finding | Owner | Status |
 |---|---|---|---|
-| 1 | The glue read the clock *before* copying the window: a sample stored in between looked newer than "now", the window was judged stale, and the phone showed Fault with a healthy sensor | glue (`main_xiao.cpp`) | **Fixed**: the clock is read after the copy, as in B's `xiao_detect`. The `race` scenario in `tests_independent/glue/test_glue_e2e.cpp` fails on the old code |
-| 2 | The 2 s persistence is effectively under 1 s of vigorous motion (each score looks back 4 s): a 0.75 s burst alerts | B | open |
-| 3 | Intermittent shaking can give 2–3 events in one episode (cooldown re-arms quickly) | B | open |
-| 4 | Rhythmic motion at about 0.9–1.3 Hz never alerts (below the autocorrelation lag range) | B | open: clonic jerks can slow into this range |
-| 5 | Likely false alarms: vigorous tooth brushing, running with a big arm swing, whisking, shaking water off the hands | B | open: check with recordings (checklist step 9) |
-| 6 | Without a subscriber the BLE value isn't updated, so a read shows a stale `S,0` | C | open: documented above; demo with notifications on |
-| 7 | Shaking without wrist rotation tops out at score 65, below the Candidate threshold (70) | B | note |
-| 8 | Warm-up (first 4 s) is not shown on the phone; no retry if BLE advertising fails at start-up | C | note |
+| 1 | The glue read the clock before copying the window: a sample stored in between made the window "stale" and the phone showed Fault with a healthy sensor | glue | **Fixed** (clock read after the copy; the detector also accepts a newest sample up to 250 ms "ahead") |
+| 2 | Persistence effectively under 1 s of vigorous motion | B | **Fixed** (detector revision) |
+| 3 | Intermittent shaking gave 2–3 events per episode | B | **Fixed** (10 s of quiet to re-arm) |
+| 4 | Rhythmic motion at 0.9–1.3 Hz never alerted, while slower motion did | B | **Changed**: below 1.5 Hz never alerts (consistent band, ignores walking/running arm swing); an early, faster clonic phase is detected |
+| 5 | False alarms: vigorous brushing, whisking (running and shaking water off: fixed) | B | open: needs recorded wrist data (step 9) |
+| 6 | Without a subscriber the BLE value wasn't updated, so a read showed a stale `S,0` | C | **Fixed** (value always current) |
+| 7 | Shaking without wrist rotation tops out at score 65 | B | note |
+| 8 | No BLE retry after a start-up failure | C | **Fixed** (retried every 5 s) |
+| 9 | Events while no phone is subscribed were lost | C | **Fixed** (up to 8 kept and delivered on subscription) |
+| 10 | Only the acquisition thread fed the watchdog | A / glue | **Fixed** (two watchdog channels) |
+| 11 | With the watchdog on, the first upload attempt always failed, and PlatformIO said SUCCESS | tooling | **Fixed** (automatic retry, real failure reporting) |
+| 12 | Warm-up (first 4 s) is not shown on the phone | C | note |
 
 ## Tests
 
