@@ -6,7 +6,7 @@
 // Alerts.cpp keeps its state in file-static variables, so each scenario runs in its
 // own process. Expectations come from include/Alerts.h, the task brief (status every
 // 5 s and on change, 20-byte notifications, LED active low / 220 ms half period /
-// 6 s, BLE only when connected and subscribed, score <= 100) and the phone
+// 6 s, notifications only when connected and subscribed, score <= 100) and the phone
 // dashboard's protocol (web/index.html): "S,<0-4>" and "<E|T>,<seq 0-999>,<uptime ms>,<score 0-100>".
 #include "Alerts.h"
 #include "ArduinoBLE.h"
@@ -317,38 +317,46 @@ static void sc_gating()
     Alerts::begin();
     const size_t after_begin = ble().writes.size();
 
-    SECTION("not connected, not subscribed: nothing written; LED still blinks");
+    // Updated 2026-12-05 for the revised Alerts.cpp: the characteristic's value is always
+    // kept current (a phone that READS it sees the state), notifications go out only to a
+    // connected, subscribed phone, and E events that could not be notified are kept and
+    // delivered once a phone subscribes.
+    SECTION("not connected, not subscribed: nothing notified, value current; LED still blinks");
     CHECK(!Alerts::isConnected());
     Alerts::setState(Alerts::State::Candidate);
     millis_now = 1000;
-    CHECK(!Alerts::sendSuspectedEvent(90));
-    CHECK(!Alerts::sendTestEvent(90));
+    CHECK(!Alerts::sendSuspectedEvent(90));          // E,1,1000,90 kept
+    CHECK(!Alerts::sendTestEvent(90));               // T,2: not kept
     step_until(12000, 10);   // includes two periodic status instants
-    CHECK_EQ(ble().writes.size(), after_begin);
+    CHECK_EQ(delivered_from(after_begin).size(), (size_t)0);
+    CHECK_EQ(ble().value, std::string("S,2"));
     bool known = false;
     CHECK(led_lit_at(100, 1000, &known));
     CHECK(known);
+    bool kept_msg = false;
+    for (auto &l : fake::console_printf_lines()) kept_msg = kept_msg || l.find("kept for later") != std::string::npos;
+    CHECK(kept_msg);
 
-    SECTION("connected but not subscribed: nothing written");
+    SECTION("connected but not subscribed: nothing notified, a READ sees the current state");
     ble().connected = true;
     CHECK(Alerts::isConnected());
     Alerts::setState(Alerts::State::Fault);
-    CHECK(!Alerts::sendSuspectedEvent(70));
+    CHECK_EQ(ble().value, std::string("S,4"));
+    CHECK(!Alerts::sendSuspectedEvent(70));          // E,3,12000,70 kept
     step_until(24000, 10);
-    CHECK_EQ(ble().writes.size(), after_begin);
-    if (ble().value == "S,0")
-        chk::note("RISK: while no central is subscribed the characteristic value is never updated; a phone "
-                  "that READS it (e.g. nRF Connect 'read') sees \"" + ble().value + "\" although the state is Fault/Alert");
+    CHECK_EQ(delivered_from(after_begin).size(), (size_t)0);
+    CHECK_EQ(ble().value, std::string("S,2"));
 
-    SECTION("subscribed but not connected: nothing written");
+    SECTION("subscribed but not connected: nothing notified");
     ble().connected = false;
     ble().subscribed = true;
     Alerts::setState(Alerts::State::Cooldown);
-    CHECK(!Alerts::sendTestEvent(10));
+    CHECK(!Alerts::sendTestEvent(10));               // T,4: not kept
     step_until(36000, 10);
-    CHECK_EQ(ble().writes.size(), after_begin);
+    CHECK_EQ(delivered_from(after_begin).size(), (size_t)0);
+    CHECK_EQ(ble().value, std::string("S,3"));
 
-    SECTION("connected and subscribed: status, events and periodic status go out");
+    SECTION("connected and subscribed: status, events, kept events once (oldest first), then the state");
     ble().connected = true;
     size_t w0 = ble().writes.size();
     Alerts::setState(Alerts::State::Monitoring);
@@ -356,26 +364,81 @@ static void sc_gating()
     CHECK(Alerts::sendTestEvent(10));
     step_until(46000, 10);
     auto d = delivered_from(w0);
-    CHECK(d.size() >= 3);
-    if (d.size() >= 2) {
+    CHECK_MSG(d.size() >= 6, join(d));
+    if (d.size() >= 5) {
         CHECK_EQ(d[0], std::string("S,0"));
         // sequence numbers were consumed by the undelivered events (the counter does not
         // depend on delivery): 4 events were attempted before this one
         CHECK_EQ(d[1], std::string("T,5,36100,10"));
+        CHECK_EQ(d[2], std::string("E,1,1000,90"));    // kept, original seq and uptime
+        CHECK_EQ(d[3], std::string("E,3,12000,70"));
+        CHECK_EQ(d[4], std::string("S,0"));            // then the current state
     }
-    for (size_t i = 2; i < d.size(); i++) CHECK_EQ(d[i], std::string("S,0"));
+    for (size_t i = 4; i < d.size(); i++) CHECK_EQ(d[i], std::string("S,0"));
+    int e1 = 0;
+    for (auto &x : d) e1 += x == "E,1,1000,90";
+    CHECK_EQ(e1, 1);                                   // delivered once
 
-    SECTION("notification refused by the stack: send reports false");
+    SECTION("notification refused by the stack: send reports false, the event is kept");
     ble().notify_fails = true;
-    CHECK(!Alerts::sendSuspectedEvent(88));
+    millis_now = 46500;
+    CHECK(!Alerts::sendSuspectedEvent(88));            // E,6,46500,88 kept
     ble().notify_fails = false;
 
-    SECTION("disconnect again: nothing more is written");
+    SECTION("disconnect again: nothing more is notified");
     ble().connected = false;
     w0 = ble().writes.size();
     Alerts::setState(Alerts::State::Fault);
     step_until(60000, 10);
-    CHECK_EQ(ble().writes.size(), w0);
+    CHECK_EQ(delivered_from(w0).size(), (size_t)0);
+    CHECK_EQ(ble().value, std::string("S,4"));
+
+    SECTION("reconnect: the kept event goes out once, then the state");
+    ble().connected = true;
+    w0 = ble().writes.size();
+    step_until(70000, 10);
+    d = delivered_from(w0);
+    CHECK_MSG(d.size() >= 2 && d[0] == "E,6,46500,88" && d[1] == "S,4", join(d));
+    int e6 = 0;
+    for (auto &x : d) e6 += x == "E,6,46500,88";
+    CHECK_EQ(e6, 1);
+    check_all_writes_well_formed();
+}
+
+static void sc_pending()
+{
+    ble().connected = false;
+    ble().subscribed = false;
+    millis_now = 100;
+    Alerts::begin();
+
+    SECTION("kept events: at most 8, the oldest dropped, delivered in order after subscribing");
+    for (unsigned i = 1; i <= 11; i++) {
+        millis_now = 1000u * i;
+        CHECK(!Alerts::sendSuspectedEvent((uint8_t)(50 + i)));
+    }
+    step_until(20000, 10);
+    ble().connected = true;
+    ble().subscribed = true;
+    const size_t w0 = ble().writes.size();
+    step_until(30000, 10);
+    auto d = delivered_from(w0);
+    std::vector<std::string> events;
+    for (auto &x : d) if (x[0] == 'E') events.push_back(x);
+    CHECK_EQ_MSG(events.size(), (size_t)8, join(d));
+    for (size_t k = 0; k < events.size(); k++) {
+        const unsigned i = 4 + (unsigned)k;            // events 1-3 were dropped
+        CHECK_EQ(events[k], "E," + std::to_string(i) + "," + std::to_string(1000u * i) + "," + std::to_string(50 + i));
+    }
+    CHECK_MSG(d.size() > 8 && d[8] == "S,2", join(d));   // the state follows the kept events
+
+    SECTION("a phone that unsubscribes and subscribes again gets nothing twice");
+    ble().subscribed = false;
+    step_until(32000, 10);
+    ble().subscribed = true;
+    const size_t w1 = ble().writes.size();
+    step_until(40000, 10);
+    for (auto &x : delivered_from(w1)) CHECK_MSG(x[0] == 'S', x);
     check_all_writes_well_formed();
 }
 
@@ -470,7 +533,7 @@ static void sc_init_fail()
     millis_now = 10;
     Alerts::begin();
 
-    SECTION("BLE.begin() fails: LED configured, BLE untouched afterwards");
+    SECTION("BLE.begin() fails: LED configured, nothing sent");
     bool mode_ok = false;
     for (auto &m : fake::pin_modes()) mode_ok = mode_ok || (m.pin == LED_BUILTIN && m.mode == OUTPUT);
     CHECK(mode_ok);
@@ -483,15 +546,33 @@ static void sc_init_fail()
     CHECK(msg);
     CHECK(!Alerts::isConnected());
 
-    SECTION("events and states after the failure");
+    SECTION("events and states after the failure; BLE.begin() retried every 5 s");
     Alerts::setState(Alerts::State::Fault);
     millis_now = 100;
-    CHECK(!Alerts::sendSuspectedEvent(90));
+    CHECK(!Alerts::sendSuspectedEvent(90));            // E,1,100,90 kept
     Alerts::update();
     step_until(12000, 1);
     CHECK(ble().writes.empty());
     CHECK_EQ(ble().poll_calls, 0L);
+    CHECK_EQ(ble().begin_calls, 3L);                   // at 10, 5010, 10010 ms
+    CHECK(ble().services_added.empty());
     check_blink(100, "LED without BLE");
+
+    SECTION("BLE comes up on a retry: one service, advertising, kept event delivered, then the state");
+    ble().begin_result = 1;
+    step_until(17000, 1);
+    CHECK_EQ(ble().begin_calls, 4L);
+    CHECK_EQ(ble().services_added.size(), (size_t)1);
+    CHECK_EQ(ble().advertise_calls, 1L);
+    CHECK(Alerts::isConnected());
+    // (the fake counts the initial value write as delivered because it claims a
+    // subscribed peer even before BLE is up; a real phone can only subscribe later)
+    auto d = delivered_from(0);
+    size_t at = d.size();
+    for (size_t i = 0; i < d.size(); i++) if (d[i] == "E,1,100,90") { at = i; break; }
+    CHECK_MSG(at + 1 < d.size() && d[at + 1] == "S,2", join(d));
+    step_until(30000, 1);
+    CHECK_EQ(ble().begin_calls, 4L);                   // no more retries once up
 }
 
 static void sc_adv_fail()
@@ -503,21 +584,30 @@ static void sc_adv_fail()
     Alerts::begin();
     const size_t w_begin = ble().writes.size();
 
-    SECTION("advertise() fails: BLE treated as unavailable");
+    SECTION("advertise() fails: BLE treated as unavailable, advertising retried every 5 s");
     CHECK(!Alerts::isConnected());
     bool msg = false;
     for (auto &l : fake::console_printf_lines()) msg = msg || l.find("advertis") != std::string::npos;
     CHECK(msg);
     Alerts::setState(Alerts::State::Candidate);
     millis_now = 200;
-    CHECK(!Alerts::sendSuspectedEvent(95));
+    CHECK(!Alerts::sendSuspectedEvent(95));            // E,1,200,95 kept
     Alerts::update();
     step_until(12000, 1);
     CHECK_EQ(ble().writes.size(), w_begin);
     CHECK_EQ(ble().poll_calls, 0L);
-    CHECK_EQ(ble().advertise_calls, 1L);
-    chk::note("NOTE: after an advertising failure BLE stays off until reset (no retry)");
+    CHECK_EQ(ble().advertise_calls, 3L);               // at 10, 5010, 10010 ms
+    CHECK_EQ(ble().begin_calls, 1L);                   // BLE itself started once
+    CHECK_EQ(ble().services_added.size(), (size_t)1);  // service not added twice
     check_blink(200, "LED after advertising failure");
+
+    SECTION("advertising works on a retry: kept event delivered, then the state");
+    ble().advertise_result = 1;
+    step_until(17000, 1);
+    CHECK_EQ(ble().advertise_calls, 4L);
+    CHECK(Alerts::isConnected());
+    auto d = delivered_from(w_begin);
+    CHECK_MSG(d.size() >= 2 && d[0] == "E,1,200,95" && d[1] == "S,2", join(d));
 }
 
 static void sc_clamp()
@@ -554,8 +644,9 @@ int main(int argc, char **argv)
     else if (sc == "init_fail") sc_init_fail();
     else if (sc == "adv_fail") sc_adv_fail();
     else if (sc == "clamp") sc_clamp();
+    else if (sc == "pending") sc_pending();
     else if (sc == "--list") {
-        std::printf("formats sequence status gating led init_fail adv_fail clamp\n");
+        std::printf("formats sequence status gating led init_fail adv_fail clamp pending\n");
         return 0;
     } else {
         std::printf("unknown scenario '%s'\n", sc.c_str());

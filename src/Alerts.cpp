@@ -11,7 +11,9 @@ const char kNotifyUuid[]  = "c6b1d0e1-3c2a-4b7f-92bc-4a5f35d60a11";
 BLEService eventService(kServiceUuid);
 BLECharacteristic eventNotify(kNotifyUuid, BLERead | BLENotify, 20);
 Alerts::State currentState = Alerts::State::Monitoring;
-bool bleReady = false;
+bool bleUp = false;     // BLE.begin() succeeded and the service is added (done once)
+bool bleReady = false;  // advertising (or connected)
+uint32_t lastBleAttemptMs = 0;
 uint16_t sequenceNumber = 0;
 uint32_t lastStatusMs = 0;
 uint32_t ledAlertStartMs = 0;
@@ -20,17 +22,43 @@ bool previousLedOn = false;
 constexpr uint32_t kLedAlertDurationMs = 6000;
 constexpr uint32_t kStatusIntervalMs = 5000;
 constexpr uint32_t kBlinkHalfPeriodMs = 220;
+constexpr uint32_t kBleRetryMs = 5000;   // retry a failed BLE start / advertising
 
+// Events that could not be notified (no phone subscribed at the time) are kept and sent,
+// oldest first, once a phone subscribes. They keep their sequence number and uptime, so
+// the phone shows when they really happened (and its duplicate filter still works).
+constexpr unsigned kPendingMax = 8;      // oldest dropped when full
+char pending[kPendingMax][21];
+unsigned pendingHead = 0;
+unsigned pendingCount = 0;
+
+bool hasSubscriber() { return bleReady && BLE.connected() && eventNotify.subscribed(); }
+
+// Stores msg as the characteristic's value, so a phone that READS it sees the latest
+// message, and notifies it when a phone is subscribed (writeValue() does both).
+// True only if a notification went out.
 bool notifyText(const char *msg) {
-    if (!bleReady || !BLE.connected() || !eventNotify.subscribed()) return false;
+    if (!bleReady) return false;
     const size_t n = std::strlen(msg);
     if (n == 0 || n > 20) return false;
-    return eventNotify.writeValue(reinterpret_cast<const uint8_t *>(msg), static_cast<int>(n)) > 0;
+    const bool subscriber = hasSubscriber();
+    const int rc = eventNotify.writeValue(reinterpret_cast<const uint8_t *>(msg), static_cast<int>(n));
+    return subscriber && rc > 0;
 }
 void sendStatus() {
     char msg[21];
     std::snprintf(msg, sizeof(msg), "S,%u", static_cast<unsigned>(currentState));
     notifyText(msg); // best effort; no fake battery value
+}
+void keepPending(const char *msg) {
+    if (pendingCount == kPendingMax) {          // full: drop the oldest
+        pendingHead = (pendingHead + 1) % kPendingMax;
+        pendingCount--;
+    }
+    char *slot = pending[(pendingHead + pendingCount) % kPendingMax];
+    std::strncpy(slot, msg, 20);
+    slot[20] = '\0';
+    pendingCount++;
 }
 bool sendEvent(char kind, uint8_t score) {
     if (score > 100) score = 100;
@@ -44,33 +72,43 @@ bool sendEvent(char kind, uint8_t score) {
     ledAlertStartMs = now;
     ledAlertActive = true; // local LED also works when BLE disconnected
     const bool queued = notifyText(msg);
-    console_printf("Part C: %s -> %s", msg, queued ? "BLE queued" : "no subscriber");
+    if (!queued && kind == 'E') keepPending(msg);
+    console_printf("Part C: %s -> %s", msg,
+                   queued ? "BLE queued" : (kind == 'E' ? "no subscriber, kept for later" : "no subscriber"));
     return queued;
+}
+// Starts BLE (once) and advertising; called again every kBleRetryMs while it fails.
+void startBle() {
+    lastBleAttemptMs = millis();
+    if (!bleUp) {
+        if (!BLE.begin()) {   // on failure the library cleans up (end()), so retrying is safe
+            console_printf("Part C: ArduinoBLE initialization failed (LED still available); retrying every 5 s");
+            return;
+        }
+        BLE.setDeviceName("SynapSense");
+        BLE.setLocalName("SynapSense");
+        // Use name-only advertising: 128-bit UUID plus name may exceed 31-byte legacy advertising payload.
+        // The custom service remains discoverable after connecting.
+        eventService.addCharacteristic(eventNotify);
+        BLE.addService(eventService);
+        char initStatus[21];
+        std::snprintf(initStatus, sizeof(initStatus), "S,%u", static_cast<unsigned>(currentState));
+        eventNotify.writeValue(reinterpret_cast<const uint8_t *>(initStatus), static_cast<int>(std::strlen(initStatus)));
+        bleUp = true;
+    }
+    if (!BLE.advertise()) {
+        console_printf("Part C: BLE advertising failed; retrying every 5 s");
+        return;
+    }
+    bleReady = true;
+    console_printf("Part C: ArduinoBLE advertising as SynapSense");
 }
 }
 namespace Alerts {
 void begin() {
     pinMode(LED_BUILTIN, OUTPUT);
     digitalWrite(LED_BUILTIN, HIGH); // XIAO user LED active LOW
-    bleReady = BLE.begin();
-    if (!bleReady) {
-        console_printf("Part C: ArduinoBLE initialization failed (LED still available)");
-        return;
-    }
-    BLE.setDeviceName("SynapSense");
-    BLE.setLocalName("SynapSense");
-    // Use name-only advertising: 128-bit UUID plus name may exceed 31-byte legacy advertising payload.
-    // The custom service remains discoverable after connecting.
-    eventService.addCharacteristic(eventNotify);
-    BLE.addService(eventService);
-    const char initStatus[] = "S,0";
-    eventNotify.writeValue(reinterpret_cast<const uint8_t *>(initStatus), sizeof(initStatus)-1);
-    if (!BLE.advertise()) {
-        console_printf("Part C: BLE advertising failed; check scan data / library version");
-        bleReady = false;
-        return;
-    }
-    console_printf("Part C: ArduinoBLE advertising as SynapSense");
+    startBle();
 }
 bool isConnected() { return bleReady && BLE.connected(); }
 void setState(State state) {
@@ -85,8 +123,22 @@ bool sendSuspectedEvent(uint8_t score) {
 }
 bool sendTestEvent(uint8_t score) { return sendEvent('T',score); }
 void update() {
+    uint32_t now = millis();
+    if (!bleReady && static_cast<uint32_t>(now - lastBleAttemptMs) >= kBleRetryMs) {
+        startBle();
+        now = millis();
+    }
     if (bleReady) BLE.poll(); // must run much more frequently than once per second
-    const uint32_t now = millis();
+    // A phone has subscribed and events are waiting: one per pass, oldest first, then
+    // the current state so the phone ends up showing it.
+    if (pendingCount > 0 && hasSubscriber() && notifyText(pending[pendingHead])) {
+        console_printf("Part C: %s -> BLE queued (kept while no phone was subscribed)", pending[pendingHead]);
+        pendingHead = (pendingHead + 1) % kPendingMax;
+        if (--pendingCount == 0) {
+            lastStatusMs = now;
+            sendStatus();
+        }
+    }
     if (static_cast<uint32_t>(now - lastStatusMs) >= kStatusIntervalMs) {
         lastStatusMs = now;
         sendStatus();
