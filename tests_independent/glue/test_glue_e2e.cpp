@@ -184,8 +184,16 @@ static void sc_episode(const char *json_out)
     {
         int headers = 0, rows = 0;
         long first_t = -1, last_t = -1;
-        for (auto &l : fake::console_printf_lines()) {
-            if (l.rfind("event at t_ms=", 0) == 0) headers++;
+        size_t header_at = 0;
+        unsigned long header_t = 0;
+        const auto &lines = fake::console_printf_lines();
+        for (size_t i = 0; i < lines.size(); i++) {
+            const std::string &l = lines[i];
+            if (l.rfind("event at t_ms=", 0) == 0) {
+                headers++;
+                header_at = i;
+                CHECK(std::sscanf(l.c_str(), "event at t_ms=%lu", &header_t) == 1);
+            }
             if (l.rfind("ev,", 0) == 0) {
                 rows++;
                 long t = -1;
@@ -199,6 +207,16 @@ static void sc_episode(const char *json_out)
         // the window ends at the event and spans ~4 s
         CHECK_MSG(last_t <= (long)ev_t && last_t > (long)ev_t - 250, "last " + std::to_string(last_t));
         CHECK_MSG(last_t - first_t > 3800 && last_t - first_t < 4100, "span " + std::to_string(last_t - first_t));
+        // The header gives the detection time (IMU clock, like the rows), and the alert
+        // goes out BEFORE the window is written: on the board the 208 lines take ~90 ms
+        // while a computer is listening, and the phone's E must not wait for them
+        // (measured 2026-12-06: E was 91 ms after the detection when it came second).
+        CHECK_MSG(header_t == ev_t, "header t_ms " + std::to_string(header_t) + " vs event " + std::to_string(ev_t));
+        size_t e_written_at = lines.size() + 1;
+        for (auto &w : fake::ble().writes)
+            if (!w.value.empty() && w.value[0] == 'E') e_written_at = w.console_lines;
+        CHECK_MSG(e_written_at <= header_at, "E written after " + std::to_string(e_written_at) +
+                  " console lines, window header is line " + std::to_string(header_at));
     }
     SECTION("episode: LED blinks after the event");
     int pulses = 0;

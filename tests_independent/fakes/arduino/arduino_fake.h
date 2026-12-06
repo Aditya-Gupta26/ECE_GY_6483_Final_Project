@@ -23,6 +23,7 @@ struct BleWrite {
     int length;            // length argument
     bool delivered;        // a notification really went out: peer connected and subscribed
     uint32_t t_ms;
+    size_t console_lines;  // console_printf lines written before this write (ordering checks)
 };
 struct Ble {
     // scripted behaviour

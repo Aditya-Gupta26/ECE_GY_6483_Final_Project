@@ -41,10 +41,16 @@ sensor-data window". On every new event the 4 s window that triggered it is copi
 RAM and written to the serial console as comment lines, which the recording tools skip:
 
 ```
-# event at t_ms=24109 score=100: 208 samples follow (ev,t_ms,ax,ay,az,gx,gy,gz)
-# ev,20026,-160,-1110,1768,20,-31,30
+# event at t_ms=24082 score=100: 208 samples follow (ev,t_ms,ax,ay,az,gx,gy,gz)
+# ev,20132,3917,-556,1772,655,-31,-2785
 ...
 ```
+
+`t_ms` in the header is the detection time on the IMU clock (the clock of the rows). The
+window is written **after** the alert has gone out: with a computer listening, the 208
+lines take about 90 ms, and on 2026-12-06 the phone's `E` was found to wait for them
+(fixed, see open issue 13). The `E` message's uptime comes from `millis()`, which starts
+a few ms before the IMU clock, so the two times of one event differ by about 15 ms.
 
 **Watchdog.** The hardware watchdog has two channels (`include/board.h`): the
 acquisition thread feeds one, `loop()` the other, and the board resets unless both were
@@ -137,6 +143,19 @@ swiftc -O tools/ble_central.swift -o /tmp/ble_central \
 /tmp/ble_central 120 "30:unsub,40:read,50:sub"  # also test reading without subscribing
 ```
 
+Lines start with the Mac's time in ms: `READ` is a read of the value, `RX` a notification.
+
+Results from a MacBook, 2026-12-06 (the board about 1 m away, RSSI −59 to −76 dBm):
+
+| Test | Firmware | Result |
+|---|---|---|
+| find, connect, read, subscribe | `xiao_integrated_rec` at rest | found by name in under 2 s; one service, characteristic properties 0x12 (read + notify); read `S,0`; `S,0` every 5 s |
+| unsubscribe, read, subscribe again | same | no notifications while unsubscribed; the read still returned the current `S,0`; notifications resumed |
+| disconnect from the Mac | same | board kept running; `# status` stayed `missed=0 polled=0` throughout the BLE activity |
+| live alert, Mac subscribed from boot | `xiao_hil` | `S,1` → `S,2` + `E,1,24242,100` → `S,3` → `S,0` after the quiet time → `S,4` during the IMU power cut → `S,0` after recovery; reads during the run returned `S,3`, `S,0`, `S,4` (always the current state) |
+| event while nobody is subscribed | `xiao_hil`, Mac connects 30 s after boot | board: `E,1,24096,100 -> no subscriber, kept for later`; Mac: read `S,3`, then 3 ms after subscribing `RX E,1,24096,100` and `RX S,3`; board: `-> BLE queued (kept while no phone was subscribed)` |
+| reconnect after a disconnect | same boot | the Mac found and connected again at once (advertising restarted); saw `S,4` and `S,0` around the power cut |
+
 ## Hardware self-test (`xiao_hil`, no shaking needed)
 
 ```sh
@@ -160,6 +179,12 @@ event at 24.1 s, 208 window rows, `E,1,24185,100 -> no subscriber, kept for late
 active 7 s at ~50 % with 4–5 edges/s, Cooldown 26.1 s, Monitoring 47.2 s; IMU power cut:
 invalid from 61.3 s, valid again 67.3 s, 140 samples counted as missed, 3 recoveries; no
 reset in 3 minutes (two-channel watchdog fed correctly).
+
+Again on 2026-12-06 with the alert sent before the window is written: setup 473 ms;
+Candidate 21.1 s, Alert and the event 24.1 s (`E,1,24096,100` printed before
+`# event at t_ms=24082`, 14 ms apart), 208 window rows, LED active 24.1–30.1 s at ~50 %,
+Cooldown 26.1 s, Monitoring 47.2 s, invalid 61.3–67.3 s, 140 missed, 3 recoveries, no
+reset. The BLE side of these runs is in the table above.
 
 ## End-to-end test on the board
 
@@ -185,7 +210,10 @@ BLE advertising:
   (`data/recordings/2026-12-05_integrated_final_rest_desk.csv`): 31,601 samples, 0 missed,
   0 polled, 0 errors, Monitoring / valid / score 0 throughout, no resets.
 
-Steps 2, 7, 8 and the real shaking in 5, 6 and 9 still need a person and a phone.
+Steps 2, 4 and 7 were checked on 2026-12-06 from a Mac in place of the phone, with the
+self-test's synthetic event in place of shaking (see "BLE from a Mac" above). Still to do
+with a person: step 2 once with nRF Connect on a phone (rubric item 6), the dashboard (8),
+and the real shaking in 5, 6 and 9.
 
 Keep the recordings from steps 3–9 in `data/recordings/` (see
 [RECORDING_PROTOCOL.md](RECORDING_PROTOCOL.md)) so B can tune the detector on them.
@@ -229,6 +257,7 @@ clipping no longer invalidates a window.
 | 10 | Only the acquisition thread fed the watchdog | A / glue | **Fixed** (two watchdog channels) |
 | 11 | With the watchdog on, the first upload attempt always failed, and PlatformIO said SUCCESS | tooling | **Fixed** (automatic retry, real failure reporting) |
 | 12 | Warm-up (first 4 s) is not shown on the phone | C | note |
+| 13 | The 4 s event window was written to serial before the alert, so with a computer listening the phone's `E` (and its uptime) came ~90 ms late (found with the Mac BLE test, 2026-12-06) | glue | **Fixed** (alert first, then the window; e2e test checks the order) |
 
 ## Tests
 

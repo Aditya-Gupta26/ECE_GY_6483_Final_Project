@@ -59,7 +59,8 @@ int BLECharacteristic::writeValue(const uint8_t value[], int length, bool)
     bool notify = (props_ & BLENotify) && b.subscribed;
     bool delivered = notify && b.connected;
     b.writes.push_back({std::string(reinterpret_cast<const char *>(value), (size_t)(length > 0 ? length : 0)),
-                        length, delivered && !b.notify_fails, fake::millis_now});
+                        length, delivered && !b.notify_fails, fake::millis_now,
+                        fake::console_printf_lines().size()});
     b.calls.push_back("writeValue");
     if (notify) return delivered && !b.notify_fails ? stored : 0;
     return stored;

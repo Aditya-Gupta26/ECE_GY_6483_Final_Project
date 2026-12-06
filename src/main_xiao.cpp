@@ -32,13 +32,16 @@ static ImuSample s_window[imu::kWindowLen];
 // The brief (section 4, step 6): on a suspected event, "timestamp it, save a short
 // sensor-data window". The 4 s window that triggered the latest event is kept in RAM
 // and written to the console as comment lines ("# ev,<csv>"), which the recording
-// tools skip; with no computer listening, the writes return at once.
+// tools skip; with no computer listening, the writes return at once. Called AFTER the
+// alert is raised: with a computer listening the 208 lines take ~90 ms (measured).
+// detected_ms is the detection time on the IMU clock, the clock of the rows.
 static ImuSample s_event_window[imu::kWindowLen];
-static void save_event_window(const ImuSample *window, uint32_t count, unsigned score)
+static void save_event_window(const ImuSample *window, uint32_t count, unsigned score,
+                              uint32_t detected_ms)
 {
     std::memcpy(s_event_window, window, count * sizeof(ImuSample));
     if (!console_printf("event at t_ms=%lu score=%u: %lu samples follow (ev," IMU_CSV_COLUMNS ")",
-                        (unsigned long)imu_now_ms(), score, (unsigned long)count)) {
+                        (unsigned long)detected_ms, score, (unsigned long)count)) {
         return;
     }
     char line[64];
@@ -235,7 +238,6 @@ void loop()
         const uint32_t windowNow = imu_now_ms();
         const auto result = s_detector.update(status.sensor_ok ? s_window : nullptr,
                                                count, windowNow);
-        if (result.newEvent) save_event_window(s_window, count, result.score);
 #if defined(SYNAPSENSE_BLE)
         if (!status.sensor_ok) {
             Alerts::setState(Alerts::State::Fault);
@@ -252,6 +254,8 @@ void loop()
             Alerts::setState(Alerts::State::Fault);
         }
 #endif
+        // The alert (LED, BLE) is out first; then the slower write-out of the window.
+        if (result.newEvent) save_event_window(s_window, count, result.score, windowNow);
         char line[96];
         const int length = std::snprintf(
             line, sizeof(line), "{\"newEvent\":%s,\"state\":\"%s\",\"score\":%u,\"valid\":%s}\n",
