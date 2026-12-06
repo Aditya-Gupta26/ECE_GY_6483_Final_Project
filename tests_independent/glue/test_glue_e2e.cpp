@@ -173,10 +173,11 @@ static void sc_episode(const char *json_out)
     const double latency = (ev_t - on * 1000.0) / 1000.0;
     CHECK_MSG(latency > 0 && latency < 8.0, "event " + std::to_string(latency) + " s after onset");
     chk::note("event " + std::to_string(latency).substr(0, 4) + " s after shaking onset; story " + st);
-    // back to Monitoring within ~4 s window + 3 s cooldown (+2 updates) after the end
+    // back to Monitoring after 10 s of quiet (revised detector, 2026-12-05): the score
+    // drops within ~1 s of the end (newest-second intensity), then 10 s (+ update grid)
     uint32_t back = 0;
     for (auto &x : n) if (x.imu_ms > off * 1000 && x.v == "S,0" && !back) back = x.imu_ms;
-    CHECK_MSG(back > 0 && back < off * 1000 + 9000, "rearmed at " + std::to_string(back));
+    CHECK_MSG(back >= off * 1000 + 10000 && back < off * 1000 + 13000, "rearmed at " + std::to_string(back));
     SECTION("episode: LED blinks after the event");
     int pulses = 0;
     uint32_t first_on = 0;

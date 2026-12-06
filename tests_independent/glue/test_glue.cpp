@@ -81,6 +81,8 @@ Result Detector::update(const ImuSample *samples, unsigned count, uint32_t nowMs
     }
     state_ = r.state;   // (keeps the class's private members in use)
     since_ = nowMs;
+    quiet_ = false;
+    quietSince_ = nowMs;
     return r;
 }
 const char *stateName(State s)

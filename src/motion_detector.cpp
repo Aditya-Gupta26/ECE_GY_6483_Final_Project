@@ -6,61 +6,106 @@
 
 namespace synapsense {
 namespace {
+// Tuning (docs/PART_B.md). Revised on the Integrations branch (2026-12-05) after the
+// independent characterisation in tests_independent/detector: see docs/INTEGRATION.md.
+constexpr unsigned kCandidateScore = 70;   // a window scoring this much is a candidate match
+constexpr unsigned kQuietScore = 35;       // at or below: the motion has subsided
+constexpr uint32_t kPersistMs = 3000;      // a candidate must hold this long to alert
+constexpr uint32_t kAlertMs = 2000;        // Alert lasts at least this long
+constexpr uint32_t kRearmQuietMs = 10000;  // quiet this long ends the episode (one alert per episode)
+constexpr int32_t kMaxAgeMs = 250;         // newest sample older than this: stale window
+
 float ramp(float value, float low, float high) {
     return std::max(0.0f, std::min(1.0f, (value - low) / (high - low)));
 }
 
 bool usable(const ImuSample* samples, unsigned count, uint32_t nowMs) {
-    if (!samples || count != imu::kWindowLen ||
-        nowMs - samples[count - 1].t_ms > 250u) return false;
-    for (unsigned i = 0; i < count; ++i) {
-        if (imu_is_saturated(&samples[i])) return false;
-        if (i > 0 && (samples[i].t_ms == samples[i - 1].t_ms ||
+    if (!samples || count != imu::kWindowLen) return false;
+    // Signed age: a sample stored just after nowMs was read (slightly "in the future")
+    // counts as fresh too.
+    const int32_t age = static_cast<int32_t>(nowMs - samples[count - 1].t_ms);
+    if (age > kMaxAgeMs || age < -kMaxAgeMs) return false;
+    for (unsigned i = 1; i < count; ++i) {
+        // Clipped samples are kept: clipping only makes strong motion look a little
+        // weaker, while rejecting the window turned the most violent shaking into a
+        // data-quality fault instead of an alert. (Task A still counts them.)
+        if (samples[i].t_ms == samples[i - 1].t_ms ||
             imu_missed_between(samples[i - 1].t_ms, samples[i].t_ms,
-                               1000000u / imu::kOdrHz))) return false;
+                               1000000u / imu::kOdrHz)) return false;
     }
     return true;
 }
 
-unsigned matchScore(const ImuSample* samples, unsigned count) {
+// Intensity 0..1 of samples [first, count): acceleration and rotation RMS around the
+// window's means (removes gravity and the gyro offset).
+float intensity(const ImuSample* samples, unsigned first, unsigned count,
+                const float accMean[3], const float gyroMean[3]) {
     float accEnergy = 0;
     float gyroEnergy = 0;
-    float means[3]{};
-    for (unsigned axis = 0; axis < 3; ++axis) {
-        float gyroMean = 0;
-        for (unsigned i = 0; i < count; ++i) {
-            means[axis] += samples[i].acc[axis];
-            gyroMean += samples[i].gyro[axis];
-        }
-        means[axis] /= count;
-        gyroMean /= count;
-        for (unsigned i = 0; i < count; ++i) {
-            const float a = samples[i].acc[axis] - means[axis];
-            const float g = samples[i].gyro[axis] - gyroMean;
+    for (unsigned i = first; i < count; ++i) {
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            const float a = samples[i].acc[axis] - accMean[axis];
+            const float g = samples[i].gyro[axis] - gyroMean[axis];
             accEnergy += a * a;
             gyroEnergy += g * g;
         }
     }
+    const float n = static_cast<float>(count - first);
+    const float acceleration = std::sqrt(accEnergy / n) * imu::kAccGPerLsb;
+    const float rotation = std::sqrt(gyroEnergy / n) * imu::kGyroDpsPerLsb;
+    return 0.65f * ramp(acceleration, 0.20f, 0.95f) + 0.35f * ramp(rotation, 30.0f, 145.0f);
+}
+
+// Acceleration autocorrelation at `lag` samples (not normalised).
+float correlation(const ImuSample* samples, unsigned count, unsigned lag, const float accMean[3]) {
+    float cross = 0;
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        for (unsigned i = lag; i < count; ++i) {
+            cross += (samples[i].acc[axis] - accMean[axis]) *
+                     (samples[i - lag].acc[axis] - accMean[axis]);
+        }
+    }
+    return cross;
+}
+
+unsigned matchScore(const ImuSample* samples, unsigned count) {
+    float accMean[3]{};
+    float gyroMean[3]{};
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        for (unsigned i = 0; i < count; ++i) {
+            accMean[axis] += samples[i].acc[axis];
+            gyroMean[axis] += samples[i].gyro[axis];
+        }
+        accMean[axis] /= count;
+        gyroMean[axis] /= count;
+    }
+    const float accEnergy = correlation(samples, count, 0, accMean);
     if (accEnergy <= 0) return 0;
 
+    // Rhythm: the highest autocorrelation PEAK at a lag of 1/6 to 2/3 s, i.e. motion
+    // that repeats at about 1.5-6 Hz. Only local maxima count: slow, smooth motion
+    // correlates strongly at every short lag without repeating, and is not rhythm.
     const unsigned hz = (imu_rate_millihz(count, samples[0].t_ms,
                                           samples[count - 1].t_ms) + 500) / 1000;
+    const unsigned low = (hz + 5) / 6;
+    const unsigned high = 2 * hz / 3;
     float rhythm = 0;
-    for (unsigned lag = (hz + 5) / 6; lag <= 2 * hz / 3 && lag < count; ++lag) {
-        float cross = 0;
-        for (unsigned axis = 0; axis < 3; ++axis) {
-            for (unsigned i = lag; i < count; ++i) {
-                cross += (samples[i].acc[axis] - means[axis]) *
-                         (samples[i - lag].acc[axis] - means[axis]);
-            }
-        }
-        rhythm = std::max(rhythm, cross / accEnergy);
+    float previous = correlation(samples, count, low - 1, accMean);
+    float current = correlation(samples, count, low, accMean);
+    for (unsigned lag = low; lag <= high && lag + 1 < count; ++lag) {
+        const float next = correlation(samples, count, lag + 1, accMean);
+        if (current >= previous && current >= next) rhythm = std::max(rhythm, current / accEnergy);
+        previous = current;
+        current = next;
     }
-    const float acceleration = std::sqrt(accEnergy / count) * imu::kAccGPerLsb;
-    const float rotation = std::sqrt(gyroEnergy / count) * imu::kGyroDpsPerLsb;
-    const float intensity = 0.65f * ramp(acceleration, 0.20f, 0.95f)
-                          + 0.35f * ramp(rotation, 30.0f, 145.0f);
-    return static_cast<unsigned>(100 * intensity * ramp(rhythm, 0.25f, 0.72f) + 0.5f);
+
+    // The whole 4 s AND the newest second must be intense: the score then follows the
+    // current motion, so a short burst stops counting as soon as it ends instead of
+    // staying a "match" while it is still inside the window.
+    const unsigned recentFrom = count > hz ? count - hz : 0;
+    const float level = std::min(intensity(samples, 0, count, accMean, gyroMean),
+                                 intensity(samples, recentFrom, count, accMean, gyroMean));
+    return static_cast<unsigned>(100 * level * ramp(rhythm, 0.25f, 0.72f) + 0.5f);
 }
 }
 
@@ -77,25 +122,40 @@ const char* stateName(State state) {
 Result Detector::update(const ImuSample* samples, unsigned count, uint32_t nowMs) {
     const bool valid = usable(samples, count, nowMs);
     const unsigned score = valid ? matchScore(samples, count) : 0;
+    const bool match = valid && score >= kCandidateScore;
     const auto elapsed = nowMs - since_;
     State next = state_;
     switch (state_) {
         case State::Monitoring:
-            if (valid && score >= 70) next = State::Candidate;
+            if (match) next = State::Candidate;
             break;
         case State::Candidate:
-            if (!valid || score < 70) next = State::Monitoring;
-            else if (elapsed >= 2000) next = State::Alert;
+            if (!match) next = State::Monitoring;
+            else if (elapsed >= kPersistMs) next = State::Alert;
             break;
         case State::Alert:
-            if (elapsed >= 2000) next = State::Cooldown;
+            if (elapsed >= kAlertMs) next = State::Cooldown;
             break;
         case State::Cooldown:
-            if (valid && elapsed >= 3000 && score <= 35) next = State::Monitoring;
+            // The episode ends only after the score has stayed low for kRearmQuietMs, so
+            // pauses within one episode don't cause a second alert.
+            if (valid && score <= kQuietScore) {
+                if (!quiet_) {
+                    quiet_ = true;
+                    quietSince_ = nowMs;
+                } else if (nowMs - quietSince_ >= kRearmQuietMs) {
+                    next = State::Monitoring;
+                }
+            } else {
+                quiet_ = false;
+            }
             break;
     }
     const bool newEvent = next == State::Alert && state_ != State::Alert;
-    if (next != state_) since_ = nowMs;
+    if (next != state_) {
+        since_ = nowMs;
+        quiet_ = false;
+    }
     state_ = next;
     return {newEvent, state_, score, valid};
 }

@@ -7,8 +7,10 @@
 // candidate threshold 70 (README); a high match must persist before alerting; newEvent
 // only on entry to Alert; cooldown ends only when its timer has elapsed AND motion
 // subsided. The timer lengths and the reset threshold are not documented anywhere but the
-// code; they are tested as constants (Candidate 2 s, Alert 2 s, Cooldown 3 s, reset <= 35)
-// and listed in the report.
+// code; they are tested as constants and listed in the report. Revised detector
+// (2026-12-05, docs/INTEGRATION.md): Candidate must persist 3 s, Alert lasts 2 s, Cooldown
+// ends after the score has stayed valid and <= 35 for 10 s; clipped samples keep a window
+// usable; a newest sample up to 250 ms after nowMs counts as fresh.
 #include "check.h"
 #include "gen.h"
 #include "imu_config.h"
@@ -132,15 +134,16 @@ static void test_validity()
             if (probe(retime(rest, T - age), T).valid) max_ok = age;
         chk::note("freshness limit found: newest sample up to " + std::to_string(max_ok) + " ms old is accepted");
         // A sample newer than nowMs happens when nowMs is read before the copy and the
-        // acquisition thread stores a sample in between (src/main_xiao.cpp reads
-        // imu_now_ms() first). Such a window is not stale.
-        std::string fut;
-        for (uint32_t ahead : {1u, 2u, 5u}) {
+        // acquisition thread stores a sample in between. Revised detector (2026-12-05):
+        // such a window counts as fresh, up to 250 ms "ahead"; far ahead is stale.
+        for (uint32_t ahead : {1u, 2u, 5u, 100u, 250u}) {
             Result r = probe(retime(rest, T + ahead), T);
-            fut += " +" + std::to_string(ahead) + "ms:" + (r.valid ? "valid" : "INVALID");
+            CHECK_MSG(r.valid, "newest sample " + std::to_string(ahead) + " ms after nowMs must count as fresh");
         }
-        chk::note("RISK: newest sample stamped after nowMs ->" + fut +
-                  " (unsigned age wraps to ~4e9 and the window is treated as stale)");
+        for (uint32_t ahead : {251u, 1000u, 60000u}) {
+            Result r = probe(retime(rest, T + ahead), T);
+            CHECK_MSG(!r.valid, "newest sample " + std::to_string(ahead) + " ms after nowMs must count as stale");
+        }
     }
 
     SECTION("validity: lost samples (gaps) at start, middle and end");
@@ -203,22 +206,33 @@ static void test_validity()
         CHECK(!probe(back, T).valid);
     }
 
-    SECTION("validity: clipping on any axis at any position");
+    SECTION("validity: clipping on any axis at any position keeps the window usable");
     {
+        // Revised detector (2026-12-05): clipped samples only make strong motion look a
+        // little weaker; they must not turn the window into a data-quality failure.
         long bad = 0;
         for (int axis = 0; axis < 6; axis++) {
             for (int16_t v : {(int16_t)32767, (int16_t)-32768}) {
                 for (unsigned pos : {0u, N / 2, N - 1}) {
                     Win w = rest;
                     if (axis < 3) w[pos].acc[axis] = v; else w[pos].gyro[axis - 3] = v;
-                    if (probe(w, T).valid) bad++;
+                    if (!probe(w, T).valid) bad++;
                 }
             }
-            Win ok = rest;   // one count inside the range is not clipping
-            if (axis < 3) ok[N / 2].acc[axis] = 32766; else ok[N / 2].gyro[axis - 3] = -32767;
-            CHECK_MSG(probe(ok, T).valid, "axis " + std::to_string(axis) + " at +/-limit-1");
         }
         CHECK_EQ(bad, 0L);
+        // violent shaking that clips on every cycle still scores as a strong match
+        Win clipped = make_window(shake(4.0, 20.0, 2500.0), T - 5);
+        long n_clipped = 0;
+        for (auto &x : clipped) {
+            for (int a = 0; a < 3; a++) {
+                if (x.acc[a] == 32767 || x.acc[a] == -32768 || x.gyro[a] == 32767 || x.gyro[a] == -32768) { n_clipped++; break; }
+            }
+        }
+        Result r = probe(clipped, T);
+        CHECK_MSG(n_clipped > 0, "the generator must actually clip");
+        CHECK(r.valid);
+        CHECK_MSG(r.score >= 70, "score " + std::to_string(r.score));
     }
 }
 
@@ -357,16 +371,25 @@ struct Driver {
 struct Model {
     State s = State::Monitoring;
     uint32_t since = 0;
+    bool quiet = false;
+    uint32_t quiet_since = 0;
     bool step(bool valid, unsigned score, uint32_t now)
     {
         const uint32_t el = now - since;
         State n = s;
         if (s == State::Monitoring) { if (valid && score >= 70) n = State::Candidate; }
-        else if (s == State::Candidate) { if (!valid || score < 70) n = State::Monitoring; else if (el >= 2000) n = State::Alert; }
+        else if (s == State::Candidate) { if (!valid || score < 70) n = State::Monitoring; else if (el >= 3000) n = State::Alert; }
         else if (s == State::Alert) { if (el >= 2000) n = State::Cooldown; }
-        else { if (valid && el >= 3000 && score <= 35) n = State::Monitoring; }
+        else {
+            if (valid && score <= 35) {
+                if (!quiet) { quiet = true; quiet_since = now; }
+                else if (now - quiet_since >= 10000) n = State::Monitoring;
+            } else {
+                quiet = false;
+            }
+        }
         const bool ev = (n == State::Alert && s != State::Alert);
-        if (n != s) since = now;
+        if (n != s) { since = now; quiet = false; }
         s = n;
         return ev;
     }
@@ -396,10 +419,10 @@ static void test_state_machine()
     const Win &w69 = by_score[69], &w70 = by_score[70], &w71 = by_score[71];
     (void)w34; (void)w71;
 
-    SECTION("state: sustained high match at 1 Hz -> C C A(new) A Co Co ...");
+    SECTION("state: sustained high match at 1 Hz -> C C C A(new) A Co Co ...");
     {
         Driver D(T0);
-        std::string got, want = "C C A* A Co Co Co Co Co Co Co Co Co Co Co Co Co Co Co Co ";
+        std::string got, want = "C C C A* A Co Co Co Co Co Co Co Co Co Co Co Co Co Co Co ";
         for (int k = 0; k < 20; k++) {
             Result r = D.step(K_WIN, &high, 1000);
             got += sname(r.state) + (r.newEvent ? "*" : "") + " ";
@@ -428,27 +451,31 @@ static void test_state_machine()
         CHECK_EQ(D.invariant_fail, 0L);
     }
 
-    SECTION("state: candidate must persist 2000 ms (score >= 70 at every update)");
+    SECTION("state: candidate must persist 3000 ms (score >= 70 at every update)");
     {
         Driver D(T0);
         CHECK(D.step(K_WIN, &w70, 1000).state == State::Candidate);
         Result r = D.step(K_WIN, &w70, 1000);
         CHECK(r.state == State::Candidate && !r.newEvent);
-        r = D.step(K_WIN, &w70, 999);   // 1999 ms after entry
+        r = D.step(K_WIN, &w70, 1000);
         CHECK(r.state == State::Candidate && !r.newEvent);
-        r = D.step(K_WIN, &w70, 1);     // 2000 ms
+        r = D.step(K_WIN, &w70, 999);   // 2999 ms after entry
+        CHECK(r.state == State::Candidate && !r.newEvent);
+        r = D.step(K_WIN, &w70, 1);     // 3000 ms
         CHECK(r.state == State::Alert && r.newEvent);
         // irregular spacing: one late update is enough
         Driver E(T0);
         E.step(K_WIN, &high, 1000);
-        r = E.step(K_WIN, &high, 2500);
+        r = E.step(K_WIN, &high, 3500);
         CHECK(r.state == State::Alert && r.newEvent);
-        // 2 s of candidate with a 69 in between restarts the count
+        // a 69 in between restarts the count
         Driver F(T0);
+        F.step(K_WIN, &high, 1000);
         F.step(K_WIN, &high, 1000);
         F.step(K_WIN, &high, 1000);
         CHECK(F.step(K_WIN, &w69, 500).state == State::Monitoring);
         CHECK(F.step(K_WIN, &high, 500).state == State::Candidate);
+        CHECK(F.step(K_WIN, &high, 1000).state == State::Candidate);
         CHECK(F.step(K_WIN, &high, 1000).state == State::Candidate);
         CHECK(F.step(K_WIN, &high, 1000).newEvent);
         CHECK_EQ(D.invariant_fail + E.invariant_fail + F.invariant_fail, 0L);
@@ -458,6 +485,7 @@ static void test_state_machine()
     {
         for (int variant = 0; variant < 4; variant++) {
             Driver D(T0);
+            D.step(K_WIN, &high, 1000);
             D.step(K_WIN, &high, 1000);
             D.step(K_WIN, &high, 1000);
             Result r = D.step(K_WIN, &high, 1000);
@@ -474,32 +502,49 @@ static void test_state_machine()
         }
     }
 
-    SECTION("state: Cooldown ends only after 3000 ms AND a valid score <= 35");
+    SECTION("state: Cooldown ends only after 10 s of continuous valid score <= 35");
     {
         auto to_cooldown = [&](Driver &D) {
-            for (int k = 0; k < 5; k++) D.step(K_WIN, &high, 1000);
+            for (int k = 0; k < 6; k++) D.step(K_WIN, &high, 1000);
             CHECK(D.prev == State::Cooldown);
         };
         Driver D(T0);
         to_cooldown(D);
-        CHECK(D.step(K_WIN, &rest, 2999).state == State::Cooldown);   // timer not elapsed
-        CHECK(D.step(K_WIN, &w36, 1).state == State::Cooldown);       // 3000 ms but 36 > 35
-        CHECK(D.step(K_NULL, nullptr, 1000).state == State::Cooldown); // invalid never ends it
-        CHECK(D.step(K_STALE, &rest, 1000).state == State::Cooldown);
-        CHECK(D.step(K_WIN, &w35, 1000).state == State::Monitoring);  // 35 -> rearmed
-        Driver E(T0);
+        CHECK(D.step(K_WIN, &rest, 1000).state == State::Cooldown);   // quiet starts here
+        CHECK(D.step(K_WIN, &rest, 9999).state == State::Cooldown);   // 9999 ms quiet
+        CHECK(D.step(K_WIN, &w35, 1).state == State::Monitoring);     // 10000 ms, 35 counts as quiet
+        Driver E(T0);                                                 // a 36 restarts the quiet time
         to_cooldown(E);
-        CHECK(E.step(K_WIN, &rest, 3000).state == State::Monitoring);
-        Driver F(T0);
+        E.step(K_WIN, &rest, 1000);
+        CHECK(E.step(K_WIN, &rest, 8000).state == State::Cooldown);
+        CHECK(E.step(K_WIN, &w36, 1000).state == State::Cooldown);
+        CHECK(E.step(K_WIN, &w34, 1000).state == State::Cooldown);    // quiet again from here
+        CHECK(E.step(K_WIN, &rest, 9999).state == State::Cooldown);
+        CHECK(E.step(K_WIN, &rest, 1).state == State::Monitoring);
+        Driver F(T0);                                                 // invalid input restarts it too
         to_cooldown(F);
-        CHECK(F.step(K_WIN, &w69, 5000).state == State::Cooldown);    // between thresholds: hysteresis
-        CHECK(F.step(K_WIN, &w36, 5000).state == State::Cooldown);
-        CHECK(F.step(K_WIN, &w34, 1000).state == State::Monitoring);
-        // re-armed: a new sustained episode gives a second event
-        F.step(K_WIN, &high, 1000);
-        F.step(K_WIN, &high, 1000);
-        CHECK(F.step(K_WIN, &high, 1000).newEvent);
-        CHECK_EQ(D.invariant_fail + E.invariant_fail + F.invariant_fail, 0L);
+        F.step(K_WIN, &rest, 1000);
+        F.step(K_WIN, &rest, 9000);
+        CHECK(F.step(K_NULL, nullptr, 500).state == State::Cooldown);
+        CHECK(F.step(K_STALE, &rest, 500).state == State::Cooldown);
+        CHECK(F.step(K_WIN, &rest, 1000).state == State::Cooldown);
+        CHECK(F.step(K_WIN, &rest, 10000).state == State::Monitoring);
+        Driver G(T0);                                                 // between the thresholds: hysteresis
+        to_cooldown(G);
+        for (int k = 0; k < 60; k++) CHECK(G.step(K_WIN, k % 2 ? &w69 : &w36, 1000).state == State::Cooldown);
+        // one episode with pauses: 2 s of shaking every 7 s for 2 minutes -> no second event
+        long events = 0;
+        for (int k = 0; k < 120; k++) events += G.step(K_WIN, (k % 7) < 2 ? &high : &rest, 1000).newEvent;
+        CHECK_EQ(events, 0L);
+        CHECK(G.prev == State::Cooldown);
+        // after 10 s of quiet a new sustained episode gives a second event
+        for (int k = 0; k < 11; k++) G.step(K_WIN, &rest, 1000);
+        CHECK(G.prev == State::Monitoring);
+        G.step(K_WIN, &high, 1000);
+        G.step(K_WIN, &high, 1000);
+        G.step(K_WIN, &high, 1000);
+        CHECK(G.step(K_WIN, &high, 1000).newEvent);
+        CHECK_EQ(D.invariant_fail + E.invariant_fail + F.invariant_fail + G.invariant_fail, 0L);
     }
 
     SECTION("state: invalid input in Monitoring stays Monitoring");
@@ -523,14 +568,14 @@ static void test_state_machine()
         std::vector<Step> script;
         auto add = [&](Kind k, const Win *w, uint32_t dt, int times) { for (int i = 0; i < times; i++) script.push_back({k, w, dt}); };
         add(K_WIN, &rest, 1000, 3);
-        add(K_WIN, &high, 1000, 10);
-        add(K_WIN, &rest, 1000, 8);
-        add(K_WIN, &w70, 700, 4);
+        add(K_WIN, &high, 1000, 10);     // event 1
+        add(K_WIN, &rest, 1000, 12);     // 10 s quiet: re-armed
+        add(K_WIN, &w70, 700, 4);        // 2100 ms of candidate: too short
         add(K_NULL, nullptr, 1000, 2);
-        add(K_WIN, &high, 1013, 9);
+        add(K_WIN, &high, 1013, 9);      // event 2
         add(K_WIN, &w36, 1000, 5);
-        add(K_WIN, &w35, 999, 3);
-        add(K_WIN, &high, 1000, 6);
+        add(K_WIN, &w35, 999, 12);       // 10.99 s quiet: re-armed
+        add(K_WIN, &high, 1000, 6);      // event 3
         auto run = [&](uint32_t start) {
             Driver D(start);
             std::vector<Result> out;
@@ -564,18 +609,21 @@ static void test_state_machine()
     {
         const Win *wins[] = {&high, &rest, &w69, &w70, &w71, &w34, &w35, &w36};
         std::mt19937 rng(2026);
-        const uint32_t dts[] = {1, 500, 999, 1000, 1001, 1999, 2000, 2001, 2999, 3000, 3001};
+        const uint32_t dts[] = {1, 500, 999, 1000, 1001, 1999, 2000, 2001, 2999, 3000, 3001, 9999, 10000, 10001};
         long mism = 0, alerts = 0, cooldown_exits = 0;
         for (int run = 0; run < 30; run++) {
             const uint32_t start = (run % 3 == 0) ? 0u - (uint32_t)(rng() % 60000) : (uint32_t)rng();
             Driver D(start);
             Model M;
+            int phase = 0, phase_left = 0;   // 0 active, 1 quiet, 2 anything: so every state is reached
             for (int k = 0; k < 1000; k++) {
+                if (phase_left-- <= 0) { phase = (int)(rng() % 3); phase_left = 1 + (int)(rng() % 20); }
                 const int pick = (int)(rng() % 12);
-                Kind kind = pick < 8 ? K_WIN : pick < 10 ? K_NULL : K_STALE;
+                Kind kind = pick < 10 ? K_WIN : pick < 11 ? K_NULL : K_STALE;
                 const Win *w = wins[rng() % 8];
-                if (pick < 4) w = (rng() % 2) ? &high : &w70;   // spend time in the upper states
-                const uint32_t dt = (rng() % 3 == 0) ? dts[rng() % 11] : 1000u + (uint32_t)(rng() % 40);
+                if (phase == 0 && pick < 8) w = (rng() % 2) ? &high : &w70;
+                if (phase == 1 && pick < 11) { kind = K_WIN; w = (rng() % 3) ? &rest : ((rng() % 2) ? &w34 : &w35); }
+                const uint32_t dt = (rng() % 3 == 0) ? dts[rng() % 14] : 1000u + (uint32_t)(rng() % 40);
                 const State before = D.prev;
                 Result r = D.step(kind, w, dt);
                 alerts += r.newEvent;
@@ -592,7 +640,7 @@ static void test_state_machine()
             CHECK_EQ(D.invariant_fail, 0L);
         }
         CHECK_EQ(mism, 0L);
-        CHECK(alerts > 200 && cooldown_exits > 200);   // the fuzz really cycles through all states
+        CHECK(alerts > 150 && cooldown_exits > 150);   // the fuzz really cycles through all states
         chk::note("fuzz: " + std::to_string(alerts) + " alerts, " + std::to_string(cooldown_exits) + " cooldown exits");
     }
 }

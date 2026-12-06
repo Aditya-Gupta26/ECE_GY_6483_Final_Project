@@ -18,5 +18,7 @@ public:
 private:
     State state_ = State::Monitoring;
     uint32_t since_ = 0;
+    bool quiet_ = false;        // Cooldown: the score has been low since quietSince_
+    uint32_t quietSince_ = 0;
 };
 }
