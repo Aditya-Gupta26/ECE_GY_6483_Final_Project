@@ -16,7 +16,7 @@
   --panel: light-dark(#f3f6fb, #111a2a);
   --sky: light-dark(#e7efff, #162440);
   --blue: light-dark(#1b4fd6, #7aa3ff);
-  --deep: #0a2a6e;
+  --deep: #071a4d;
   --alert: light-dark(#e2470b, #ff6a2b);
   --cand: light-dark(#86abf6, #4a78d8);
   --cool: light-dark(#b8c5da, #3b4c68);
@@ -44,9 +44,9 @@ p { margin: 0 0 14px; max-width: 70ch; }
 .nowrap { white-space: nowrap; }
 
 /* Opening band */
-.hero { position: relative; height: clamp(360px, 56vh, 700px); background: linear-gradient(125deg, #08245f 0%, #1748c0 48%, #4f8cff 78%, #b9d3ff 100%); display: grid; place-items: center; overflow: hidden; color: #fff; }
+.hero { position: relative; height: clamp(360px, 56vh, 700px); background: linear-gradient(35deg, #05143a 0%, #0b2e86 45%, #1a56db 80%, #3b82f6 100%); display: grid; place-items: center; overflow: hidden; color: #fff; }
 .hero-art { position: absolute; inset: 0; width: 100%; height: 100%; }
-.hero h1 { position: relative; margin: 0; padding: 0 16px; font-size: clamp(54px, 11vw, 148px); line-height: 1; font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: -.037em; font-weight: 800; color: #fff; text-align: center; text-shadow: 0 2px 30px rgba(4, 20, 60, .35); }
+.hero h1 { position: relative; margin: 0; padding: 0 16px; font-size: clamp(54px, 11vw, 148px); line-height: 1; font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: -.037em; font-weight: 800; color: #fff; text-align: center; text-shadow: 0 2px 30px rgba(3, 12, 40, .45); }
 .hero h1 .dot { color: #67e3c6; }   /* the dashboard's mint, as in its wordmark */
 
 .team { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 28px; padding-top: clamp(28px, 4vw, 44px); text-align: center; }

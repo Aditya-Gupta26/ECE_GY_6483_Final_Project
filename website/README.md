@@ -7,7 +7,7 @@ with four tabs: Product specifications, Technical overview, Design decisions, Te
 |---|---|
 | `index.html` | All the text, the team names and the four tabs |
 | `assets/style.css` | Layout and colours (light and dark) |
-| `assets/site.js` | Tabs, the opening texture, the alert replay, and the `MEDIA` list for videos and photos |
+| `assets/site.js` | Tabs, the cover texture, the alert replay, and the `MEDIA` list for videos and photos |
 | `assets/trace-data.js` | 34 s of the real shake test (`data/recordings/2026-12-06_phone_shake_tests.csv`, board time 1722–1756 s) used by the replay and the opening texture |
 | `assets/enclosure-exploded.png` | Case assembly render |
 | `assets/dashboard.jpg` | Screenshot of the web dashboard's demo alert |

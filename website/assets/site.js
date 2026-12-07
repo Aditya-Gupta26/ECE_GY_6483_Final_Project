@@ -18,6 +18,7 @@ const MEDIA = {
   'photo-assembled': '',  // Design decisions: photo of the assembled watch
   'test-shake': '',       // Testing: shake test video
   'test-selftest': '',    // Testing: hardware self-test video
+  'test-worn': '',        // Testing, physical testing: shaking with the watch worn on the wrist
 };
 
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -126,45 +127,47 @@ function drawHero() {
   if (!W || !H) return;
   let seed = 20261206;
   const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
-  // Smoothed distance from 1 g (gravity), capped at 6 g.
+  // Envelope of the shake test: distance from 1 g, rolling maximum, then smoothed (0..1).
   const acc = T ? T.acc_g : [];
-  const sig = acc.map((v, i) => {
-    const a = acc[Math.max(0, i - 1)], b = acc[Math.min(acc.length - 1, i + 1)];
-    return Math.min(Math.abs((a + v + b) / 3 - 1), 6) / 6;
-  });
-  const lines = Math.max(14, Math.min(34, Math.round(H / 19)));
+  const dev = acc.map(v => Math.min(Math.abs(v - 1), 6));
+  const env = dev.map((_, i) => { let m = 0; for (let k = Math.max(0, i - 5); k <= Math.min(dev.length - 1, i + 5); k++) m = Math.max(m, dev[k]); return m; });
+  const avg = (a, i, r) => { let t = 0, c = 0; for (let k = Math.max(0, i - r); k <= Math.min(a.length - 1, i + r); k++) { t += a[k]; c++; } return t / c; };
+  // Smooth ridge plus some of the real wiggle on top of it.
+  const sig = env.map((_, i) => (0.55 * avg(env, i, 9) + 0.45 * avg(dev, i, 1)) / 6);
+  const lines = Math.max(16, Math.min(40, Math.round(H / 15)));
   const sp = H / (lines + 2);
-  const amp = sp * 2.8;
+  const amp = sp * 3.6;
   const n = Math.max(60, Math.ceil(W / 3));
-  const L = Math.floor(sig.length * 0.55);
+  const L = Math.floor(sig.length * 0.6);
   let paths = '';
   for (let i = 0; i < lines; i++) {
-    const y0 = sp * (i + 1.6);
+    const y0 = sp * (i + 1.8);
     const start = Math.floor(rnd() * Math.max(1, sig.length - L));
-    const gain = 0.45 + 0.75 * rnd();
+    const gain = 0.35 + 0.8 * rnd();
     let d = 'M0 ' + H.toFixed(1) + ' L0 ' + y0.toFixed(1);
     for (let k = 0; k <= n; k++) {
       const x = k * W / n;
       const v = sig.length ? sig[start + Math.floor(k / n * (L - 1))] : 0;
-      const y = y0 - amp * gain * Math.pow(v, 0.75) + (rnd() - 0.5) * 0.8;
-      d += ' L' + x.toFixed(1) + ' ' + y.toFixed(1);
+      d += ' L' + x.toFixed(1) + ' ' + (y0 - amp * gain * Math.pow(v, 0.8)).toFixed(1);
     }
     d += ' L' + W.toFixed(1) + ' ' + H.toFixed(1) + 'Z';
-    const o = (0.22 + 0.5 * i / lines).toFixed(2);
-    paths += '<path d="' + d + '" fill="url(#hg)" stroke="rgba(255,255,255,' + o + ')" stroke-width="1.1"/>';
+    const o = (0.12 + 0.34 * i / lines).toFixed(2);
+    paths += '<path d="' + d + '" fill="url(#hg)" stroke="rgba(255,255,255,' + o + ')" stroke-width="0.9"/>';
   }
   const rx = Math.min(W * 0.42, 620), ry = Math.min(H * 0.3, 190);
   heroSvg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
   heroSvg.innerHTML =
     '<defs>' +
-    '<linearGradient id="hg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="' + W + '" y2="' + H * 0.9 + '">' +
-    '<stop offset="0" stop-color="#08245f"/><stop offset=".48" stop-color="#1748c0"/><stop offset=".8" stop-color="#4f8cff"/><stop offset="1" stop-color="#b9d3ff"/></linearGradient>' +
+    '<linearGradient id="hg" gradientUnits="userSpaceOnUse" x1="0" y1="' + H + '" x2="' + W + '" y2="0">' +
+    '<stop offset="0" stop-color="#05143a"/><stop offset=".45" stop-color="#0b2e86"/><stop offset=".8" stop-color="#1a56db"/><stop offset="1" stop-color="#3b82f6"/></linearGradient>' +
+    '<radialGradient id="hglow"><stop offset="0" stop-color="#93c5fd" stop-opacity=".32"/><stop offset="1" stop-color="#93c5fd" stop-opacity="0"/></radialGradient>' +
     '<radialGradient id="hf"><stop offset="0" stop-color="#1a1a1a"/><stop offset=".55" stop-color="#262626"/><stop offset="1" stop-color="#fff"/></radialGradient>' +
     '<mask id="hm" maskUnits="userSpaceOnUse" x="0" y="0" width="' + W + '" height="' + H + '"><rect width="' + W + '" height="' + H + '" fill="#fff"/>' +
     '<ellipse cx="' + W / 2 + '" cy="' + H / 2 + '" rx="' + rx + '" ry="' + ry + '" fill="url(#hf)"/></mask>' +
     '</defs>' +
     '<rect width="' + W + '" height="' + H + '" fill="url(#hg)"/>' +
-    '<g mask="url(#hm)">' + paths + '</g>';
+    '<g mask="url(#hm)">' + paths + '</g>' +
+    '<ellipse cx="' + W / 2 + '" cy="' + H / 2 + '" rx="' + rx * 1.1 + '" ry="' + ry * 1.5 + '" fill="url(#hglow)"/>';
 }
 const heroObserver = new ResizeObserver(drawHero);
 heroObserver.observe(heroSvg);
