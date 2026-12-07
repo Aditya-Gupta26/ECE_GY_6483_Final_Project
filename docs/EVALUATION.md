@@ -15,7 +15,7 @@ python3 tools/run_eval.py --update-baseline  # accept the current results as the
 | Piece | What it does |
 |---|---|
 | `tools/replay/replay_detector.cpp` | Replays a recording through `src/motion_detector.cpp` exactly as `loop()` runs it: a wake-up every 10 ms, the detector once at least 1000 ms have passed, the newest 208 samples, the clock read after the copy. With a label file it scores the run. `--compare-board` compares the replay with the detector output stored in the recording |
-| `tools/synth_eval.py` | Generates the synthetic set (fixed seeds): 24 seizure sequences and 3 files of each of 12 everyday activities, each with a label file |
+| `tools/synth_eval.py` | Generates the synthetic set (fixed seeds): 24 seizure sequences and 3 files of each of 19 everyday activities, each with a label file |
 | `data/eval/recordings.csv` | The real recordings in the evaluation, with their label files in `data/recordings/` |
 | `data/eval/baseline.json` | The accepted result for every file. `run_eval.py` fails on any regression against it |
 
@@ -63,7 +63,7 @@ the device detects a real seizure.
 | Set | Result |
 |---|---|
 | Synthetic seizure sequences | 9 of 24 detected, latency 4.1–7.2 s from the start of jerking |
-| Synthetic negatives | False alarms in vigorous brushing (1 of 3 files), hair brushing (2 of 3), steady hand shake (3 of 3). None in gentle or normal brushing, clapping, shaking water off, walking, running, typing, wrist drops or rest |
+| Synthetic negatives | False alarms in scrubbing dishes (3 of 3 files), steady hand shake (3 of 3), hair brushing (2 of 3), vigorous brushing (1 of 3), stirring (1 of 3). None in gentle or normal brushing, clapping, shaking water off, walking, running, typing, wrist drops, rest, eating, hammering, cycling, a car ride or sleep |
 | Real recordings | 0 false alarms in about 1.1 h of desk recordings; 3 alerts in the 3 hand-shake check episodes |
 
 **What the baseline shows:**

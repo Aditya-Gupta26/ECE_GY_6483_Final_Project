@@ -26,7 +26,9 @@ Everyday activities, the negatives (from the report's brushing and false-alarm s
   * a steady hand shake at 4-6 Hz like the team's 2026-12-06 test (voluntary: no tonic
     step, no slowing, normal movement afterwards);
   * clapping bursts, shaking water off the hands, walking, running, hair brushing,
-    typing, wrist drops onto a table, and rest.
+    typing, wrist drops onto a table, rest, scrubbing dishes, stirring, eating (hand to
+    mouth), hammering, cycling (handlebar vibration), a car or bus ride, and sleep with
+    turning over.
 
 Model: orientation is roll/pitch of the wrist; gravity rotates with it and the gyro reads
 the angle rates, so the two sensors agree. Linear acceleration is added in the sensor
@@ -334,6 +336,127 @@ def drops_timeline(rng, count):
     return segs
 
 
+def irregular_timeline(name, rng, f_lo, f_hi, peak_g, dur, roll, pitch, axis_jitter=0.6, rot=12.0):
+    """Rhythmic but irregular hand work (scrubbing dishes, stirring): the rate wanders inside
+    [f_lo, f_hi], the direction wanders, with short pauses."""
+    knots = [(0.0, rng.uniform(f_lo, f_hi))]
+    while knots[-1][0] < dur:
+        knots.append((knots[-1][0] + rng.uniform(1.0, 3.0), rng.uniform(f_lo, f_hi)))
+    pauses = [rng.uniform(0, dur) for _ in range(int(dur / 15))]
+    base = [rng.gauss(0, 1) for _ in range(3)]
+
+    def rate(u):
+        for (t0, f0), (t1, f1) in zip(knots, knots[1:]):
+            if t0 <= u < t1:
+                return f0 + (f1 - f0) * (u - t0) / (t1 - t0)
+        return knots[-1][1]
+    phase = [0.0]
+    last = [0.0]
+
+    def fn(u):
+        # integrate the wandering rate (u only moves forward within a render)
+        if u < last[0]:
+            phase[0], last[0] = 0.0, 0.0
+        phase[0] += 2 * math.pi * rate(u) * (u - last[0])
+        last[0] = u
+        e = smoothstep(u / 0.5) * smoothstep((dur - u) / 0.5)
+        for pz in pauses:   # a 1.5 s pause, faded in and out (no instant jump of the wrist)
+            if pz - 0.3 <= u < pz + 1.8:
+                fade = max(smoothstep((pz - u) / 0.3), smoothstep((u - pz - 1.5) / 0.3))
+                e *= 0.1 + 0.9 * fade
+        ax = [base[k] + axis_jitter * math.sin(0.3 * u + k) for k in range(3)]
+        n = math.sqrt(sum(a * a for a in ax)) or 1.0
+        a = peak_g * e * math.sin(phase[0])
+        return (roll + rot * e * math.sin(phase[0]), pitch + 0.5 * rot * e * math.cos(phase[0]),
+                (a * ax[0] / n, a * ax[1] / n, a * ax[2] / n))
+    return [still(5, roll, pitch, rng), Segment(dur, fn, label=name), still(5, roll, pitch, rng)]
+
+
+def eating_timeline(rng, dur):
+    """Hand to mouth every 4-10 s (forearm raised briefly), small movements in between."""
+    segs = [still(5, 0, -10, rng)]
+    t = 0.0
+    while t < dur:
+        up = rng.uniform(0.8, 1.5)
+        mouth = (rng.uniform(-20, 20), rng.uniform(50, 75))
+        segs.append(move_to(up, (0, -10), mouth, label="eating"))
+        segs.append(still(rng.uniform(1, 3), mouth[0], mouth[1], rng, breathing=0.02, label="eating"))
+        segs.append(move_to(up, mouth, (0, -10), label="eating"))
+        gap = rng.uniform(3, 8)
+        segs.append(typing_like(gap, rng, label="eating"))
+        t += 2 * up + gap + 2
+    return segs + [still(5, 0, -10, rng)]
+
+
+def typing_like(dur, rng, label=None):
+    keys = sorted(rng.uniform(0, dur) for _ in range(int(dur * 2)))
+
+    def fn(u):
+        a = 0.0
+        for k in keys:
+            if k > u:
+                break
+            if u - k < 0.08:
+                a += 0.12 * math.exp(-(u - k) * 40)
+        return 0, -10, (0.03 * math.sin(2 * u), a, 0.02 * math.sin(3 * u))
+    return Segment(dur, fn, label)
+
+
+def hammering_timeline(rng, dur):
+    f = rng.uniform(1.0, 2.2)
+
+    def fn(u):
+        x = (u * f) % 1.0
+        swing = math.sin(math.pi * min(x / 0.7, 1.0))
+        hit = 6.0 * math.exp(-(x - 0.7) * 60) * math.sin(2 * math.pi * 25 * (x - 0.7)) if x >= 0.7 else 0.0
+        return 0 + 40 * swing, 20, (0.8 * swing, 0.1 * swing, hit)
+    return [still(5, 0, 20, rng), Segment(dur, fn, label="hammering"), still(5, 0, 20, rng)], {"f": round(f, 2)}
+
+
+def vibration_timeline(name, rng, f_lo, f_hi, g_rms, dur, roll, pitch, bumps=0.0):
+    """Vehicle or handlebar vibration: broadband 8-25 Hz shaking plus occasional bumps."""
+    comps = [(rng.uniform(f_lo, f_hi), rng.uniform(0, 6), [rng.gauss(0, 1) for _ in range(3)]) for _ in range(6)]
+    bump_t = sorted(rng.uniform(0, dur) for _ in range(int(dur * bumps)))
+
+    def fn(u):
+        a = [0.0, 0.0, 0.0]
+        for f, ph, d in comps:
+            v = math.sin(2 * math.pi * f * u + ph)
+            for k in range(3):
+                a[k] += g_rms * 0.6 * v * d[k] / 3
+        for b in bump_t:
+            if 0 <= u - b < 0.3:
+                a[2] += 1.5 * math.exp(-(u - b) * 15) * math.sin(2 * math.pi * 6 * (u - b))
+        return roll + 2 * math.sin(0.5 * u), pitch, tuple(a)
+    return [still(5, roll, pitch, rng), Segment(dur, fn, label=name), still(5, roll, pitch, rng)]
+
+
+def cycling_timeline(rng, dur):
+    cad = rng.uniform(1.0, 1.6)   # pedal cadence, Hz: the hands on the bars rock a little
+    vib = vibration_timeline("cycling", rng, 8, 20, rng.uniform(0.1, 0.4), dur, 10, -30, bumps=0.2)
+    seg = vib[1]
+
+    def fn(u, inner=seg.fn):
+        r, p, a = inner(u)
+        rock = 0.15 * math.sin(2 * math.pi * cad * u)
+        return r + 4 * math.sin(2 * math.pi * cad * u), p, (a[0] + rock, a[1], a[2])
+    vib[1] = Segment(dur, fn, label="cycling")
+    return vib, {"cadence": round(cad, 2)}
+
+
+def sleep_turns_timeline(rng, dur):
+    segs, t = [], 0.0
+    r, p = 0.0, -5.0
+    while t < dur:
+        hold = rng.uniform(20, 60)
+        segs.append(still(hold, r, p, rng, breathing=0.003, label="sleep"))
+        r2, p2 = rng.uniform(-80, 80), rng.uniform(-30, 30)
+        segs.append(move_to(rng.uniform(1.5, 3.0), (r, p), (r2, p2), label="sleep"))
+        r, p = r2, p2
+        t += hold + 3
+    return segs
+
+
 # ---------------------------------------------------------------------------------------
 # Rendering a timeline into samples and labels
 # ---------------------------------------------------------------------------------------
@@ -437,6 +560,22 @@ def make_negative(outdir, kind, seed):
         segs, info = drops_timeline(rng, 6), {}
     elif kind == "rest":
         segs, info = [still(300, 3, -5, rng, label="rest")], {}
+    elif kind == "scrubbing":           # washing dishes, scrubbing a surface
+        segs, info = irregular_timeline("scrubbing", rng, 2.0, 4.5, rng.uniform(0.5, 1.5), 90, 0, 10), {}
+    elif kind == "stirring":            # stirring or whisking in a bowl
+        segs, info = irregular_timeline("stirring", rng, 1.5, 4.0, rng.uniform(0.3, 1.2), 60, 0, 0,
+                                        axis_jitter=1.5, rot=20), {}
+    elif kind == "eating":
+        segs, info = eating_timeline(rng, 120), {}
+    elif kind == "hammering":
+        segs, info = hammering_timeline(rng, 45)
+    elif kind == "cycling":
+        segs, info = cycling_timeline(rng, 120)
+    elif kind == "car_ride":
+        segs, info = vibration_timeline("car_ride", rng, 10, 25, rng.uniform(0.03, 0.12), 180, 0, -20,
+                                        bumps=0.1), {}
+    elif kind == "sleep":
+        segs, info = sleep_turns_timeline(rng, 300), {}
     else:
         raise ValueError(kind)
     rows, labs, starts, total = render(segs, 1000 + seed * 31 + NEGATIVES.index(kind))
@@ -449,7 +588,8 @@ def make_negative(outdir, kind, seed):
 
 
 NEGATIVES = ["brushing_gentle", "brushing_normal", "brushing_vigorous", "hand_shake", "clapping",
-             "water_off", "walking", "running", "hair_brushing", "typing", "wrist_drops", "rest"]
+             "water_off", "walking", "running", "hair_brushing", "typing", "wrist_drops", "rest",
+             "scrubbing", "stirring", "eating", "hammering", "cycling", "car_ride", "sleep"]
 
 
 def main(argv=None):
