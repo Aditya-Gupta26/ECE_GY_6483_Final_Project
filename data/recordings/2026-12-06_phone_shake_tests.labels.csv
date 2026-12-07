@@ -1,0 +1,4 @@
+start_ms,end_ms,label
+1570000,1600000,check_hand_shake
+1728000,1752000,check_hand_shake
+1760000,1782000,check_hand_shake

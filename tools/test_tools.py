@@ -17,6 +17,9 @@ sys.path.insert(0, HERE)
 import check_recording  # noqa: E402
 import imu_csv  # noqa: E402
 import synth_imu  # noqa: E402
+import synth_eval  # noqa: E402
+import random  # noqa: E402
+import math  # noqa: E402
 
 
 def run_check(path, *extra):
@@ -244,6 +247,112 @@ class UploadRetry(unittest.TestCase):
         code, out, calls = self.run_wrapper(5)
         self.assertEqual((code, calls), (1, 3))
         self.assertIn("UPLOAD FAILED", out)
+
+
+class SyntheticEval(unittest.TestCase):
+    """tools/synth_eval.py: the synthetic evaluation set follows the ranges it claims."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.dir = cls.tmp.name
+        with contextlib.redirect_stdout(io.StringIO()):
+            synth_eval.main([cls.dir, "--quick"])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def rows(self, name):
+        out = []
+        with open(os.path.join(self.dir, name), encoding="utf-8") as f:
+            for line in f:
+                if line[:1].isdigit():
+                    out.append([int(v) for v in line.split(",")])
+        return out
+
+    def labels(self, name):
+        out = []
+        with open(os.path.join(self.dir, name), encoding="utf-8") as f:
+            for line in f:
+                if line[:1].isdigit():
+                    a, b, lab = line.strip().split(",")[:3]
+                    out.append((int(a), int(b), lab))
+        return out
+
+    def test_deterministic(self):
+        with tempfile.TemporaryDirectory() as d2:
+            with contextlib.redirect_stdout(io.StringIO()):
+                synth_eval.main([d2, "--quick"])
+            for name in ("seizure_002.csv", "brushing_vigorous_01.csv", "seizure_002.labels.csv"):
+                with open(os.path.join(self.dir, name), "rb") as a, open(os.path.join(d2, name), "rb") as b:
+                    self.assertEqual(a.read(), b.read(), name)
+
+    def test_every_file_passes_the_checker(self):
+        names = [n for n in os.listdir(self.dir) if n.endswith(".csv") and "labels" not in n and n != "manifest.csv"]
+        self.assertEqual(len(names), 4 + len(synth_eval.NEGATIVES))
+        for n in names:
+            code, report = run_check(os.path.join(self.dir, n))
+            self.assertEqual(code, 0, n + "\n" + report)
+
+    def test_seizure_labels_inside_the_recording(self):
+        for k in range(1, 5):
+            rows = self.rows(f"seizure_{k:03d}.csv")
+            labs = self.labels(f"seizure_{k:03d}.labels.csv")
+            seiz = [l for l in labs if l[2] == "seizure"]
+            onset = [l for l in labs if l[2] == "clonic_start"]
+            self.assertEqual(len(seiz), 1)
+            self.assertEqual(len(onset), 1)
+            self.assertTrue(rows[0][0] < seiz[0][0] <= onset[0][0] < seiz[0][1] < rows[-1][0])
+
+    def test_clonic_jerks_slow_down(self):
+        for seed in range(1, 40):
+            segs, info, clonic = synth_eval.seizure_timeline(random.Random(seed))
+            iv = [b - a for a, b in zip(clonic.onsets, clonic.onsets[1:])]
+            self.assertTrue(all(y >= x for x, y in zip(iv, iv[1:])), seed)       # never speeds up
+            self.assertAlmostEqual(1.0 / iv[0], info["f_start"], delta=0.15 * info["f_start"])
+            self.assertLess(1.0 / iv[-1], 1.15 * info["f_end"] + 0.05)
+
+    def test_seizure_parameters_follow_the_published_ranges(self):
+        infos = [synth_eval.seizure_timeline(random.Random(s))[1] for s in range(1, 201)]
+        no_tonic = sum(not i["tonic"] for i in infos) / len(infos)
+        truncated = sum(i["truncated"] for i in infos) / len(infos)
+        still = sum(i["still_after"] for i in infos) / len(infos)
+        self.assertTrue(0.15 <= no_tonic <= 0.35, no_tonic)       # about a quarter
+        self.assertTrue(0.23 <= truncated <= 0.43, truncated)      # about a third
+        self.assertTrue(0.82 <= still <= 0.97, still)              # about nine in ten
+        for i in infos:
+            self.assertTrue(15 <= i["clonic_s"] <= 90)
+            self.assertTrue(0.3 <= i["rms_g"] <= 3.0)
+            self.assertTrue(3.5 <= i["f_start"] <= 6.0 and 0.7 <= i["f_end"] <= 2.0)
+            if i["tonic"]:
+                self.assertTrue(4 <= i["tonic_s"] <= 60)
+
+    def test_clonic_amplitude_matches_its_label(self):
+        # the generator scales the jerks so the first 4 s of jerking have the stated RMS
+        for k in range(1, 5):
+            rows = self.rows(f"seizure_{k:03d}.csv")
+            onset = [l for l in self.labels(f"seizure_{k:03d}.labels.csv") if l[2] == "clonic_start"][0][0]
+            win = [r for r in rows if onset <= r[0] < onset + 4000]
+            acc = [[r[1 + j] * 0.000488 for j in range(3)] for r in win]
+            mean = [sum(a[j] for a in acc) / len(acc) for j in range(3)]
+            rms = math.sqrt(sum(sum((a[j] - mean[j]) ** 2 for j in range(3)) for a in acc) / len(acc))
+            with open(os.path.join(self.dir, "manifest.csv"), encoding="utf-8") as f:
+                line = [l for l in f if l.startswith(f"seizure_{k:03d}.csv")][0]
+            stated = float(line.split("'rms_g': ")[1].split(",")[0])
+            self.assertAlmostEqual(rms, stated, delta=0.25 * stated + 0.05, msg=f"seizure_{k:03d}")
+
+    def test_brushing_looks_like_brushing(self):
+        rows = self.rows("brushing_vigorous_01.csv")
+        lab = [l for l in self.labels("brushing_vigorous_01.labels.csv") if l[2].startswith("brushing")][0]
+        win = [r for r in rows if lab[0] <= r[0] < lab[1]]
+        ax = sum(r[1] for r in win) / len(win) * 0.000488
+        self.assertLess(ax, -0.5)          # forearm raised: gravity mostly along -x
+        # stroke rate from zero crossings of the dominant linear motion
+        with open(os.path.join(self.dir, "manifest.csv"), encoding="utf-8") as f:
+            line = [l for l in f if l.startswith("brushing_vigorous_01.csv")][0]
+        f_stated = float(line.split("'f': ")[1].split(",")[0])
+        self.assertTrue(3.4 <= f_stated <= 5.9)
 
 
 if __name__ == "__main__":

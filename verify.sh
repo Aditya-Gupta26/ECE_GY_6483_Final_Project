@@ -4,7 +4,9 @@
 #   2. Python tests for the recording tools
 #   3. Part B replay test: the detector on every file in data/synthetic/
 #   4. The independent test suite in tests_independent/ (if present)
-#   5. Build every PlatformIO environment and make sure none of OUR files has a warning
+#   5. The evaluation: the detector replayed on the synthetic set and the labelled
+#      recordings, compared with data/eval/baseline.json (tools/run_eval.py)
+#   6. Build every PlatformIO environment and make sure none of OUR files has a warning
 #      (warnings inside the framework or downloaded libraries such as ArduinoBLE are
 #      not ours and are ignored)
 #
@@ -51,6 +53,13 @@ if [ -f tests_independent/run_all.sh ]; then
     else
         tail -40 "$LOGDIR/independent.log"; fail=1
     fi
+fi
+
+step "Evaluation (tools/run_eval.py: synthetic set + labelled recordings vs the baseline)"
+if python3 tools/run_eval.py > "$LOGDIR/eval.log" 2>&1; then
+    grep -E 'detected|latency|False alarms|Check episodes|EVALUATION' "$LOGDIR/eval.log"
+else
+    cat "$LOGDIR/eval.log"; fail=1
 fi
 
 ENVS=$(sed -n 's/^\[env:\(.*\)\]$/\1/p' platformio.ini)

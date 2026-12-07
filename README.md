@@ -191,6 +191,7 @@ sh verify.sh                         # everything below + build every environmen
 sh host_tests/run_tests.sh           # C++ unit tests for lib/imu_core
 python3 tools/test_tools.py          # tests for the recording tools
 sh tests_independent/run_all.sh      # independent suite (fetches ST's register files)
+python3 tools/run_eval.py            # detector on the synthetic set + labelled recordings (docs/EVALUATION.md)
 ```
 
 ## Documents
