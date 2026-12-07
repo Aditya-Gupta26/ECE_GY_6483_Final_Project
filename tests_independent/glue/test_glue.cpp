@@ -326,21 +326,37 @@ static void sc_json()
     using synapsense::Result;
     using synapsense::State;
     boot(0);
-    SECTION("JSON status line: exact PART_B.md format");
+    SECTION("JSON status line: exact PART_B.md format, \"t\" = the detector's nowMs");
+    // The expected text has the "t" value appended from the detector call actually made,
+    // so the check is that "t" equals the nowMs the detector was given (windowNow).
     struct J { Result r; const char *want; };
     const J cases[] = {
-        {{true, State::Alert, 92, true}, "{\"newEvent\":true,\"state\":\"Alert\",\"score\":92,\"valid\":true}\n"},
-        {{false, State::Monitoring, 0, false}, "{\"newEvent\":false,\"state\":\"Monitoring\",\"score\":0,\"valid\":false}\n"},
-        {{false, State::Candidate, 70, true}, "{\"newEvent\":false,\"state\":\"Candidate\",\"score\":70,\"valid\":true}\n"},
-        {{false, State::Cooldown, 100, true}, "{\"newEvent\":false,\"state\":\"Cooldown\",\"score\":100,\"valid\":true}\n"},
-        {{false, State::Alert, UINT_MAX, true}, "{\"newEvent\":false,\"state\":\"Alert\",\"score\":4294967295,\"valid\":true}\n"},
+        {{true, State::Alert, 92, true}, "{\"newEvent\":true,\"state\":\"Alert\",\"score\":92,\"valid\":true,\"t\":"},
+        {{false, State::Monitoring, 0, false}, "{\"newEvent\":false,\"state\":\"Monitoring\",\"score\":0,\"valid\":false,\"t\":"},
+        {{false, State::Candidate, 70, true}, "{\"newEvent\":false,\"state\":\"Candidate\",\"score\":70,\"valid\":true,\"t\":"},
+        {{false, State::Cooldown, 100, true}, "{\"newEvent\":false,\"state\":\"Cooldown\",\"score\":100,\"valid\":true,\"t\":"},
+        {{false, State::Alert, UINT_MAX, true}, "{\"newEvent\":false,\"state\":\"Alert\",\"score\":4294967295,\"valid\":true,\"t\":"},
     };
     for (const J &c : cases) {
         const size_t n0 = fake::console_writes().size();
         g::script.push_back(c.r);
         next_detection();
         CHECK_EQ(fake::console_writes().size(), n0 + 1);
-        CHECK_EQ(last_json(), std::string(c.want));
+        CHECK(!g::det.empty());
+        CHECK(g::det.back().now > 0u);   // a real time, not a default 0
+        CHECK_EQ(last_json(), std::string(c.want) + std::to_string(g::det.back().now) + "}\n");
+    }
+    SECTION("\"t\" across the uint32 wrap prints as an unsigned 10-digit number");
+    {
+        const size_t n0 = fake::console_writes().size();
+        g::imu_ms = 4294967295u - 200u;   // the next detection runs just before or after the wrap
+        g::script.push_back({false, State::Monitoring, 0, true});
+        next_detection();
+        CHECK_EQ(fake::console_writes().size(), n0 + 1);
+        const std::string line = last_json();
+        const std::string tail = std::to_string(g::det.back().now) + "}\n";
+        CHECK(line.size() > tail.size() && line.compare(line.size() - tail.size(), tail.size(), tail) == 0);
+        CHECK(line.find("\"t\":-") == std::string::npos);
     }
     SECTION("JSON line also printed during a sensor fault and warm-up");
     g::status.sensor_ok = false;

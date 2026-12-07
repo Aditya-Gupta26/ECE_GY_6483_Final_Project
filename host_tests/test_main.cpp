@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <string>
 
 #include <deque>
 #include <random>
@@ -449,6 +450,47 @@ static void test_format()
     CHECK(n > 0 && n < 384);
 }
 
+static void test_mark_and_line_reader()
+{
+    printf("serial marks and line reader\n");
+    char buf[96];
+    CHECK_EQ(imu_format_mark(buf, sizeof buf, 1234567, "brushing_start"), 40);
+    CHECK_STR(buf, "# mark t_ms=1234567 text=brushing_start\n");
+    imu_format_mark(buf, sizeof buf, 5, "  walk, fast!");      // leading spaces dropped, comma -> _
+    CHECK_STR(buf, "# mark t_ms=5 text=walk__fast_\n");
+    imu_format_mark(buf, sizeof buf, 5, "");
+    CHECK_STR(buf, "# mark t_ms=5 text=-\n");
+    imu_format_mark(buf, sizeof buf, 5, nullptr);
+    CHECK_STR(buf, "# mark t_ms=5 text=-\n");
+    imu_format_mark(buf, sizeof buf, 4294967295u, "0123456789012345678901234567890123456789XYZ");
+    CHECK_STR(buf, "# mark t_ms=4294967295 text=0123456789012345678901234567890123456789\n");
+    CHECK(strchr(buf, ',') == nullptr);
+    char tiny[20];
+    CHECK_EQ(imu_format_mark(tiny, sizeof tiny, 1, "x"), -1);
+
+    ImuLineReader r{};
+    const char *line = nullptr;
+    int got = 0;
+    for (char c : std::string("Mstart\r\n\nMend\n")) {
+        if (r.push(c, &line)) {
+            got++;
+            if (got == 1) CHECK_STR(line, "Mstart");
+            if (got == 2) CHECK_STR(line, "Mend");
+        }
+    }
+    CHECK_EQ(got, 2);                                    // "\r\n" and the empty line: no extra lines
+    std::string longline(100, 'a');
+    longline += '\n';
+    got = 0;
+    for (char c : longline) {
+        if (r.push(c, &line)) {
+            got++;
+            CHECK_EQ(strlen(line), sizeof(r.buf) - 1);   // cut to fit, still NUL-terminated
+        }
+    }
+    CHECK_EQ(got, 1);
+}
+
 int main()
 {
     test_register_config();
@@ -461,6 +503,7 @@ int main()
     test_rate();
     test_frozen();
     test_format();
+    test_mark_and_line_reader();
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

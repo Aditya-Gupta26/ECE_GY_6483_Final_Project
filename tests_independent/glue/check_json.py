@@ -3,15 +3,17 @@
 
     python3 -I check_json.py <file>...
 
-Format from docs/PART_B.md: {"newEvent":true,"state":"Alert","score":92,"valid":true},
+Format from docs/PART_B.md: {"newEvent":true,"state":"Alert","score":92,"valid":true,"t":24082},
 one object per line; state is one of the four detector states; score an integer 0-100;
-newEvent only together with state Alert.
+newEvent only together with state Alert; "t" (added 2026-12-07) is the IMU time in ms the
+detector ran at, a non-negative integer, last. Lines without "t" (older firmware) are valid.
 """
 import json
 import sys
 
 STATES = {"Monitoring", "Candidate", "Alert", "Cooldown"}
 KEYS = ["newEvent", "state", "score", "valid"]
+KEYS_T = KEYS + ["t"]
 
 
 def main(paths):
@@ -38,7 +40,9 @@ def main(paths):
             except ValueError as e:
                 check(False, where + " not JSON: " + str(e))
                 continue
-            check(isinstance(obj, dict) and list(obj.keys()) == KEYS, where + " keys/order")
+            check(isinstance(obj, dict) and list(obj.keys()) in (KEYS, KEYS_T), where + " keys/order")
+            if isinstance(obj, dict) and "t" in obj:
+                check(type(obj["t"]) is int and 0 <= obj["t"] <= 4294967295, where + " t is a uint32 ms time")
             check(type(obj.get("newEvent")) is bool, where + " newEvent bool")
             check(type(obj.get("valid")) is bool, where + " valid bool")
             check(obj.get("state") in STATES, where + " state name")

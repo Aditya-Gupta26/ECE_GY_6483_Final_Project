@@ -260,6 +260,20 @@ void loop()
         }
     }
 #elif defined(SYNAPSENSE_DETECTION)
+#if SYNAPSENSE_RECORDER && !SYNAPSENSE_TEST_STALL
+    // "M<text>" + Enter in the serial monitor writes "# mark t_ms=... text=..." into the
+    // recording, to label activities afterwards (docs/ROADMAP.md section 3.1). Reads at
+    // most 64 characters per pass, never waits.
+    static ImuLineReader s_serial_line{};
+    for (int i = 0; i < 64 && Serial.available(); i++) {
+        const char *cmd = nullptr;
+        if (s_serial_line.push(static_cast<char>(Serial.read()), &cmd) && (cmd[0] == 'M' || cmd[0] == 'm')) {
+            char mark[96];
+            const int n = imu_format_mark(mark, sizeof(mark), imu_now_ms(), cmd + 1);
+            if (n > 0) console_write(mark, static_cast<size_t>(n));
+        }
+    }
+#endif
     // Run the classifier every 1 s, while polling BLE every 10 ms.
     static uint32_t lastDetectionMs = 0;
     const uint32_t now = imu_now_ms();
@@ -299,11 +313,14 @@ void loop()
         // The alert (LED, BLE) is out first; then the slower write-out of the window.
         if (result.newEvent) save_event_window(s_window, count, result.score, windowNow);
         STALL_MARK(13);
+        // "t" is the IMU time the detector ran at, so a recording can be replayed with the
+        // exact same windows (tools/replay/replay_detector --times-from-board).
         char line[96];
         const int length = std::snprintf(
-            line, sizeof(line), "{\"newEvent\":%s,\"state\":\"%s\",\"score\":%u,\"valid\":%s}\n",
+            line, sizeof(line),
+            "{\"newEvent\":%s,\"state\":\"%s\",\"score\":%u,\"valid\":%s,\"t\":%lu}\n",
             result.newEvent ? "true" : "false", synapsense::stateName(result.state),
-            result.score, result.valid ? "true" : "false");
+            result.score, result.valid ? "true" : "false", static_cast<unsigned long>(windowNow));
         if (length > 0 && static_cast<size_t>(length) < sizeof(line)) {
             console_write(line, static_cast<size_t>(length));
         }

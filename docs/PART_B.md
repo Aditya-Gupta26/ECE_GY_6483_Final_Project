@@ -6,8 +6,11 @@ and writes one JSON status line per update over USB serial at 115200 baud.
 The existing `xiao` environment continues to record CSV.
 
 ```json
-{"newEvent":true,"state":"Alert","score":92,"valid":true}
+{"newEvent":true,"state":"Alert","score":92,"valid":true,"t":24082}
 ```
+
+`t` (added 2026-12-07) is the IMU time in ms at which the detector ran, so a recording can
+be replayed with exactly the same windows (`tools/replay/replay_detector --times-from-board`).
 
 C can use `Detector::update` from `include/motion_detector.h` directly when
 integrating BLE. Keep one detector instance and consume each result once.

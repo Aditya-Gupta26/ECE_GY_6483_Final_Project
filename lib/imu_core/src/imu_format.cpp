@@ -84,3 +84,34 @@ int imu_format_status(char *buf, size_t cap, uint32_t now_ms, const ImuStatus *s
                      (unsigned long)st->rate_millihz, (unsigned long)recorder_skipped);
     return finish(buf, cap, n);
 }
+
+int imu_format_mark(char *buf, size_t cap, uint32_t t_ms, const char *text)
+{
+    char clean[IMU_MARK_TEXT_MAX + 1];
+    size_t n = 0;
+    if (text) {
+        while (*text == ' ') text++;
+        for (; *text && n < IMU_MARK_TEXT_MAX; text++) {
+            const char c = *text;
+            const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                            c == '_' || c == '.' || c == ':' || c == '-';
+            clean[n++] = ok ? c : '_';
+        }
+    }
+    if (n == 0) clean[n++] = '-';
+    clean[n] = '\0';
+    return finish(buf, cap, snprintf(buf, cap, "# mark t_ms=%lu text=%s\n", (unsigned long)t_ms, clean));
+}
+
+bool ImuLineReader::push(char c, const char **line)
+{
+    if (c == '\n' || c == '\r') {
+        if (len == 0) return false;          // empty line, or the second half of "\r\n"
+        buf[len] = '\0';
+        len = 0;
+        *line = buf;
+        return true;
+    }
+    if (len < sizeof(buf) - 1) buf[len++] = c;   // longer lines are cut to fit
+    return false;
+}

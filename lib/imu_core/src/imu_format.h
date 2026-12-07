@@ -34,6 +34,23 @@ int imu_format_header(char *buf, size_t cap, const char *board, uint32_t odr_hz,
 int imu_format_status(char *buf, size_t cap, uint32_t now_ms, const ImuStatus *st,
                       uint32_t recorder_skipped);
 
+// "# mark t_ms=<t> text=<text>\n": a label typed in the serial monitor during a recording
+// (serial command "M<text>"), so activities can be labelled afterwards
+// (docs/ROADMAP.md section 3.1). The text is cleaned: at most IMU_MARK_TEXT_MAX
+// characters, anything other than letters, digits and _ . : - becomes '_', and an empty
+// text becomes "-". The line never contains a comma, so it can't break the CSV.
+#define IMU_MARK_TEXT_MAX 40
+int imu_format_mark(char *buf, size_t cap, uint32_t t_ms, const char *text);
+
+// Collects serial characters into lines without blocking: push() one character at a
+// time; it returns true when a line is complete ('\n' or '\r') and points *line at it.
+// Lines longer than the buffer are cut to fit; empty lines are skipped.
+struct ImuLineReader {
+    char buf[48];
+    size_t len;
+    bool push(char c, const char **line);
+};
+
 // Accelerometer counts -> milli-g, rounded to nearest (0.488 mg per count).
 int32_t imu_acc_counts_to_mg(int16_t counts);
 // Gyroscope counts -> milli-dps, exact (70 mdps per count).
