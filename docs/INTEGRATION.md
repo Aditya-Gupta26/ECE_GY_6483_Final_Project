@@ -274,8 +274,14 @@ but stops reading (100 s, no freeze: macOS keeps accepting the data).
    computer has taken every byte. A USB link that stops mid-transfer (e.g. a loose
    cable) would stop every printing thread, `loop()` included.
 
-What exactly filled the Bluetooth buffers at 17:06 is not known (the phone was being
-connected and disconnected around then); the mechanism is.
+**Root cause of the 17:06 freezes (found from the Mac's power log, `pmset -g log`): the
+laptop went to sleep.** Display off 17:05:36, idle sleep (on battery) 17:05:56: a
+sleeping Mac stops servicing USB while the port stays open, so the old blocking USB write
+(item 2) froze the board and the watchdog reset it. The board re-enumerating woke the Mac
+("DarkWake … USB2_plug" at 17:06:00, 17:06:50, 17:07:40, 17:08:30, 17:09:20), which went
+back to sleep after its ~45 s maintenance wake: hence a freeze 46 s after each boot and
+resets exactly 50 s apart. The Bluetooth defect (item 1) is real and fixed but was not
+the trigger that day.
 
 **Fixes.**
 
@@ -344,9 +350,9 @@ clipping no longer invalidates a window.
 | 12 | Warm-up (first 4 s) is not shown on the phone | C | note |
 | 13 | The 4 s event window was written to serial before the alert, so with a computer listening the phone's `E` (and its uptime) came ~90 ms late (found with the Mac BLE test, 2026-12-06) | glue | **Fixed** (alert first, then the window; e2e test checks the order) |
 | 14 | A kept event was followed at once by the state, so nRF Connect (which shows only the latest value) never showed it (iPhone test, 2026-12-06) | C | **Fixed** (the state follows with the next 5 s status; Alerts test checks the timing) |
-| 15 | The board froze 5 times on 2026-12-06 (watchdog resets); trigger not reproduced | all | **Investigated**: see "Board freezes"; both mechanisms below fixed; `xiao_stall` records the next one |
+| 15 | The board froze 5 times on 2026-12-06 (watchdog resets) | all | **Root cause found**: the laptop slept, USB stopped, the blocking USB write hung (issue 17); see "Board freezes" |
 | 16 | ArduinoBLE waits forever for a free controller buffer and keeps counting packets of a dropped link (hung `loop()` on the board) | C | **Fixed** (count cleared on disconnect, no send while full, dead link dropped after 3 s; `alerts: hci` test) |
-| 17 | USB serial writes wait forever if the computer stops taking data | A | **Fixed** (20 ms without progress: rest dropped; `bounded USB write` test) |
+| 17 | USB serial writes wait forever if the computer stops taking data (e.g. the laptop sleeps) | A | **Fixed** (20 ms without progress: rest dropped; `bounded USB write` test). Confirmed 21:40–21:44 the same day: the Mac slept twice (lid closed), USB unserviced 59 s and 145 s, the fixed board kept running (no reset, 0 missed) |
 
 ## Tests
 
