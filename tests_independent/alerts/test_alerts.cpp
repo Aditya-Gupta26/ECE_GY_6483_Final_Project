@@ -364,7 +364,7 @@ static void sc_gating()
     CHECK(Alerts::sendTestEvent(10));
     step_until(46000, 10);
     auto d = delivered_from(w0);
-    CHECK_MSG(d.size() >= 6, join(d));
+    CHECK_MSG(d.size() >= 5, join(d));
     if (d.size() >= 5) {
         CHECK_EQ(d[0], std::string("S,0"));
         // sequence numbers were consumed by the undelivered events (the counter does not
@@ -372,7 +372,7 @@ static void sc_gating()
         CHECK_EQ(d[1], std::string("T,5,36100,10"));
         CHECK_EQ(d[2], std::string("E,1,1000,90"));    // kept, original seq and uptime
         CHECK_EQ(d[3], std::string("E,3,12000,70"));
-        CHECK_EQ(d[4], std::string("S,0"));            // then the current state
+        CHECK_EQ(d[4], std::string("S,0"));            // then the current state (5 s later)
     }
     for (size_t i = 4; i < d.size(); i++) CHECK_EQ(d[i], std::string("S,0"));
     int e1 = 0;
@@ -421,6 +421,9 @@ static void sc_pending()
     ble().connected = true;
     ble().subscribed = true;
     const size_t w0 = ble().writes.size();
+    step_until(20500, 10);
+    // all kept events are out, and the value (what nRF Connect shows) is still the last one
+    CHECK_EQ(ble().value, std::string("E,11,11000,61"));
     step_until(30000, 10);
     auto d = delivered_from(w0);
     std::vector<std::string> events;
@@ -431,6 +434,21 @@ static void sc_pending()
         CHECK_EQ(events[k], "E," + std::to_string(i) + "," + std::to_string(1000u * i) + "," + std::to_string(50 + i));
     }
     CHECK_MSG(d.size() > 8 && d[8] == "S,2", join(d));   // the state follows the kept events
+    // ... with the next regular status, 5 s after the last kept event, not at once: an
+    // immediate status replaced the event on nRF Connect's screen (iPhone, 2026-12-06)
+    uint32_t last_event_t = 0;
+    size_t state_at = 0;
+    for (size_t k = w0; k < ble().writes.size(); k++) {
+        const auto &w = ble().writes[k];
+        if (!w.delivered) continue;
+        if (w.value[0] == 'E') last_event_t = w.t_ms;
+        else if (last_event_t && !state_at) state_at = k;
+    }
+    CHECK_MSG(state_at != 0, join(d));
+    if (state_at) {
+        const uint32_t gap = ble().writes[state_at].t_ms - last_event_t;
+        CHECK_MSG(gap >= 4990 && gap <= 5010, "state " + std::to_string(gap) + " ms after the last kept event");
+    }
 
     SECTION("a phone that unsubscribes and subscribes again gets nothing twice");
     ble().subscribed = false;
@@ -560,7 +578,7 @@ static void sc_init_fail()
 
     SECTION("BLE comes up on a retry: one service, advertising, kept event delivered, then the state");
     ble().begin_result = 1;
-    step_until(17000, 1);
+    step_until(21000, 1);   // up at 15010; the state follows 5 s after the kept event
     CHECK_EQ(ble().begin_calls, 4L);
     CHECK_EQ(ble().services_added.size(), (size_t)1);
     CHECK_EQ(ble().advertise_calls, 1L);
@@ -603,7 +621,7 @@ static void sc_adv_fail()
 
     SECTION("advertising works on a retry: kept event delivered, then the state");
     ble().advertise_result = 1;
-    step_until(17000, 1);
+    step_until(21000, 1);   // up at 15010; the state follows 5 s after the kept event
     CHECK_EQ(ble().advertise_calls, 4L);
     CHECK(Alerts::isConnected());
     auto d = delivered_from(w_begin);
@@ -633,6 +651,84 @@ static void sc_clamp()
     check_all_writes_well_formed();
 }
 
+// ArduinoBLE's HCI flow control (include/ble_hci_peek.h). On the board, a notification
+// with every controller buffer in flight waits forever on a dead link (2026-12-06: loop()
+// hung in HCIClass::sendAclPkt, watchdog reset), and a disconnect leaves the count stuck.
+static bool console_has(const std::string &needle)
+{
+    for (auto &l : fake::console_printf_lines())
+        if (l.find(needle) != std::string::npos) return true;
+    return false;
+}
+
+static void sc_hci()
+{
+    ble().connected = true;
+    ble().subscribed = true;
+    millis_now = 10;
+    Alerts::begin();
+    step_until(1000, 10);
+
+    SECTION("every buffer in flight: no notification attempted (it would never return); the event is kept");
+    const size_t w0 = ble().writes.size();
+    ble().hci_in_flight = 4;
+    millis_now = 1000;
+    CHECK(!Alerts::sendSuspectedEvent(90));            // E,1,1000,90
+    step_until(2500, 10);
+    CHECK_EQ(ble().writes_while_full, 0L);
+    CHECK_EQ(ble().writes.size(), w0);                 // statuses are held too
+    CHECK_EQ(ble().disconnect_calls, 0L);              // not yet: under 3 s
+    CHECK(console_has("E,1,1000,90 -> BLE busy, kept for later"));
+
+    SECTION("a buffer frees up: the kept event goes out");
+    ble().hci_in_flight = 3;
+    step_until(3000, 10);
+    auto d = delivered_from(w0);
+    CHECK_MSG(!d.empty() && d[0] == "E,1,1000,90", join(d));
+    CHECK_EQ(ble().disconnect_calls, 0L);
+
+    SECTION("buffers full for 3 s on a live link: the link is dropped and the count cleared");
+    ble().hci_in_flight = 4;                           // seen full from the update at 3010
+    step_until(5990, 10);
+    CHECK_EQ(ble().disconnect_calls, 0L);
+    step_until(6100, 10);
+    CHECK_EQ(ble().disconnect_calls, 1L);
+    CHECK_EQ(ble().hci_in_flight, 0);
+    CHECK(console_has("no BLE buffer freed for 3000 ms; dropping the link"));
+    CHECK(console_has("4 BLE packet(s) still counted in flight after the disconnect; cleared"));
+    CHECK_EQ(ble().writes_while_full, 0L);
+
+    SECTION("the phone reconnects: normal delivery again");
+    ble().connected = true;
+    const size_t w1 = ble().writes.size();
+    millis_now = 7000;
+    CHECK(Alerts::sendSuspectedEvent(80));
+    d = delivered_from(w1);
+    CHECK_MSG(d.size() == 2 && d[0] == "S,2" && d[1] == "E,2,7000,80", join(d));
+
+    SECTION("disconnected with packets counted in flight: cleared");
+    ble().connected = false;
+    ble().hci_in_flight = 2;
+    step_until(7100, 10);
+    CHECK_EQ(ble().hci_in_flight, 0);
+
+    SECTION("connected with some (not all) buffers in flight: left alone");
+    ble().connected = true;
+    ble().hci_in_flight = 2;
+    step_until(12000, 10);
+    CHECK_EQ(ble().hci_in_flight, 2);
+    CHECK_EQ(ble().disconnect_calls, 1L);
+
+    SECTION("buffer count not reported (0): sends normally");
+    ble().hci_buffers = 0;
+    ble().hci_in_flight = 0;
+    const size_t w2 = ble().writes.size();
+    millis_now = 12500;
+    CHECK(Alerts::sendTestEvent(5));
+    CHECK_EQ(delivered_from(w2).size(), (size_t)1);
+    check_all_writes_well_formed();
+}
+
 int main(int argc, char **argv)
 {
     const std::string sc = argc > 1 ? argv[1] : "";
@@ -645,8 +741,9 @@ int main(int argc, char **argv)
     else if (sc == "adv_fail") sc_adv_fail();
     else if (sc == "clamp") sc_clamp();
     else if (sc == "pending") sc_pending();
+    else if (sc == "hci") sc_hci();
     else if (sc == "--list") {
-        std::printf("formats sequence status gating led init_fail adv_fail clamp pending\n");
+        std::printf("formats sequence status gating led init_fail adv_fail clamp pending hci\n");
         return 0;
     } else {
         std::printf("unknown scenario '%s'\n", sc.c_str());

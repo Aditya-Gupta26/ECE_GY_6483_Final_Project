@@ -57,6 +57,7 @@ int BLECharacteristic::writeValue(const uint8_t value[], int length, bool)
     std::string v(reinterpret_cast<const char *>(value), (size_t)stored);
     b.value = v;
     bool notify = (props_ & BLENotify) && b.subscribed;
+    if (notify && b.connected && b.hci_buffers > 0 && b.hci_in_flight >= b.hci_buffers) b.writes_while_full++;
     bool delivered = notify && b.connected;
     b.writes.push_back({std::string(reinterpret_cast<const char *>(value), (size_t)(length > 0 ? length : 0)),
                         length, delivered && !b.notify_fails, fake::millis_now,
@@ -84,6 +85,19 @@ bool BLELocalDevice::setLocalName(const char *n) { fake::ble().local_name = n; f
 void BLELocalDevice::setDeviceName(const char *n) { fake::ble().device_name = n; fake::ble().calls.push_back("setDeviceName"); }
 void BLELocalDevice::addService(BLEService &s) { fake::ble().services_added.push_back(&s); fake::ble().calls.push_back("addService"); }
 int BLELocalDevice::advertise() { fake::ble().advertise_calls++; fake::ble().calls.push_back("advertise"); return fake::ble().advertise_result; }
+int BLELocalDevice::disconnect()
+{
+    fake::ble().disconnect_calls++;
+    fake::ble().calls.push_back("disconnect");
+    if (fake::ble().disconnect_drops_link) fake::ble().connected = false;
+    return 1;
+}
+
+// include/ble_hci_peek.h on top of the fake's HCI counters
+uint8_t ble_hci_in_flight(void) { return (uint8_t)fake::ble().hci_in_flight; }
+uint8_t ble_hci_buffers(void) { return (uint8_t)fake::ble().hci_buffers; }
+void ble_hci_forget_in_flight(void) { fake::ble().hci_in_flight = 0; }
+void ble_hci_set_in_flight(uint8_t n) { fake::ble().hci_in_flight = n; }
 
 // ---- console.h
 bool console_write(const char *buf, size_t len)

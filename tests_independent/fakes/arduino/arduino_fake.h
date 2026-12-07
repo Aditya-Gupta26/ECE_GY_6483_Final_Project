@@ -32,8 +32,15 @@ struct Ble {
     bool connected = false;        // BLE.connected()
     bool subscribed = false;       // characteristic.subscribed()
     bool notify_fails = false;     // a delivered notification returns 0 (e.g. no buffer)
+    // ArduinoBLE's HCI flow control (include/ble_hci_peek.h): packets in flight and the
+    // controller's buffers. A real writeValue() with every buffer in flight never returns
+    // on a dead link; here it is recorded (writes_while_full) so tests can forbid it.
+    int hci_in_flight = 0;
+    int hci_buffers = 4;
+    long writes_while_full = 0;
+    bool disconnect_drops_link = true;   // BLE.disconnect() makes connected() false
     // recorded
-    long begin_calls = 0, advertise_calls = 0, poll_calls = 0;
+    long begin_calls = 0, advertise_calls = 0, poll_calls = 0, disconnect_calls = 0;
     std::string device_name, local_name;
     std::vector<std::string> calls;                   // order of BLE calls
     std::vector<BLEService *> services_added;

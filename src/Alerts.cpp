@@ -1,6 +1,7 @@
 #if defined(SYNAPSENSE_BLE)
 #include "Alerts.h"
 #include "console.h"
+#include "ble_hci_peek.h"
 #include <ArduinoBLE.h>
 #include <cstdio>
 #include <cstring>
@@ -23,6 +24,13 @@ constexpr uint32_t kLedAlertDurationMs = 6000;
 constexpr uint32_t kStatusIntervalMs = 5000;
 constexpr uint32_t kBlinkHalfPeriodMs = 220;
 constexpr uint32_t kBleRetryMs = 5000;   // retry a failed BLE start / advertising
+// ArduinoBLE 1.4.1 flow control (ble_hci_peek.h): a send with every controller buffer in
+// flight waits in a loop until one is reported free, which never happens on a link that
+// has stopped (measured: loop() hung, watchdog reset). With every buffer in flight we
+// don't send; if they stay that way this long, the link is treated as dead and dropped.
+constexpr uint32_t kBleStuckMs = 3000;
+bool bleBusy = false;          // every buffer in flight at the last check
+uint32_t bleBusySinceMs = 0;
 
 // Events that could not be notified (no phone subscribed at the time) are kept and sent,
 // oldest first, once a phone subscribes. They keep their sequence number and uptime, so
@@ -34,6 +42,13 @@ unsigned pendingCount = 0;
 
 bool hasSubscriber() { return bleReady && BLE.connected() && eventNotify.subscribed(); }
 
+// True if a notification now would have to wait for a free controller buffer that may
+// never come. (0 buffers: not reported yet, nothing known.)
+bool bleBuffersFull() {
+    const uint8_t buffers = ble_hci_buffers();
+    return buffers > 0 && ble_hci_in_flight() >= buffers;
+}
+
 // Stores msg as the characteristic's value, so a phone that READS it sees the latest
 // message, and notifies it when a phone is subscribed (writeValue() does both).
 // True only if a notification went out.
@@ -42,6 +57,9 @@ bool notifyText(const char *msg) {
     const size_t n = std::strlen(msg);
     if (n == 0 || n > 20) return false;
     const bool subscriber = hasSubscriber();
+    // writeValue() would wait inside ArduinoBLE for a free buffer: hold the message
+    // instead (an event is kept and resent; a status is repeated within 5 s anyway).
+    if (subscriber && bleBuffersFull()) return false;
     const int rc = eventNotify.writeValue(reinterpret_cast<const uint8_t *>(msg), static_cast<int>(n));
     return subscriber && rc > 0;
 }
@@ -73,8 +91,9 @@ bool sendEvent(char kind, uint8_t score) {
     ledAlertActive = true; // local LED also works when BLE disconnected
     const bool queued = notifyText(msg);
     if (!queued && kind == 'E') keepPending(msg);
-    console_printf("Part C: %s -> %s", msg,
-                   queued ? "BLE queued" : (kind == 'E' ? "no subscriber, kept for later" : "no subscriber"));
+    const char *why = hasSubscriber() ? "BLE busy" : "no subscriber";
+    console_printf("Part C: %s -> %s%s", msg, queued ? "BLE queued" : why,
+                   (!queued && kind == 'E') ? ", kept for later" : "");
     return queued;
 }
 // Starts BLE (once) and advertising; called again every kBleRetryMs while it fails.
@@ -129,15 +148,40 @@ void update() {
         now = millis();
     }
     if (bleReady) BLE.poll(); // must run much more frequently than once per second
-    // A phone has subscribed and events are waiting: one per pass, oldest first, then
-    // the current state so the phone ends up showing it.
-    if (pendingCount > 0 && hasSubscriber() && notifyText(pending[pendingHead])) {
-        console_printf("Part C: %s -> BLE queued (kept while no phone was subscribed)", pending[pendingHead]);
-        pendingHead = (pendingHead + 1) % kPendingMax;
-        if (--pendingCount == 0) {
-            lastStatusMs = now;
-            sendStatus();
+    if (bleReady) {
+        if (!BLE.connected()) {
+            // The controller has dropped the old link's packets and won't report them:
+            // without this, each disconnect with a packet in flight loses a buffer for good.
+            const uint8_t stuck = ble_hci_in_flight();
+            if (stuck > 0) {
+                ble_hci_forget_in_flight();
+                console_printf("Part C: %u BLE packet(s) still counted in flight after the disconnect; cleared",
+                               static_cast<unsigned>(stuck));
+            }
+            bleBusy = false;
+        } else if (bleBuffersFull()) {
+            if (!bleBusy) {
+                bleBusy = true;
+                bleBusySinceMs = now;
+            } else if (static_cast<uint32_t>(now - bleBusySinceMs) >= kBleStuckMs) {
+                console_printf("Part C: no BLE buffer freed for %lu ms; dropping the link (the phone can reconnect)",
+                               static_cast<unsigned long>(kBleStuckMs));
+                BLE.disconnect();
+                bleBusy = false;
+            }
+        } else {
+            bleBusy = false;
         }
+    }
+    // A phone has subscribed and events are waiting: one per pass, oldest first. The
+    // current state follows with the next regular status message, kStatusIntervalMs
+    // after the last event, not at once: nRF Connect shows only the latest value, and
+    // an immediate status replaced the event before anyone could see it (iPhone,
+    // 2026-12-06). A real state change is still sent at once (setState).
+    if (pendingCount > 0 && hasSubscriber() && notifyText(pending[pendingHead])) {
+        console_printf("Part C: %s -> BLE queued (kept until a phone could receive it)", pending[pendingHead]);
+        pendingHead = (pendingHead + 1) % kPendingMax;
+        if (--pendingCount == 0) lastStatusMs = now;
     }
     if (static_cast<uint32_t>(now - lastStatusMs) >= kStatusIntervalMs) {
         lastStatusMs = now;

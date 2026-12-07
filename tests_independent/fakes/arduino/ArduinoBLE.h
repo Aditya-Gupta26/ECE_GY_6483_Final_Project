@@ -42,6 +42,7 @@ public:
     void setDeviceName(const char *deviceName);
     void addService(BLEService &service);
     int advertise();
+    int disconnect();
 };
 
 extern BLELocalDevice &BLE;
