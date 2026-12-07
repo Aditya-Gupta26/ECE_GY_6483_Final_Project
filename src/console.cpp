@@ -9,6 +9,12 @@
 static rtos::Mutex s_console_lock;
 static char s_line[256];   // used only while holding s_console_lock
 
+#include "app_config.h"
+#if SYNAPSENSE_TEST_STALL
+// For the stall diagnostic (stall_monitor.cpp): which thread holds the console.
+osThreadId_t console_lock_owner(void) { return s_console_lock.get_owner(); }
+#endif
+
 bool console_write(const char *buf, size_t len)
 {
     if (len == 0) return true;

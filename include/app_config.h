@@ -45,3 +45,10 @@
 #ifndef SYNAPSENSE_TEST_HIL
 #define SYNAPSENSE_TEST_HIL 0
 #endif
+
+// Freeze diagnostic (env xiao_stall, include/stall_monitor.h): if loop() stops for
+// 600 ms, every thread's state and code address is recorded before the watchdog fires
+// and printed after the reset; 'W' over serial stalls loop() on purpose.
+#ifndef SYNAPSENSE_TEST_STALL
+#define SYNAPSENSE_TEST_STALL 0
+#endif

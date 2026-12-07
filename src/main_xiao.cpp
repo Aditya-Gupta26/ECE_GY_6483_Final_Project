@@ -19,6 +19,13 @@
 #if defined(SYNAPSENSE_C_SMOKE)
 #include "console.h"
 #endif
+#if SYNAPSENSE_TEST_STALL
+#include "stall_monitor.h"
+#include "ble_hci_peek.h"
+#define STALL_MARK(where) stall_monitor_mark(where)
+#else
+#define STALL_MARK(where) ((void)0)
+#endif
 #if defined(SYNAPSENSE_DETECTION)
 #include <cmath>
 #include <cstdio>
@@ -164,6 +171,9 @@ void setup()
     // start-up steps (IMU power-up and configuration, BLE start-up).
     board_watchdog_kick_all();
     board_console_init();
+#if SYNAPSENSE_TEST_STALL
+    stall_monitor_start();
+#endif
     bool imu_ok = imu_start();
     board_watchdog_kick_all();
 #if SYNAPSENSE_TEST_HIL
@@ -205,9 +215,38 @@ void loop()
     // The main loop's own watchdog channel (board.h): if this loop hangs (detector,
     // BLE), the board resets even though the acquisition thread is still running.
     board_watchdog_kick_loop();
+    STALL_MARK(1);
+#if SYNAPSENSE_TEST_STALL
+    // 'W' from the computer: stop feeding the watchdog on purpose (a watchdog reset).
+    // 'B': 300 test notifications back to back, to have packets in flight on purpose.
+    if (Serial.available()) {
+        const int cmd = Serial.read();
+        if (cmd == 'W') {
+            stall_monitor_deliberate();
+            console_printf("stall: deliberate stall, watchdog reset in 2 s");
+            for (;;) rtos::ThisThread::sleep_for(100ms);
+        }
+#if defined(SYNAPSENSE_BLE)
+        if (cmd == 'B') {
+            for (int i = 0; i < 300; i++) Alerts::sendTestEvent(1);
+            console_printf("stall: burst done");
+        }
+        // 'F': mark every controller buffer as in flight (what a few disconnects at the
+        // wrong moment leave behind); 'E': a suspected event, as if the detector fired.
+        if (cmd == 'F') {
+            ble_hci_set_in_flight(ble_hci_buffers());
+            console_printf("stall: %u of %u BLE buffers marked in flight", ble_hci_in_flight(),
+                           ble_hci_buffers());
+        }
+        if (cmd == 'E') Alerts::sendSuspectedEvent(99);
+#endif
+    }
+    stall_monitor_print();
+#endif
 #if defined(SYNAPSENSE_BLE)
     Alerts::update();
 #endif
+    STALL_MARK(2);
 #if defined(SYNAPSENSE_C_SMOKE)
     // A stand-alone smoke test of the new Mbed / ArduinoBLE adapter.
     // A/B processing is deliberately disabled in this build.
@@ -226,6 +265,7 @@ void loop()
     const uint32_t now = imu_now_ms();
     if (static_cast<uint32_t>(now - lastDetectionMs) >= 1000u) {
         lastDetectionMs = now;
+        STALL_MARK(10);
         const auto count = imu_get_latest(s_window, imu::kWindowLen);
         const auto status = imu_get_status();
 #if SYNAPSENSE_TEST_HIL
@@ -238,6 +278,7 @@ void loop()
         const uint32_t windowNow = imu_now_ms();
         const auto result = s_detector.update(status.sensor_ok ? s_window : nullptr,
                                                count, windowNow);
+        STALL_MARK(11);
 #if defined(SYNAPSENSE_BLE)
         if (!status.sensor_ok) {
             Alerts::setState(Alerts::State::Fault);
@@ -254,8 +295,10 @@ void loop()
             Alerts::setState(Alerts::State::Fault);
         }
 #endif
+        STALL_MARK(12);
         // The alert (LED, BLE) is out first; then the slower write-out of the window.
         if (result.newEvent) save_event_window(s_window, count, result.score, windowNow);
+        STALL_MARK(13);
         char line[96];
         const int length = std::snprintf(
             line, sizeof(line), "{\"newEvent\":%s,\"state\":\"%s\",\"score\":%u,\"valid\":%s}\n",
@@ -264,11 +307,13 @@ void loop()
         if (length > 0 && static_cast<size_t>(length) < sizeof(line)) {
             console_write(line, static_cast<size_t>(length));
         }
+        STALL_MARK(14);
     }
 #endif
 #if SYNAPSENSE_TEST_HIL
     hil_sample_led();
 #endif
+    STALL_MARK(3);
 #if defined(SYNAPSENSE_BLE)
     rtos::ThisThread::sleep_for(10ms);  // BLE serviced ~100x per second
 #else
