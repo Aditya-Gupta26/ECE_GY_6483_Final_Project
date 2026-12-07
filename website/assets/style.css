@@ -31,7 +31,7 @@
 * { box-sizing: border-box; min-width: 0; }
 html { scroll-padding-top: 64px; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 "Geist", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow-x: clip; -webkit-font-smoothing: antialiased; }
-img { max-width: 100%; display: block; }
+img { max-width: 100%; height: auto; display: block; }
 a { color: var(--blue); text-underline-offset: 3px; }
 code, .mono { font-family: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace; font-size: .9em; overflow-wrap: anywhere; }
 h2 { font-size: clamp(30px, 3.6vw, 42px); line-height: 1.08; letter-spacing: -.02em; font-weight: 600; margin: 0 0 14px; text-wrap: balance; }
