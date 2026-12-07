@@ -57,7 +57,7 @@ fi
 
 step "Evaluation (tools/run_eval.py: synthetic set + labelled recordings vs the baseline)"
 if python3 tools/run_eval.py > "$LOGDIR/eval.log" 2>&1; then
-    grep -E 'detected|latency|False alarms|Check episodes|EVALUATION' "$LOGDIR/eval.log"
+    grep -E 'detected|latency|False alarms|Check episodes|Real recordings|EVALUATION' "$LOGDIR/eval.log"
 else
     cat "$LOGDIR/eval.log"; fail=1
 fi

@@ -31,6 +31,10 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASELINE = os.path.join(ROOT, "data", "eval", "baseline.json")
+# Real everyday-activity recordings (WISDM 2019, converted by ablations/import_wisdm.py). Not
+# committed: used when present, with their own baseline (summed per activity).
+EXTERNAL = os.path.join(ROOT, "ablations", "external", "wisdm2019", "converted")
+BASELINE_EXT = os.path.join(ROOT, "data", "eval", "baseline_wisdm.json")
 RECORDINGS = os.path.join(ROOT, "data", "eval", "recordings.csv")
 CACHE = os.path.join(os.environ.get("TMPDIR", tempfile.gettempdir()), "synapsense_eval")
 
@@ -89,14 +93,29 @@ def recordings():
     return files
 
 
+def external():
+    files = []
+    man = os.path.join(EXTERNAL, "manifest.csv")
+    if not os.path.exists(man):
+        return files
+    with open(man, encoding="utf-8") as m:
+        next(m)
+        for line in m:
+            f, labels, kind = line.strip().split(",")[:3]
+            files.append(("wisdm/" + f, os.path.join(EXTERNAL, f), os.path.join(EXTERNAL, labels), kind))
+    return files
+
+
 def run(exe, files):
-    results = {}
-    for key, path, labels, kind in files:
-        out = sh([exe, path, "--labels", labels, "--quiet"]).stdout
-        d = json.loads(out)
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(item):
+        key, path, labels, kind = item
+        d = json.loads(sh([exe, path, "--labels", labels, "--quiet"]).stdout)
         d["kind"] = kind
-        results[key] = d
-    return results
+        return key, d
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as ex:
+        return dict(ex.map(one, files))
 
 
 def file_summary(d):
@@ -191,6 +210,33 @@ def main(argv=None):
     files = synthetic_set(args.quick) + recordings()
     results = run(exe, files)
     print(report(results, args.verbose))
+    ext_worse = []
+    ext = external()
+    if ext:
+        er = run(exe, ext)
+        by = {}
+        hours = sum(d["negative_hours"] for d in er.values())
+        for d in er.values():
+            by[d["kind"]] = by.get(d["kind"], 0) + d["false_alarms"]
+        total = sum(by.values())
+        print(f"Real recordings (WISDM 2019, {len(er)} files, {hours:.1f} h): {total} false alarm(s), "
+              f"{total / hours:.2f} per hour" + ("; " + ", ".join(f"{k.replace('wisdm_', '')} {v}"
+                                                               for k, v in sorted(by.items()) if v) if total else ""))
+        if not args.quick:
+            if args.update_baseline or not os.path.exists(BASELINE_EXT):
+                with open(BASELINE_EXT, "w", encoding="utf-8") as f:
+                    json.dump(by, f, indent=1, sort_keys=True)
+                    f.write("\n")
+            else:
+                with open(BASELINE_EXT, encoding="utf-8") as f:
+                    old_by = json.load(f)
+                for k in sorted(set(by) | set(old_by)):
+                    if by.get(k, 0) > old_by.get(k, 0):
+                        ext_worse.append(f"WISDM {k}: false alarms {old_by.get(k, 0)} -> {by.get(k, 0)}")
+                    elif by.get(k, 0) < old_by.get(k, 0):
+                        print(f"  better: WISDM {k}: false alarms {old_by.get(k, 0)} -> {by.get(k, 0)}")
+    else:
+        print("Real recordings (WISDM): not present (see ablations/README.md); skipped")
     if args.json:
         with open(args.json, "w", encoding="utf-8") as f:
             json.dump(results, f, indent=1)
@@ -206,6 +252,7 @@ def main(argv=None):
     with open(BASELINE, encoding="utf-8") as f:
         baseline = json.load(f)
     worse, better = compare(results, baseline)
+    worse += ext_worse
     for b in better:
         print("  better: " + b)
     for w in worse:
