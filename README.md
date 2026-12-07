@@ -199,3 +199,4 @@ sh tests_independent/run_all.sh      # independent suite (fetches ST's register 
 - [docs/BRINGUP_TEST_PLAN.md](docs/BRINGUP_TEST_PLAN.md): first tests on the XIAO
 - [docs/RECORDING_PROTOCOL.md](docs/RECORDING_PROTOCOL.md): how to record data for B
 - [docs/PDF_SECTION_A.md](docs/PDF_SECTION_A.md): Task A's part of the one-page PDF
+- [docs/PDF_USER_INFO.md](docs/PDF_USER_INFO.md): the user information the one-page PDF must include (draft for C)
