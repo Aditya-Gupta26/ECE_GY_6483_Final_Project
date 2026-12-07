@@ -79,7 +79,7 @@
  "synthetic/brushing_vigorous_01.csv": {
   "check_alerts": 0,
   "detected": [],
-  "false_alarms": 1,
+  "false_alarms": 0,
   "kind": "brushing_vigorous",
   "latency_s": []
  },
@@ -343,12 +343,12 @@
  "synthetic/seizure_004.csv": {
   "check_alerts": 0,
   "detected": [
-   true
+   false
   ],
   "false_alarms": 0,
   "kind": "seizure",
   "latency_s": [
-   4.08
+   null
   ]
  },
  "synthetic/seizure_005.csv": {
@@ -436,18 +436,18 @@
   "false_alarms": 0,
   "kind": "seizure",
   "latency_s": [
-   4.67
+   5.67
   ]
  },
  "synthetic/seizure_013.csv": {
   "check_alerts": 0,
   "detected": [
-   true
+   false
   ],
   "false_alarms": 0,
   "kind": "seizure",
   "latency_s": [
-   5.32
+   null
   ]
  },
  "synthetic/seizure_014.csv": {
@@ -541,12 +541,12 @@
  "synthetic/seizure_022.csv": {
   "check_alerts": 0,
   "detected": [
-   true
+   false
   ],
   "false_alarms": 0,
   "kind": "seizure",
   "latency_s": [
-   4.53
+   null
   ]
  },
  "synthetic/seizure_023.csv": {

@@ -24,7 +24,8 @@
 // A label whose name contains "seizure" is a positive (the whole sequence, including any
 // stillness afterwards). A label named "clonic_start" marks the start of the jerking inside
 // a seizure (start_ms == end_ms is fine); latency is measured from it when present,
-// otherwise from the seizure label's start. A label whose name starts with "check" (for
+// otherwise from the seizure label's start ("clonic_end", where the jerking stops, is a
+// point label too, used by the ablation tools). A label whose name starts with "check" (for
 // example the team's hand-shake tests) is neither: alerts inside it are counted as
 // check_alerts, not as detections or false alarms, and its time is not negative time.
 #include "features.h"
@@ -148,7 +149,7 @@ const Label *label_at(const std::vector<Label> &labels, uint32_t t, bool seizure
 {
     const Label *best = nullptr;
     for (const auto &l : labels) {
-        if (l.name == "clonic_start") continue;
+        if (l.name == "clonic_start" || l.name == "clonic_end") continue;   // points, not spans
         if (seizure_only && !is_seizure(l)) continue;
         if (t >= l.start && t <= l.end) {
             if (!best || is_seizure(l)) best = &l;   // a seizure label wins over activity labels

@@ -88,6 +88,18 @@ def move_to(duration, a, b, label=None):
     return Segment(duration, fn, label)
 
 
+def unit(v):
+    n = math.sqrt(sum(a * a for a in v)) or 1.0
+    return [a / n for a in v]
+
+
+def perpendicular(v, rng):
+    """A random unit vector perpendicular to the unit vector v."""
+    r = unit([rng.gauss(0, 1) for _ in range(3)])
+    d = sum(a * b for a, b in zip(r, v))
+    return unit([a - d * b for a, b in zip(r, v)])
+
+
 def pulse(x):
     """One jerk over x in [0, 1): the wrist is pushed one way and then brought back, so the
     acceleration is biphasic (a sharp positive lobe, then a weaker negative one)."""
@@ -135,37 +147,48 @@ def seizure_timeline(rng):
     target_rms = math.exp(rng.uniform(math.log(0.3), math.log(3.0)))
     truncated = rng.random() < 1.0 / 3.0
     stop_at = c_dur * rng.uniform(0.6, 0.8) if truncated else c_dur
-    axis = [rng.gauss(0, 1) for _ in range(3)]
-    n = math.sqrt(sum(a * a for a in axis))
-    axis = [a / n for a in axis]
+    # A whole arm jerks: every jerk has its own direction, spread around a main axis, plus a
+    # smaller sideways part a quarter of a jerk later (the limb also rotates). Not a perfectly
+    # one-axis motion, which no real limb makes.
+    axis = unit([rng.gauss(0, 1) for _ in range(3)])
+    # How much real jerks vary in direction is not published; this covers near-identical
+    # (0.05) to clearly varying (0.3) directions. Level 1's rhythm measure depends on it a
+    # lot (docs/EVALUATION.md), which is why Level 2 needs a direction-independent rhythm.
+    spread = rng.uniform(0.05, 0.3)
+    side = rng.uniform(0.1, 0.35)
+    dirs = [unit([a + rng.gauss(0, spread) for a in axis]) for _ in onsets]
+    perps = [perpendicular(d, rng) for d in dirs]
     info.update(clonic_s=round(c_dur, 1), f_start=round(f0, 2), f_end=round(f1, 2),
-                rms_g=round(target_rms, 2), truncated=truncated)
-    # scale: pulse peak so that the RMS over the first 4 s is about target_rms
+                rms_g=round(target_rms, 2), truncated=truncated, spread=round(spread, 2))
     width = 0.12
 
     def raw_jerk(u):
-        x = 0.0
-        # binary search would be faster; onsets are few hundred at most
-        for o in onsets:
+        """(vector acceleration before scaling, the main-axis component)"""
+        v = [0.0, 0.0, 0.0]
+        main = 0.0
+        for i, o in enumerate(onsets):
             if o > u:
                 break
-            if u - o < width:
-                x += pulse((u - o) / width)
-        return x
-    sample = [raw_jerk(i / ODR) for i in range(int(min(4.0, c_dur) * ODR))]
-    m = sum(sample) / len(sample)
-    rms = math.sqrt(sum((s - m) ** 2 for s in sample) / len(sample)) or 1.0
+            if u - o < width * 1.25:
+                p1 = pulse((u - o) / width)
+                p2 = side * pulse((u - o) / width - 0.25)
+                for k in range(3):
+                    v[k] += p1 * dirs[i][k] + p2 * perps[i][k]
+                main += p1
+        return v, main
+    sample = [raw_jerk(i / ODR)[0] for i in range(int(min(4.0, c_dur) * ODR))]
+    m = [sum(x[k] for x in sample) / len(sample) for k in range(3)]
+    rms = math.sqrt(sum(sum((x[k] - m[k]) ** 2 for k in range(3)) for x in sample) / len(sample)) or 1.0
     gain = target_rms / rms
 
     def clonic_fn(u, roll=roll, pitch=pitch):
         if u >= stop_at:
             return roll, pitch, (0.0, 0.0, 0.0)
-        a = gain * raw_jerk(u) * (1.0 - 0.3 * u / c_dur)
-        # the jerk also rotates the wrist a little (gyro sees it)
-        rel = a / max(gain, 1e-6)                  # -1..1, the jerk's shape
-        return (roll + 6.0 * rel * math.copysign(1, axis[0]),
-                pitch + 3.0 * rel,
-                (a * axis[0], a * axis[1], a * axis[2]))
+        v, main = raw_jerk(u)
+        fade = 1.0 - 0.3 * u / c_dur
+        rel = main * fade                          # -1..1, the jerk's shape
+        return (roll + 6.0 * rel * math.copysign(1, axis[0]), pitch + 3.0 * rel,
+                tuple(gain * fade * x for x in v))
     clonic = Segment(c_dur, clonic_fn)
     clonic.onsets = onsets          # jerk times, for the tests
     clonic.stop_at = stop_at
@@ -205,10 +228,9 @@ def brushing_timeline(rng, level):
             next_pause = t + rng.uniform(30, 40)
             continue
         d = rng.uniform(2, 5)
-        axis = [rng.gauss(0, 1) for _ in range(3)]
-        n = math.sqrt(sum(a * a for a in axis))
-        plan.append(("stroke", t, d, [a / n for a in axis],
-                     roll0 + rng.uniform(-35, 35), pitch0 + rng.uniform(-20, 20)))
+        axis = unit([rng.gauss(0, 1) for _ in range(3)])
+        plan.append(("stroke", t, d, axis, roll0 + rng.uniform(-35, 35), pitch0 + rng.uniform(-20, 20),
+                     perpendicular(axis, rng), rng.uniform(0.15, 0.45)))
         t += d
     # stroke phase with 26% stroke-to-stroke spread
     phases, ph, tt = [], 0.0, 0.0
@@ -247,11 +269,13 @@ def brushing_timeline(rng, level):
         p = prev[1] + (tgt[1] - prev[1]) * b
         if cur[0] == "pause":
             return r, p, (0.0, 0.0, 0.0)
-        _, start, d, axis, _, _ = cur
+        _, start, d, axis, _, _, perp, ell = cur
         e = smoothstep((u - start) / 0.3) * smoothstep((start + d - u) / 0.3)
-        s = math.sin(2 * math.pi * phase_at(u))
-        a = a_peak * e * s
-        return r + 4.0 * e * s, p + 2.0 * e * s, (a * axis[0], a * axis[1], a * axis[2])
+        ph = 2 * math.pi * phase_at(u)
+        s, c = math.sin(ph), math.cos(ph)
+        a, b = a_peak * e * s, a_peak * e * ell * c          # elliptical, not a straight line
+        return (r + 4.0 * e * s, p + 2.0 * e * s,
+                tuple(a * axis[k] + b * perp[k] for k in range(3)))
     segs = [still(rng.uniform(5, 15), roll0, pitch0 - 40, rng),
             move_to(1.0, (roll0, pitch0 - 40), (roll0, pitch0)),
             Segment(dur, fn, label="brushing_" + level),
@@ -262,14 +286,16 @@ def brushing_timeline(rng, level):
 
 def periodic_timeline(name, rng, f, peak_g, dur, roll, pitch, axis=(1.0, 0.3, 0.1),
                       rot=8.0, after="move"):
-    n = math.sqrt(sum(a * a for a in axis))
-    axis = [a / n for a in axis]
+    axis = unit(list(axis))
+    perp = perpendicular(axis, rng)
+    ell = rng.uniform(0.15, 0.4)                     # elliptical, not a straight line
 
     def fn(u):
         e = smoothstep(u / 0.5) * smoothstep((dur - u) / 0.5)
-        s = math.sin(2 * math.pi * f * u)
-        a = peak_g * e * s
-        return roll + rot * e * s, pitch + 0.5 * rot * e * s, (a * axis[0], a * axis[1], a * axis[2])
+        s, c = math.sin(2 * math.pi * f * u), math.cos(2 * math.pi * f * u)
+        a, b = peak_g * e * s, peak_g * e * ell * c
+        return (roll + rot * e * s, pitch + 0.5 * rot * e * s,
+                tuple(a * axis[k] + b * perp[k] for k in range(3)))
     segs = [still(10, roll, pitch, rng), Segment(dur, fn, label=name)]
     if after == "move":   # normal voluntary movement afterwards, not stillness
         def mv(u, ph=rng.uniform(0, 6)):
@@ -503,7 +529,14 @@ def _q(v, per):
     return max(imu_csv.INT16_MIN, min(imu_csv.INT16_MAX, c))
 
 
+# Optional hook: a function rows -> rows applied just before a file is written (the
+# ablation dataset builder uses it to rotate the watch on the wrist, add offsets, ...).
+ROW_TRANSFORM = None
+
+
 def write(outdir, name, rows, labels, note):
+    if ROW_TRANSFORM is not None:
+        rows = ROW_TRANSFORM(rows)
     path = os.path.join(outdir, name + ".csv")
     lines = imu_csv.header_lines("synthetic", ODR, reset_cause="none", imu_ok=1,
                                  extra="synthetic-eval " + note + " note=NOT-clinical-data")
@@ -530,7 +563,9 @@ def make_seizure(outdir, seed):
     t_clonic = T0_MS + int(starts[idx_c] * 1000)
     t_end = T0_MS + int((starts[-1]) * 1000)          # start of the closing tail
     note = " ".join(f"{k}={v}" for k, v in info.items())
-    labels = [(t_start, t_end, "seizure"), (t_clonic, t_clonic, "clonic_start")]
+    t_clonic_end = T0_MS + int((starts[idx_c] + clonic.stop_at) * 1000)   # the jerking stops
+    labels = [(t_start, t_end, "seizure"), (t_clonic, t_clonic, "clonic_start"),
+              (t_clonic_end, t_clonic_end, "clonic_end")]
     return write(outdir, f"seizure_{seed:03d}", rows, labels, note), info
 
 

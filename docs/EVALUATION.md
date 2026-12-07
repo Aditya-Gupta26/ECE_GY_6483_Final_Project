@@ -62,16 +62,32 @@ the device detects a real seizure.
 
 | Set | Result |
 |---|---|
-| Synthetic seizure sequences | 9 of 24 detected, latency 4.1–7.2 s from the start of jerking |
-| Synthetic negatives | False alarms in scrubbing dishes (3 of 3 files), steady hand shake (3 of 3), hair brushing (2 of 3), vigorous brushing (1 of 3), stirring (1 of 3). None in gentle or normal brushing, clapping, shaking water off, walking, running, typing, wrist drops, rest, eating, hammering, cycling, a car ride or sleep |
+| Synthetic seizure sequences | 6 of 24 detected, latency 4–7 s from the start of jerking |
+| Synthetic negatives | False alarms in scrubbing dishes (3 of 3 files), steady hand shake (3 of 3), hair brushing (2 of 3), stirring (1 of 3). None in gentle, normal or vigorous brushing, clapping, shaking water off, walking, running, typing, wrist drops, rest, eating, hammering, cycling, a car ride or sleep |
 | Real recordings | 0 false alarms in about 1.1 h of desk recordings; 3 alerts in the 3 hand-shake check episodes |
 
-**What the baseline shows:**
-1. **Weak sequences are missed.** Every sequence below about 0.8 g RMS was missed, because
-   the intensity scale treats them as weak. Lowering the scale would let brushing through:
+**What the baseline shows about the Level 1 detector:**
+1. **Weak sequences are missed.** No sequence below about 0.9 g RMS was detected, because
+   the intensity scale treats it as weak. Lowering the scale would let brushing through:
    vigorous brushing is in the same range.
-2. **Strong but fast-slowing sequences are missed** (seizures 007 and 011, about 2 g). The
-   score reaches 70–73 and then falls within 3 s, while the jerks are still strong. The
-   rhythm measure assumes one steady rate across the 4 s window, so it marks down jerking
-   whose rate is changing, which is exactly the slowing that real clonic jerking shows. The
-   Level 2 rhythm and sequence work (L2-3) has to fix this.
+2. **Jerks that vary in direction are missed.**
+   - The rhythm measure correlates the raw axes, so it only recognises jerks that repeat in
+     the same direction.
+   - With a direction spread of about 0.25 or more (around 15°), not even 2 g sequences were
+     detected.
+   - How much real clonic jerks vary in direction is not published. The synthetic set covers
+     0.05–0.3.
+3. **Strong but fast-slowing sequences are missed.** The score reaches 70–73 and falls within
+   3 s while the jerks are still strong. The rhythm measure assumes one steady rate across
+   the 4 s window, so it marks down jerking whose rate is changing: exactly the slowing that
+   real clonic jerking shows.
+
+**What Level 2 needs** (L2-3): a rhythm measure that doesn't depend on direction and copes
+with a changing rate. For example, time the jerks from the acceleration magnitude and look at
+how their intervals evolve, instead of one autocorrelation peak.
+
+**A generator lesson.** The first version of the synthetic set made every jerk, and every
+brushing stroke within one tooth surface, perfectly one-axis. A decision tree trained on it
+learned "axis share = 1.000 means seizure", which is a property of the generator, not of
+seizures. Jerks now vary in direction, with a sideways part, and strokes are elliptical.
+Any model trained on synthetic data must be checked for shortcuts like this.
