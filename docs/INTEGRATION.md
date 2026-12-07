@@ -68,6 +68,7 @@ detector or BLE stack would have gone unnoticed while the IMU kept running.
 | **`xiao_integrated`** | **A + B + C** | one JSON line per second, C's log lines |
 | `xiao_integrated_rec` | A + B + C **plus** A's CSV recorder | CSV + `# status` + JSON + C's log lines |
 | `xiao_hil` | `xiao_integrated_rec` + the hardware self-test (below) | as above + `# hil` lines |
+| `xiao_stall` | `xiao_integrated_rec` + the freeze diagnostic ("Board freezes" below); serial commands `W`, `B`, `F`, `E` | as above + `# stall` lines |
 
 `xiao_integrated_rec` is the one to use for testing: its `# status` lines show A's health
 (`polled`, `missed`, ...) while BLE is running, and the CSV it records can be replayed
@@ -111,9 +112,16 @@ Longest possible message: `E,999,4294967295,100`, exactly 20 bytes.
   **reads** it (nRF Connect's read button) sees the current state.
 - An event that happens while no phone is subscribed still blinks the LED and is
   **kept** (up to 8, the oldest dropped). When a phone subscribes, the kept events are
-  sent oldest first with their original sequence number and uptime, then the current
-  state. The dashboard ignores repeats (it keys events on type, sequence and uptime).
+  sent oldest first with their original sequence number and uptime. The current state
+  follows with the next regular status message, 5 s later (sooner if the state
+  changes): nRF Connect shows only the latest value, and on 2026-12-06 an immediate
+  status replaced the kept event on an iPhone before it could be seen. The dashboard
+  ignores repeats (it keys events on type, sequence and uptime).
 - If BLE fails to start or to advertise, it is retried every 5 s; the LED works anyway.
+- If the Bluetooth controller has no free buffer, a message is held instead of sent (an
+  event is kept and resent; a status is repeated within 5 s anyway), and a link on which
+  no buffer frees up for 3 s is dropped so the phone can reconnect. Without this the
+  board could hang inside ArduinoBLE (open issue 16).
 
 ## The dashboard (`web/index.html`)
 
@@ -211,12 +219,89 @@ BLE advertising:
   0 polled, 0 errors, Monitoring / valid / score 0 throughout, no resets.
 
 Steps 2, 4 and 7 were checked on 2026-12-06 from a Mac in place of the phone, with the
-self-test's synthetic event in place of shaking (see "BLE from a Mac" above). Still to do
-with a person: step 2 once with nRF Connect on a phone (rubric item 6), the dashboard (8),
-and the real shaking in 5, 6 and 9.
+self-test's synthetic event in place of shaking (see "BLE from a Mac" above).
+
+On 2026-12-06 with an iPhone (nRF Connect) and real shaking by hand
+(`data/recordings/2026-12-06_phone_shake_tests.csv`, 15 min, 0 missed, no clipping):
+
+- step 2: connected, read `S,0` (shown as hex `53 2C 30` until switched to text),
+  notifications every 5 s;
+- step 5: Candidate 1 s after the shaking became strong, Alert and `E,1,…,96` 3 s
+  later (about 4 s after the start), 208 window rows saved; a 1 s pick-up movement before
+  it reached Candidate and dropped back without an alert;
+- step 6: shaking kept up through Cooldown and shake-pause-shake both gave one event
+  each; Monitoring again exactly 10 s after the shaking stopped;
+- step 7: notifications off during the shaking: `E,3 … kept for later`, delivered when
+  they were turned back on (the iPhone's screen then showed the state at once, which
+  hid the event: fixed, open issue 14).
+
+Still to do with a person: the dashboard (8), everyday movements (9), running from a
+battery or charger without the computer, and wearing it in the case.
 
 Keep the recordings from steps 3–9 in `data/recordings/` (see
 [RECORDING_PROTOCOL.md](RECORDING_PROTOCOL.md)) so B can tune the detector on them.
+
+## Board freezes (2026-12-06)
+
+**What happened.** During phone testing the board froze and the watchdog reset it, at
+17:06:00 and then 46.2 s after each of four restarts (resets exactly 50.0 s apart) while
+it lay still on the desk; the serial output stopped mid-stream each time. Before and
+after, hours of running (rest runs, Mac and iPhone BLE sessions) showed no freeze.
+
+**Diagnostic** (`xiao_stall`, `include/stall_monitor.h`). A top-priority thread watches
+`loop()`; if it stops for 600 ms, the state and saved program counter of every thread, the
+watchdog channels still waiting (`REQSTATUS`), the console lock's owner and ArduinoBLE's
+buffer count are stored in RAM that survives the watchdog reset (`.noinit`) and printed
+after it (decode with `arm-none-eabi-addr2line -e .pio/build/xiao_stall/firmware.elf`).
+Serial commands: `W` stop feeding the watchdog, `B` 300 notifications back to back, `F`
+mark every Bluetooth buffer as in flight, `E` a suspected event.
+
+**What was ruled out on the board:** a watchdog restart as such (two forced, then 15+
+min without a freeze); a connected phone as such; a computer that keeps the port open
+but stops reading (100 s, no freeze: macOS keeps accepting the data).
+
+**What was found** (both are library code that can wait forever):
+
+1. ArduinoBLE 1.4.1 (`HCIClass::sendAclPkt`) waits, without sleeping, for a free
+   controller buffer (4 on this board) before every packet, and does not clear its count
+   of packets in flight when the link drops, although the controller discards them. Seen
+   on the board: 1 buffer counted in flight with nothing connected for a whole hour after
+   a disconnect. With every buffer counted (`F`), the next status message hung `loop()`
+   in `HCIClass::sendAclPkt` (diagnostic: `main` ready in `sendAclPkt`, recorder starved,
+   `ble_pending=4/4`, loop channel unfed) and the watchdog reset the board 0.5 s later:
+   the same signature as the 17:06 freezes (output stops, reset 2 s later).
+2. The core's USB serial write (`USBCDC::send`) waits, with no timeout, until the
+   computer has taken every byte. A USB link that stops mid-transfer (e.g. a loose
+   cable) would stop every printing thread, `loop()` included.
+
+What exactly filled the Bluetooth buffers at 17:06 is not known (the phone was being
+connected and disconnected around then); the mechanism is.
+
+**Fixes.**
+
+- Alerts (`src/Alerts.cpp`, `include/ble_hci_peek.h`): after a disconnect the stale
+  count is cleared; with every buffer in flight nothing is sent (events are kept and
+  resent, statuses repeat within 5 s); if no buffer frees for 3 s on a connected link,
+  the link is dropped so the phone can reconnect. The count is private in ArduinoBLE;
+  `src/ble_hci_peek.cpp` reads it through an explicit template instantiation, without
+  editing the library.
+- Console (`src/board_xiao.cpp`, `include/bounded_write.h`): USB packets are queued
+  without waiting (`USBCDC::send_nb`); after 20 ms without progress the rest is dropped
+  and the write reports failure (the recorder then starts a new header), and a line cut
+  short is ended before the next write.
+
+**Verified on the board after the fixes:** `F` with the Mac subscribed: an event during
+the stall was kept ("BLE busy, kept for later"), after 3 s the board dropped the link
+(the Mac saw a normal disconnect, not a timeout), the count went 4 → 0, no reset, and on
+reconnecting the Mac received the kept event 2 ms after subscribing. The self-test with a
+late subscriber passed in full (event 5.0 s on screen before the state, 208 window rows,
+LED, power-cut recovery, no reset). Then 15 minutes of the normal firmware
+(`xiao_integrated_rec`) on the desk with three Mac BLE sessions (connect, subscribe,
+unsubscribe, subscribe again, three reads, disconnect): 46,744 samples, 0 missed, 0
+polled, no reset, 140 status notifications received, every read the current state
+(`data/recordings/2026-12-06_fixed_soak_ble_desk.csv`, checker PASS). Host tests: `alerts:
+hci` (32 checks; 12 fail on the old code, including 3 sends that would hang) and `bounded
+USB write` (17 checks).
 
 ## Detector revision (2026-12-05)
 
@@ -258,6 +343,10 @@ clipping no longer invalidates a window.
 | 11 | With the watchdog on, the first upload attempt always failed, and PlatformIO said SUCCESS | tooling | **Fixed** (automatic retry, real failure reporting) |
 | 12 | Warm-up (first 4 s) is not shown on the phone | C | note |
 | 13 | The 4 s event window was written to serial before the alert, so with a computer listening the phone's `E` (and its uptime) came ~90 ms late (found with the Mac BLE test, 2026-12-06) | glue | **Fixed** (alert first, then the window; e2e test checks the order) |
+| 14 | A kept event was followed at once by the state, so nRF Connect (which shows only the latest value) never showed it (iPhone test, 2026-12-06) | C | **Fixed** (the state follows with the next 5 s status; Alerts test checks the timing) |
+| 15 | The board froze 5 times on 2026-12-06 (watchdog resets); trigger not reproduced | all | **Investigated**: see "Board freezes"; both mechanisms below fixed; `xiao_stall` records the next one |
+| 16 | ArduinoBLE waits forever for a free controller buffer and keeps counting packets of a dropped link (hung `loop()` on the board) | C | **Fixed** (count cleared on disconnect, no send while full, dead link dropped after 3 s; `alerts: hci` test) |
+| 17 | USB serial writes wait forever if the computer stops taking data | A | **Fixed** (20 ms without progress: rest dropped; `bounded USB write` test) |
 
 ## Tests
 

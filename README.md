@@ -171,6 +171,7 @@ The first XIAO build downloads Seeed's platform (pinned to release 1.1.1).
 | `xiao_integrated` | XIAO | **A + B + C**: detector, LED and BLE alerts |
 | `xiao_integrated_rec` | XIAO | A + B + C plus the CSV recorder (for testing) |
 | `xiao_hil` | XIAO | A + B + C hardware self-test, no shaking needed |
+| `xiao_stall` | XIAO | A + B + C + freeze diagnostic (debugging only) |
 | `disco` | B-L475E-IOT01A course board | same firmware on the course board |
 | `xiao_wdt`, `xiao_test_powercut`, `xiao_test_watchdog` | XIAO | bring-up tests 8 and 9 only |
 
