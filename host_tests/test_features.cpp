@@ -10,6 +10,8 @@
 
 #include "features.h"
 #include "imu_config.h"
+#include "seizure_model.h"
+#include "seizure_model_vectors.h"
 
 using synapsense::GyroBias;
 using synapsense::WindowFeatures;
@@ -279,6 +281,33 @@ static void test_irregular_jerks_not_regular()
     CHECK(r.onsets == 0 && r.rhythm_mag == 0 && r.onset_rate == 0);
 }
 
+static void test_model_matches_scikit_learn()
+{
+    printf("seizure model: same probability as scikit-learn on 200 test windows\n");
+    double worst = 0;
+    int agree = 0;
+    for (const ModelVector &v : kModelVectors) {
+        WindowFeatures f;
+        f.ok = true;
+        const float *r = v.raw;
+        f.acc_rms = r[0]; f.gyro_rms = r[1]; f.acc_rms_1s = r[2]; f.gyro_rms_1s = r[3];
+        f.acc_p2p = r[4]; f.gyro_p2p = r[5]; f.rhythm = r[6]; f.f_dom = r[7];
+        f.jerk_rms = r[8]; f.jerk_peak = r[9]; f.axis_share = r[10]; f.acc_gyro_coupling = r[11];
+        f.acc_mag_mean = r[12]; f.still = r[13] > 0.5f; f.rhythm_mag = r[14]; f.f_mag = r[15];
+        f.onset_regularity = r[16]; f.onset_rate = r[17]; f.onset_slope = r[18];
+        f.onsets = static_cast<unsigned>(r[19] + 0.5f);
+        const double p = synapsense::seizure_probability(f);
+        const double d = fabs(p - v.p);
+        if (d > worst) worst = d;
+        agree += (p >= 0.5) == (v.p >= 0.5);
+    }
+    printf("  largest difference %.2e, same side of 0.5 in %d of 200\n", worst, agree);
+    CHECK(worst < 1e-3);          // float on the board vs double in scikit-learn
+    CHECK(agree == 200);
+    WindowFeatures bad;           // not ok -> 0
+    CHECK(synapsense::seizure_probability(bad) == 0.0f);
+}
+
 int main()
 {
     test_sine_frequency_energy_axis();
@@ -292,6 +321,7 @@ int main()
     test_direction_independent_rhythm();
     test_slowing_jerks_stay_regular();
     test_irregular_jerks_not_regular();
+    test_model_matches_scikit_learn();
     printf("\nfeatures: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

@@ -51,6 +51,8 @@ GROUPS = {
     "axis": ["axis_share"],
     "coupling": ["coupling"],
     "posture": ["acc_mag_mean", "still"],
+    "magnitude_rhythm": ["rhythm_mag", "f_mag"],
+    "timing": ["onset_regularity", "onset_rate", "onset_slope", "onsets"],
 }
 ALL = [f for g in GROUPS.values() for f in g]
 NEG_EXCLUDE = {"clonic_onset"}
@@ -72,6 +74,7 @@ def load(path, max_rows=None, seed=1):
 
 def derive(ix, row):
     g = lambda k: float(row[ix[k]])  # noqa: E731
+    g0 = lambda k: float(row[ix[k]]) if k in ix else 0.0  # noqa: E731
     lg = lambda v: math.log(v + 1e-3)  # noqa: E731
     acc_rms = g("acc_rms")
     return {
@@ -83,6 +86,10 @@ def derive(ix, row):
         "jerk_ratio": g("jerk_peak") / (g("jerk_rms") + 1e-3),
         "axis_share": g("axis_share"), "coupling": g("coupling"),
         "acc_mag_mean": g("acc_mag_mean"), "still": g("still"),
+        # Level 2 rhythm features (0 in datasets built before they existed)
+        "rhythm_mag": g0("rhythm_mag"), "f_mag": g0("f_mag"),
+        "onset_regularity": g0("onset_regularity"), "onset_rate": g0("onset_rate"),
+        "onset_slope": g0("onset_slope"), "onsets": g0("onsets"),
     }
 
 

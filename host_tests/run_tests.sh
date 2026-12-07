@@ -11,7 +11,7 @@ cd "$(dirname "$0")/.."
 CXX="${CXX:-c++}"
 OUT="${TMPDIR:-/tmp}/synapsense_host_tests"
 FLAGS="-std=c++14 -g -O1 -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Werror \
-    -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -I lib/imu_core/src"
+    -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -I lib/imu_core/src -I host_tests"
 # shellcheck disable=SC2086
 "$CXX" $FLAGS host_tests/test_main.cpp lib/imu_core/src/*.cpp -o "$OUT"
 "$OUT"
