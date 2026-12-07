@@ -143,7 +143,7 @@ if $CXX $STRICT $SAN -I$CORE_SRC $T/py/diff_harness.cpp $CORE_SRC/*.cpp -o "$BUI
 else record "python tools (harness build)" 1; fi
 
 # ---------------------------------------------------------------- 6. Task B detector
-DET_SRC="src/motion_detector.cpp $CORE_SRC/sample_checks.cpp $CORE_SRC/imu_sample.cpp"
+DET_SRC="src/motion_detector.cpp $CORE_SRC/sample_checks.cpp $CORE_SRC/imu_sample.cpp $CORE_SRC/features.cpp $CORE_SRC/seizure_model.cpp"
 DET_INC="-I$T/common -I$T/detector -Iinclude -I$CORE_SRC"
 step "src/motion_detector.cpp: validity, score, state machine, wrap-around (ASan+UBSan)"
 if $CXX $STRICT $SAN $DET_INC $T/detector/test_detector.cpp $DET_SRC -o "$BUILD/test_detector"; then
@@ -170,7 +170,10 @@ if $CXX $STRICT $SAN -DSYNAPSENSE_BLE=1 $ARD_INC $T/alerts/test_alerts.cpp src/A
 else record "alerts (build)" 1; fi
 
 # ---------------------------------------------------------------- 8. integration glue
-GLUE_DEFS="-DIMU_ODR_HZ=52 -DSYNAPSENSE_RECORDER=0 -DSYNAPSENSE_WATCHDOG=1 -DSYNAPSENSE_DETECTION=1 -DSYNAPSENSE_BLE=1"
+# The glue tests run main_xiao.cpp with the Level 1 detector type: test_glue.cpp replaces
+# Detector::update with a scripted fake, and the end-to-end scenarios were written for Level 1.
+# The glue code itself is the same for both levels; Level 2 has its own tests (host_tests).
+GLUE_DEFS="-DIMU_ODR_HZ=52 -DSYNAPSENSE_RECORDER=0 -DSYNAPSENSE_WATCHDOG=1 -DSYNAPSENSE_DETECTION=1 -DSYNAPSENSE_BLE=1 -DSYNAPSENSE_DETECTOR_LEVEL=1"
 GLUE_INC="-I$T/fakes/arduino -I$T/fakes -I$T/common -I$T/detector -Iinclude -I$CORE_SRC"
 step "src/main_xiao.cpp (xiao_integrated flags) with fake IMU / detector / Alerts (ASan+UBSan)"
 if $CXX $STRICT $SAN $GLUE_DEFS $GLUE_INC $T/glue/test_glue.cpp src/main_xiao.cpp $CORE_SRC/imu_format.cpp \

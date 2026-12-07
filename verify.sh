@@ -39,6 +39,7 @@ step "Part B replay test (host_tests/test_motion_detector.cpp on data/synthetic)
 if c++ -std=c++14 -Wall -Wextra -Werror -Iinclude -Ilib/imu_core/src \
         host_tests/test_motion_detector.cpp src/motion_detector.cpp \
         lib/imu_core/src/sample_checks.cpp lib/imu_core/src/imu_sample.cpp \
+        lib/imu_core/src/features.cpp lib/imu_core/src/seizure_model.cpp \
         -o "$LOGDIR/motion-test" > "$LOGDIR/motion_test.log" 2>&1 &&
    "$LOGDIR/motion-test" data/synthetic/*.csv >> "$LOGDIR/motion_test.log" 2>&1; then
     sed 's|^data/synthetic/||' "$LOGDIR/motion_test.log"
@@ -55,12 +56,14 @@ if [ -f tests_independent/run_all.sh ]; then
     fi
 fi
 
-step "Evaluation (tools/run_eval.py: synthetic set + labelled recordings vs the baseline)"
-if python3 tools/run_eval.py > "$LOGDIR/eval.log" 2>&1; then
-    grep -E 'detected|latency|False alarms|Check episodes|Real recordings|EVALUATION' "$LOGDIR/eval.log"
-else
-    cat "$LOGDIR/eval.log"; fail=1
-fi
+for level in 1 2; do
+    step "Evaluation, Level $level detector (tools/run_eval.py: synthetic set + labelled recordings vs its baseline)"
+    if python3 tools/run_eval.py --level $level > "$LOGDIR/eval_$level.log" 2>&1; then
+        grep -E 'detected|latency|False alarms|Check episodes|Real recordings|EVALUATION' "$LOGDIR/eval_$level.log"
+    else
+        cat "$LOGDIR/eval_$level.log"; fail=1
+    fi
+done
 
 ENVS=$(sed -n 's/^\[env:\(.*\)\]$/\1/p' platformio.ini)
 for env in $ENVS; do

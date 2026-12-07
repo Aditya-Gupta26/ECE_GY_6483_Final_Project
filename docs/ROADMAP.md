@@ -16,6 +16,18 @@ The medical and engineering background for this plan, with sources, is in
 `reports/Strengthening tonic clonic detection.md`. Section numbers like "§4.3" below refer to
 the project description (`SynapSense_Seizure_Detection_Project_Description.pdf`).
 
+## Progress (branch `Level2`)
+
+| Item | Status | Where |
+|---|---|---|
+| Step zero: data and replay harness | **Done.** The replay matches the board's own output (same alerts, about 99% of states). The evaluation covers 24 synthetic seizure sequences, 19 synthetic activities, the team's recordings and 45 h of real WISDM activity; each detector level has its own baseline, and both run in `verify.sh` | `docs/EVALUATION.md`, `tools/run_eval.py` |
+| Serial `M` marks, run time in the status line | **Done**, host-tested; not yet checked on the board | `src/main_xiao.cpp` |
+| L2-1, L2-2 preprocessing and features | **Done.** All of section 4.3, plus a direction-independent rhythm and jerk timing. The FFT band ratio is still optional and not done | `lib/imu_core/src/features.h` |
+| L2-4 two-stage detection | **Done in a changed form, decided by the measurements.** A seizure-window model (logistic regression, 8 of 10 runs) with the Level 1 score as a safety net (16 of 20). The hand-tuned fast, normal and deferred paths below were replaced: the ablations showed the old score loses seizures under any long confirmation | `DetectorL2`, `docs/EVALUATION.md` |
+| L3-2 ML classification | **Started early**, at the team's request: a dataset of 22,000 synthetic occurrences, five model types, ablations, and real-data false alarms | `ablations/` |
+| L2-3 history and episodes (tonic precursor, slowing, stillness afterwards) | Next | |
+| L2-5 to L2-12 | Not started | |
+
 ---
 
 ## Contents

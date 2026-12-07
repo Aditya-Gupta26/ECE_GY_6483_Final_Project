@@ -91,3 +91,64 @@ brushing stroke within one tooth surface, perfectly one-axis. A decision tree tr
 learned "axis share = 1.000 means seizure", which is a property of the generator, not of
 seizures. Jerks now vary in direction, with a sideways part, and strokes are elliptical.
 Any model trained on synthetic data must be checked for shortcuts like this.
+
+## Level 2 detector (2026-12-07)
+
+`synapsense::DetectorL2` in `src/motion_detector.cpp`. The firmware's default on the
+`Level2` branch is `SYNAPSENSE_DETECTOR_LEVEL=2`; Level 1 remains available and is still
+fully tested. Every second it computes the window features (`lib/imu_core/src/features.h`)
+and two pieces of evidence:
+
+| Evidence | What it is | Alert rule |
+|---|---|---|
+| **Seizure-window model** | Logistic regression over 21 features (`seizure_model.h`), trained on the synthetic set by `ablations/export_model.py`. On the board it matches scikit-learn to within 1.4e-6 | 8 of the last 10 runs with probability ≥ 0.5 |
+| **Safety net** | The Level 1 score | 16 of the last 20 runs ≥ 70. Strong, sustained rhythm alerts even if the model has never seen anything like it |
+
+Behaviour around those rules:
+- A Candidate gives up after 5 runs with no hit of either kind.
+- One alert per episode. It re-arms after 10 s with no hits and a Level 1 score of 35 or less.
+- The reported score is the larger of 100 × the probability and the Level 1 score.
+
+**Why this design** (the ablations in `ablations/results/`):
+- **Rhythm alone could not fix the old score.** A better rhythm measure helped, but the
+  multiplicative score caps weak jerking below 70 (`rhythm_ablation.md`).
+- **Longer confirmation alone lost seizures** with the old score, while it cut real false
+  alarms by three quarters (`persistence_ablation.md`).
+- **On real activity the simplest model was best.** Logistic regression with the new
+  direction-independent and jerk-timing features raised 1 false alarm in 44 h. More flexible
+  models learned the generator and did worse before those features existed
+  (`real_false_alarms_wisdm.md`).
+
+**Results**, from `python3 tools/run_eval.py --level 1|2`, the exact firmware code:
+
+| | Level 1 | Level 2 |
+|---|---|---|
+| Synthetic seizure sequences | 6 of 24 | **24 of 24**, latency median 7.6 s, max 9.1 s |
+| Synthetic activities, false alarms | 9 | 6 (hand shake 3, hair brushing 2, scrubbing 1) |
+| **Real activity (WISDM, 45 h), false alarms** | 25 (0.55/h) | **6 (0.13/h)**: jogging 3, dribbling 2, clapping 1 |
+| Team recordings, false alarms | 0 | 0 |
+| Hand-shake check episodes, alerts | 3 of 3 | 1 of 3 |
+
+**Host tests** (`host_tests/test_detector_l2.cpp`, 17 checks):
+- **Seizure-like jerking:** one alert, 8 s after the jerking starts, from the model.
+- **Steady strong shaking:** one alert at 16 s, from the safety net.
+- **A 6 s burst:** no alert.
+- **A pause within an episode:** still one alert.
+- **Two episodes:** two alerts.
+- **Faults:** never an alert.
+- **The new self-test motion:** an alert at 28 s.
+
+Disabling either path on purpose fails the tests.
+
+**Read with care:**
+- **Every seizure here is synthetic.** The model has never seen a real one.
+- **The safety net is the backstop.** Sustained strong rhythm alerts within about 20 s
+  whatever the model says. It's also where most remaining false alarms come from (steady
+  shaking, jogging), by design.
+- **The model leans on how peaky the motion is and on slower jerk rates.** Both are features
+  of real clonic jerking, and also of how the generator draws a jerk.
+- **What would test it for real:** real recordings of seizures, which need a clinical partner.
+
+**The self-test changed.** `xiao_hil` now injects 30 s of seizure-like jerking (20–50 s,
+`lib/imu_core/src/hil_motion.h`) instead of 15 s of a 3 Hz sine. On the host it gives one
+alert at 28 s. It has not yet run on the board.

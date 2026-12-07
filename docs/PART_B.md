@@ -31,7 +31,7 @@ events with limited wrist movement may be missed.
 Run from the project root with a desktop C++ compiler:
 
 ```sh
-c++ -std=c++14 -Iinclude -Ilib/imu_core/src host_tests/test_motion_detector.cpp src/motion_detector.cpp lib/imu_core/src/sample_checks.cpp lib/imu_core/src/imu_sample.cpp -o motion-test
+c++ -std=c++14 -Iinclude -Ilib/imu_core/src host_tests/test_motion_detector.cpp src/motion_detector.cpp lib/imu_core/src/sample_checks.cpp lib/imu_core/src/imu_sample.cpp lib/imu_core/src/features.cpp lib/imu_core/src/seizure_model.cpp -o motion-test
 ./motion-test data/synthetic/*.csv
 ```
 

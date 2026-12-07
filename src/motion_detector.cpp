@@ -1,6 +1,7 @@
 #include "motion_detector.h"
 #include "imu_config.h"
 #include "sample_checks.h"
+#include "seizure_model.h"
 #include <algorithm>
 #include <cmath>
 
@@ -155,6 +156,83 @@ Result Detector::update(const ImuSample* samples, unsigned count, uint32_t nowMs
     if (next != state_) {
         since_ = nowMs;
         quiet_ = false;
+    }
+    state_ = next;
+    return {newEvent, state_, score, valid};
+}
+
+// ---------------------------------------------------------------------------------------
+// Level 2 (see motion_detector.h)
+namespace {
+constexpr float kModelHit = 0.5f;
+constexpr unsigned kModelNeed = 8, kModelOf = 10;      // 8 of the last 10 runs
+constexpr unsigned kNetNeed = 16, kNetOf = 20;         // 16 of the last 20 runs
+constexpr unsigned kGiveUpRuns = 5;                    // Candidate -> Monitoring without hits
+
+unsigned hits(uint32_t history, unsigned of)
+{
+    const uint32_t mask = of >= 32 ? 0xFFFFFFFFu : ((1u << of) - 1u);
+    uint32_t v = history & mask;
+    unsigned n = 0;
+    while (v) { v &= v - 1; n++; }
+    return n;
+}
+}
+
+Result DetectorL2::update(const ImuSample* samples, unsigned count, uint32_t nowMs) {
+    const bool valid = usable(samples, count, nowMs);
+    level1_ = valid ? matchScore(samples, count) : 0;
+    probability_ = 0;
+    if (valid) {
+        bias_.update(samples, count);
+        WindowFeatures f;
+        if (compute_features(samples, count, &bias_, &f)) probability_ = seizure_probability(f);
+    }
+    const bool modelHit = valid && probability_ >= kModelHit;
+    const bool netHit = valid && level1_ >= kCandidateScore;
+    modelHits_ = (modelHits_ << 1) | (modelHit ? 1u : 0u);
+    netHits_ = (netHits_ << 1) | (netHit ? 1u : 0u);
+    const unsigned p100 = static_cast<unsigned>(100.0f * probability_ + 0.5f);
+    const unsigned score = p100 > level1_ ? p100 : level1_;
+
+    const auto elapsed = nowMs - since_;
+    State next = state_;
+    switch (state_) {
+        case State::Monitoring:
+            if (modelHit || netHit) next = State::Candidate;
+            break;
+        case State::Candidate:
+            if (hits(modelHits_, kModelOf) >= kModelNeed) {
+                next = State::Alert;
+                path_ = 1;
+            } else if (hits(netHits_, kNetOf) >= kNetNeed) {
+                next = State::Alert;
+                path_ = 2;
+            } else if (hits(modelHits_ | netHits_, kGiveUpRuns) == 0) {
+                next = State::Monitoring;
+            }
+            break;
+        case State::Alert:
+            if (elapsed >= kAlertMs) next = State::Cooldown;
+            break;
+        case State::Cooldown:
+            if (valid && !modelHit && !netHit && level1_ <= kQuietScore) {
+                if (!quiet_) {
+                    quiet_ = true;
+                    quietSince_ = nowMs;
+                } else if (nowMs - quietSince_ >= kRearmQuietMs) {
+                    next = State::Monitoring;
+                }
+            } else {
+                quiet_ = false;
+            }
+            break;
+    }
+    const bool newEvent = next == State::Alert && state_ != State::Alert;
+    if (next != state_) {
+        since_ = nowMs;
+        quiet_ = false;
+        if (next == State::Monitoring) { modelHits_ = 0; netHits_ = 0; }   // a new episode starts clean
     }
     state_ = next;
     return {newEvent, state_, score, valid};

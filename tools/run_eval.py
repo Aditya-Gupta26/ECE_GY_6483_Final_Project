@@ -30,11 +30,14 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BASELINE = os.path.join(ROOT, "data", "eval", "baseline.json")
+BASELINE = os.path.join(ROOT, "data", "eval", "baseline.json")              # Level 1
+BASELINE_L2 = os.path.join(ROOT, "data", "eval", "baseline_level2.json")    # Level 2
 # Real everyday-activity recordings (WISDM 2019, converted by ablations/import_wisdm.py). Not
 # committed: used when present, with their own baseline (summed per activity).
 EXTERNAL = os.path.join(ROOT, "ablations", "external", "wisdm2019", "converted")
 BASELINE_EXT = os.path.join(ROOT, "data", "eval", "baseline_wisdm.json")
+BASELINE_EXT_L2 = os.path.join(ROOT, "data", "eval", "baseline_wisdm_level2.json")
+LEVEL = [2]   # set from --level
 RECORDINGS = os.path.join(ROOT, "data", "eval", "recordings.csv")
 CACHE = os.path.join(os.environ.get("TMPDIR", tempfile.gettempdir()), "synapsense_eval")
 
@@ -111,7 +114,7 @@ def run(exe, files):
 
     def one(item):
         key, path, labels, kind = item
-        d = json.loads(sh([exe, path, "--labels", labels, "--quiet"]).stdout)
+        d = json.loads(sh([exe, path, "--labels", labels, "--quiet", "--level", str(LEVEL[0])]).stdout)
         d["kind"] = kind
         return key, d
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as ex:
@@ -204,7 +207,14 @@ def main(argv=None):
     p.add_argument("--quick", action="store_true", help="small synthetic set, no baseline comparison")
     p.add_argument("--verbose", action="store_true")
     p.add_argument("--json", help="also write all results to this file")
+    p.add_argument("--level", type=int, default=2, choices=[1, 2],
+                   help="which detector: 1 = Level 1, 2 = Level 2 (default); each has its own baseline")
     args = p.parse_args(argv)
+    global BASELINE, BASELINE_EXT
+    LEVEL[0] = args.level
+    if args.level == 2:
+        BASELINE, BASELINE_EXT = BASELINE_L2, BASELINE_EXT_L2
+    print(f"Detector: Level {args.level}")
 
     exe = build_replay()
     files = synthetic_set(args.quick) + recordings()

@@ -1,0 +1,20 @@
+{
+ "wisdm_brushing_teeth": 0,
+ "wisdm_clapping": 1,
+ "wisdm_dribbling": 2,
+ "wisdm_drinking": 0,
+ "wisdm_eating_chips": 0,
+ "wisdm_eating_pasta": 0,
+ "wisdm_eating_sandwich": 0,
+ "wisdm_eating_soup": 0,
+ "wisdm_folding_clothes": 0,
+ "wisdm_jogging": 3,
+ "wisdm_kicking": 0,
+ "wisdm_playing_catch": 0,
+ "wisdm_sitting": 0,
+ "wisdm_stairs": 0,
+ "wisdm_standing": 0,
+ "wisdm_typing": 0,
+ "wisdm_walking": 0,
+ "wisdm_writing": 0
+}

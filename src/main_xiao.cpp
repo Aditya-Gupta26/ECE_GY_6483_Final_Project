@@ -31,9 +31,15 @@
 #include <cstdio>
 #include <cstring>
 #include "console.h"
+#include "hil_motion.h"
 #include "imu_format.h"
 #include "motion_detector.h"
-static synapsense::Detector s_detector;
+#if SYNAPSENSE_DETECTOR_LEVEL >= 2
+// Level 2: the seizure-window model with the Level 1 score as a safety net (ROADMAP L2-4)
+static synapsense::DetectorL2 s_detector;
+#else
+static synapsense::Detector s_detector;   // Level 1 (Part B as integrated on 2026-12-05)
+#endif
 static ImuSample s_window[imu::kWindowLen];
 
 // The brief (section 4, step 6): on a suspected event, "timestamp it, save a short
@@ -119,6 +125,10 @@ static void hil_sample_led(void)
 // Replace the axis values of the samples stamped 20-35 s with a vigorous 3 Hz motion
 // (1.5 g and 300 dps peaks, on top of gravity). The timestamps stay real, so the
 // detector's freshness and gap checks still judge the real acquisition.
+#if SYNAPSENSE_DETECTOR_LEVEL >= 2
+// Level 2: 30 s of seizure-like jerking, lib/imu_core/src/hil_motion.h (host-tested).
+static void hil_inject(ImuSample *w, uint32_t n) { hil_motion_inject(w, n); }
+#else
 static void hil_inject(ImuSample *w, uint32_t n)
 {
     const float kTwoPi = 6.2831853f;
@@ -132,6 +142,7 @@ static void hil_inject(ImuSample *w, uint32_t n)
         w[i].gyro[2] = static_cast<int16_t>(200.0f * std::sin(phase + 2.0f) / imu::kGyroDpsPerLsb);
     }
 }
+#endif
 
 static void hil_report(void)
 {

@@ -52,3 +52,9 @@
 #ifndef SYNAPSENSE_TEST_STALL
 #define SYNAPSENSE_TEST_STALL 0
 #endif
+
+// Which detector loop() runs: 1 = Level 1 (Part B's intensity x rhythm score), 2 = Level 2
+// (the seizure-window model with the Level 1 score as a safety net; docs/EVALUATION.md).
+#ifndef SYNAPSENSE_DETECTOR_LEVEL
+#define SYNAPSENSE_DETECTOR_LEVEL 2
+#endif

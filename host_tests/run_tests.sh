@@ -19,3 +19,7 @@ FLAGS="-std=c++14 -g -O1 -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-c
 # shellcheck disable=SC2086
 "$CXX" $FLAGS host_tests/test_features.cpp lib/imu_core/src/*.cpp -o "${OUT}_features"
 "${OUT}_features"
+# The Level 2 detector end to end on synthetic motion (src/motion_detector.cpp).
+# shellcheck disable=SC2086
+"$CXX" $FLAGS -I include host_tests/test_detector_l2.cpp src/motion_detector.cpp lib/imu_core/src/*.cpp -o "${OUT}_l2"
+"${OUT}_l2"

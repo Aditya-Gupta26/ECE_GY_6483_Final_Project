@@ -176,8 +176,9 @@ What it does and what to expect (times are IMU time, from start-up):
 | Time | Test | Expected |
 |---|---|---|
 | start | `# hil boot ...` every 10 s: how long `setup()` took, the reset reason register, whether a watchdog was already running | setup well under the 2 s watchdog |
-| 20–35 s | a synthetic 3 Hz motion (1.5 g, 300 dps) replaces the real axis values in the window handed to the detector; the timestamps stay real, so the window checks still judge the real acquisition | Candidate, Alert 3 s later with exactly one `E` (kept for later if no phone), `# event at ...` + 208 `# ev,` lines, LED blinking about 6 s |
-| 35–50 s | motion stops | Cooldown, then Monitoring after 10 s of quiet |
+| 20–35 s (Level 1 build) | a synthetic 3 Hz motion (1.5 g, 300 dps) replaces the real axis values in the window handed to the detector; the timestamps stay real, so the window checks still judge the real acquisition | Candidate, Alert 3 s later with exactly one `E` (kept for later if no phone), `# event at ...` + 208 `# ev,` lines, LED blinking about 6 s |
+| 20–50 s (Level 2 build, the default on branch `Level2`) | 30 s of seizure-like jerking: short jerks slowing from about 5 to 1.5 Hz, in slightly different directions, 3 g (`lib/imu_core/src/hil_motion.h`) | Alert at about 28 s with exactly one `E`, then the window and the LED as above. Checked on the host (`host_tests/test_detector_l2.cpp`), not yet on the board |
+| after the motion | motion stops | Cooldown, then Monitoring after 10 s of quiet |
 | 60–62 s | the IMU's power is cut and restored (as bring-up test 8) | `valid:false` (Fault on BLE), then recovery to Monitoring |
 | every second | `# hil t=... led_on=a/b led_edges=c`: the red LED's output sampled every loop pass | activity only while blinking |
 

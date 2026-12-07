@@ -188,7 +188,7 @@ python3 tools/check_recording.py rest.csv --rest
 
 ```sh
 sh verify.sh                         # everything below + build every environment
-sh host_tests/run_tests.sh           # C++ unit tests for lib/imu_core
+sh host_tests/run_tests.sh           # C++ unit tests: lib/imu_core, the features, the Level 2 detector
 python3 tools/test_tools.py          # tests for the recording tools
 sh tests_independent/run_all.sh      # independent suite (fetches ST's register files)
 python3 tools/run_eval.py            # detector on the synthetic set + labelled recordings (docs/EVALUATION.md)

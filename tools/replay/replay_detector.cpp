@@ -11,7 +11,10 @@
 //
 //   replay_detector REC.csv [--labels REC.labels.csv] [--per-second OUT.csv]
 //                   [--loop-ms 10] [--times-from-board] [--compare-board] [--quiet]
-//                   [--features OUT.csv]
+//                   [--features OUT.csv] [--level 1|2]
+//
+// --level picks the detector: 1 = Level 1 (synapsense::Detector), 2 = Level 2
+// (synapsense::DetectorL2, the default on this branch).
 //
 // --features writes, for every detector run, the run time, the detector's state and score,
 // the label at that time, and every feature of lib/imu_core/src/features.h computed on the
@@ -161,10 +164,11 @@ const Label *label_at(const std::vector<Label> &labels, uint32_t t, bool seizure
 // Replay loop(): ticks every loop_ms; runs the detector when >= 1000 ms passed since the
 // last run. Samples become visible at their own timestamps (t_ms is taken right after the
 // data-ready interrupt). Optionally the run times come from the board's "t" fields.
+template <class DetectorT>
 std::vector<Update> replay(const std::vector<ImuSample> &s, unsigned loop_ms, const std::vector<uint32_t> *times)
 {
     std::vector<Update> out;
-    synapsense::Detector detector;
+    DetectorT detector;
     synapsense::GyroBias bias;
     if (s.empty()) return out;
     size_t visible = 0;   // samples with t_ms <= now
@@ -206,7 +210,7 @@ void json_escape_print(const std::string &s)
 int main(int argc, char **argv)
 {
     const char *rec = nullptr, *labels_path = nullptr, *per_second = nullptr, *features_path = nullptr;
-    unsigned loop_ms = 10;
+    unsigned loop_ms = 10, level = 2;
     bool from_board = false, compare = false, quiet = false;
     for (int i = 1; i < argc; i++) {
         if (!std::strcmp(argv[i], "--labels") && i + 1 < argc) labels_path = argv[++i];
@@ -216,6 +220,7 @@ int main(int argc, char **argv)
         else if (!std::strcmp(argv[i], "--times-from-board")) from_board = true;
         else if (!std::strcmp(argv[i], "--compare-board")) compare = true;
         else if (!std::strcmp(argv[i], "--quiet")) quiet = true;
+        else if (!std::strcmp(argv[i], "--level") && i + 1 < argc) level = static_cast<unsigned>(std::atoi(argv[++i]));
         else if (argv[i][0] != '-' && !rec) rec = argv[i];
         else { std::fprintf(stderr, "unknown argument: %s\n", argv[i]); return 2; }
     }
@@ -235,7 +240,9 @@ int main(int argc, char **argv)
         for (const auto &b : board) if (b.t_ms >= 0) times.push_back(static_cast<uint32_t>(b.t_ms));
         if (times.empty()) { std::fprintf(stderr, "--times-from-board: no \"t\" fields in %s\n", rec); return 2; }
     }
-    const auto updates = replay(samples, loop_ms, from_board ? &times : nullptr);
+    if (level != 1 && level != 2) { std::fprintf(stderr, "--level must be 1 or 2\n"); return 2; }
+    const auto updates = level == 1 ? replay<synapsense::Detector>(samples, loop_ms, from_board ? &times : nullptr)
+                                    : replay<synapsense::DetectorL2>(samples, loop_ms, from_board ? &times : nullptr);
 
     if (per_second) {
         FILE *f = std::fopen(per_second, "w");
@@ -322,7 +329,7 @@ int main(int argc, char **argv)
     const double negative_h = (seconds - seizure_s) / 3600.0;
 
     // ---- the JSON summary ----
-    std::printf("{\"file\":\"");
+    std::printf("{\"level\":%u,\"file\":\"", level);
     json_escape_print(rec);
     std::printf("\",\"samples\":%zu,\"seconds\":%.1f,\"updates\":%zu,\"alerts\":%u,"
                 "\"false_alarms\":%u,\"check_alerts\":%u,\"negative_hours\":%.4f,\"false_alarm_times\":\"",
