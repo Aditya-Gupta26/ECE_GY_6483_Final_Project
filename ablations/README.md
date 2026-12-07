@@ -5,10 +5,19 @@ group of features is removed. This is the work behind docs/ROADMAP.md L3-2 (mach
 classification), started early on request.
 
 ```sh
-python3 ablations/build_dataset.py              # 1000 training + 100 test occurrences of each kind
-python3 ablations/train.py                      # models, ablations, unseen activities
-# -> ablations/results/<dataset tag>/report.md and the trained models (JSON)
+python3 ablations/build_dataset.py                    # 1000 training + 100 test occurrences of each kind
+.venv/bin/python ablations/train_sklearn.py           # models, ablations, unseen activities
+.venv/bin/python -I ablations/import_wisdm.py         # convert the WISDM 2019 recordings (real data)
+.venv/bin/python -I ablations/eval_external.py        # false alarms on the real recordings
+python3 ablations/train.py                            # the same without numpy (small models only)
+# -> ablations/results/<dataset tag>/*.md
 ```
+
+`.venv` is a project-only Python 3.13 environment with numpy and scikit-learn
+(`/opt/homebrew/bin/python3.13 -m venv .venv && .venv/bin/python -m pip install numpy scikit-learn`;
+Homebrew's Python 3.14 cannot run pip on this Mac because its `pyexpat` is broken).
+The public datasets are in `ablations/external/` (not committed): WISDM 2019 (UCI 507,
+CC BY 4.0), the UCI wrist-accelerometer ADL dataset (UCI 283) and UEA "Epilepsy".
 
 Generated data lives in `ablations/cache/`, which is not committed. Everything is
 deterministic (fixed seeds), so the same commands rebuild the same data.
@@ -52,3 +61,32 @@ deterministic (fixed seeds), so the same commands rebuild the same data.
   finding which everyday activities are hard. They are not a sensitivity figure.
 - **Better negatives.** Public recordings of real activities (WISDM, UCI-ADL wrist) would
   make the negatives real. They are not downloaded yet.
+
+## Results so far (dataset cc741c00bb, 2026-12-07)
+
+**Synthetic test** (2,000 held-out occurrences, `results/cc741c00bb/report_sklearn.md`):
+
+| Detector | Seizures detected | False alarms per hour |
+|---|---|---|
+| Level 1 | 42 of 100 | 4.55 |
+| Every scikit-learn model | about 100 of 100 | about 0 |
+
+Removing any single feature group changes almost nothing. **That is too good to trust:** the
+synthetic task is too easy. A model trained without one activity false-alarms on it (54 of
+100 vigorous-brushing occurrences), so it rejects only what it has seen.
+
+**Real recordings** (WISDM, 44 h, 907 recordings, no seizures,
+`results/cc741c00bb/real_false_alarms_wisdm.md`):
+
+| Detector | False alarms per hour | Where they came from |
+|---|---|---|
+| Level 1 | 0.57 | clapping, dribbling, jogging, brushing teeth |
+| Logistic regression | **0.07** | |
+| Neural network | 0.25 | |
+| Gradient boosting | 0.39 | clapping |
+| Random forest | 1.16 | almost all clapping |
+
+**Lesson:** the more flexible the model, the more it learned the generator, and the worse it
+did on real activity it had never seen. The simplest model did best. Small, explainable
+models that can run on the board (ROADMAP L3-2) are the right direction. How any of these
+would do on real seizures is unknown.
