@@ -5,8 +5,9 @@
 // the same port: a debug line landing inside a CSV line would corrupt B's recording.
 //
 // On the XIAO, plain printf() does NOT go to the USB port. Use console_printf().
-// Both functions may block while a computer is connected but not reading, so don't
-// call them from time-critical code, and never from an ISR.
+// Both functions may wait while a computer is connected but slow to read (on the XIAO:
+// at most ~20 ms without progress, then the rest is dropped and they return false; see
+// board_xiao.cpp), so don't call them from time-critical code, and never from an ISR.
 #pragma once
 #include <stddef.h>
 

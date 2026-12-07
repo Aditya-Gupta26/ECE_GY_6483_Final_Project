@@ -100,6 +100,11 @@ if $CXX $STRICT $SAN $INC $T/console/test_console.cpp src/console.cpp $T/fakes/s
     "$BUILD/test_console"; record "console" $?
 else record "console (build)" 1; fi
 
+step "include/bounded_write.h (XIAO USB console write: never stuck on a stopped link) (ASan+UBSan)"
+if $CXX $STRICT $SAN -Iinclude -I$T/common $T/console/test_bounded_write.cpp -o "$BUILD/test_bounded_write"; then
+    "$BUILD/test_bounded_write"; record "bounded USB write" $?
+else record "bounded USB write (build)" 1; fi
+
 # ---------------------------------------------------------------- 4. acquisition + recorder
 step "src/imu_acquisition.cpp scenarios (ASan+UBSan)"
 if $CXX $STRICT $SAN $INC $T/acq/test_acquisition.cpp src/lsm6.cpp $FAKES $CORE_SRC/*.cpp \

@@ -11,8 +11,10 @@
 #endif
 
 #include <Arduino.h>
+#include <USB/PluggableUSBSerial.h>   // _SerialUSB: the USB CDC object behind Serial
 #include "nrf.h"   // nRF52840 register definitions (NRF_P1, NRF_WDT, NRF_POWER)
 #include "board.h"
+#include "bounded_write.h"
 #include "imu_config.h"
 
 using namespace std::chrono_literals;
@@ -48,11 +50,39 @@ void board_console_init(void)
     Serial.begin(115200);   // USB CDC serial; the baud rate is ignored over USB
 }
 
+// USB console writes that cannot hang. Serial.write() waits, with no timeout, until the
+// computer has taken every byte (the core's USBCDC::send). Here each USB packet (up to
+// 64 bytes) is queued without waiting (USBCDC::send_nb) and the write gives up after
+// kConsoleStallMs without progress, dropping the rest; the caller sees fewer bytes than
+// it asked for (the recorder then starts a new header, see recorder.cpp). Called only
+// under the console lock (console.cpp).
+static constexpr uint32_t kConsoleStallMs = 20;
+static bool s_cut_line = false;   // a write gave up mid-line: begin the next on a new line
+
+static size_t usb_write_bounded(const uint8_t *buf, size_t len)
+{
+    return bounded_write(
+        buf, len, kConsoleStallMs,
+        [](const uint8_t *b, size_t n) -> size_t {
+            uint32_t actual = 0;
+            _SerialUSB.send_nb(const_cast<uint8_t *>(b), (uint32_t)n, &actual, true);
+            return actual;
+        },
+        [] { rtos::ThisThread::sleep_for(1ms); },
+        [] { return (uint32_t)rtos::Kernel::Clock::now().time_since_epoch().count(); });
+}
+
 size_t board_console_write(const char *buf, size_t len)
 {
-    // Returns 0 without blocking when no computer has the port open
-    // (checked in the core's PluggableUSBSerial.h).
-    return Serial.write((const uint8_t *)buf, len);
+    // Nothing is sent (and nothing waits) when no computer has the port open.
+    if (!_SerialUSB.connected()) return 0;
+    if (s_cut_line) {
+        if (usb_write_bounded((const uint8_t *)"\n", 1) != 1) return 0;
+        s_cut_line = false;
+    }
+    const size_t sent = usb_write_bounded((const uint8_t *)buf, len);
+    if (sent > 0 && sent < len) s_cut_line = true;
+    return sent;
 }
 
 bool board_console_detects_connection(void)
