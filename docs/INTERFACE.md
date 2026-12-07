@@ -153,3 +153,16 @@ acquisition is never delayed by detection or printing (Recitation 7). Mbed threa
 
 The recorder is switched on by `SYNAPSENSE_RECORDER=1` in `platformio.ini`. It streams
 every sample over USB as CSV, which is what B's recordings are made with.
+
+
+## Added 2026-12-07: the IMU's built-in functions
+
+`ImuStatus` gained these counters, read from the chip's own detectors (`docs/SENSOR_NATIVE.md`):
+- `free_falls`, `impacts` (a change of more than 3 g between samples), `orientation_changes`;
+- `orientation`, the last 6D position;
+- `tilts`, and `steps` (the pedometer, 16 bits, restarting after a recovery).
+
+They are printed at the end of every `# status` line.
+
+The gyroscope readings are now high-pass filtered by the chip (16 mHz), so its zero-rate
+offset no longer shows: a gyro at rest reads close to 0 deg/s.

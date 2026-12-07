@@ -169,7 +169,6 @@ std::vector<Update> replay(const std::vector<ImuSample> &s, unsigned loop_ms, co
 {
     std::vector<Update> out;
     DetectorT detector;
-    synapsense::GyroBias bias;
     if (s.empty()) return out;
     size_t visible = 0;   // samples with t_ms <= now
     auto run = [&](uint32_t now) {
@@ -177,10 +176,7 @@ std::vector<Update> replay(const std::vector<ImuSample> &s, unsigned loop_ms, co
         const unsigned count = static_cast<unsigned>(visible < imu::kWindowLen ? visible : imu::kWindowLen);
         const ImuSample *window = count ? &s[visible - count] : nullptr;
         synapsense::WindowFeatures f;
-        if (count == imu::kWindowLen) {
-            bias.update(window, count);
-            synapsense::compute_features(window, count, &bias, &f);
-        }
+        if (count == imu::kWindowLen) synapsense::compute_features(window, count, &f);
         out.push_back({now, detector.update(window, count, now), f});
     };
     if (times) {

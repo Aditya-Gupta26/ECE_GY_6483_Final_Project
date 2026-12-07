@@ -92,6 +92,12 @@ uint8_t Lsm6Sim::read_reg(uint8_t reg)
         v = who;
     } else {
         v = regs[reg & 0x7F];
+        // The built-in functions' flags are latched (TAP_CFG LIR = 1) and cleared by reading
+        // them: WAKE_UP_SRC (free-fall, wake-up), D6D_SRC (orientation change; the position
+        // bits stay), FUNC_SRC1 (step, tilt).
+        if (reg == 0x1B && (regs[0x58] & 0x01)) regs[0x1B] = 0;
+        if (reg == 0x1D && (regs[0x58] & 0x01)) regs[0x1D] &= 0x3F;
+        if (reg == 0x53) regs[0x53] = 0;
     }
     return v;
 }

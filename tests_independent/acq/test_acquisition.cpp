@@ -326,12 +326,51 @@ static long runtime_read_failures()
             inside = true;
         if (inside) continue;
         if (!t.is_write || t.acked || t.data.size() != 1 || !t.repeated) continue;
-        if (t.data[0] == R::STATUS_REG || t.data[0] == R::OUTX_L_G) n++;
+        // Normal-acquisition reads: the status read (since 2026-12-07 a 4-byte read from
+        // WAKE_UP_SRC 0x1B that ends with STATUS_REG), the 12-byte data burst, and the
+        // once-a-second FUNC_SRC1 (0x53) and step counter (0x4B) reads (docs/SENSOR_NATIVE.md).
+        if (t.data[0] == R::STATUS_REG || t.data[0] == R::OUTX_L_G || t.data[0] == 0x1B ||
+            t.data[0] == 0x53 || t.data[0] == 0x4B) n++;
     }
     return n;
 }
 
 // ================================================================ scenarios
+// The IMU's built-in functions (docs/SENSOR_NATIVE.md): the firmware turns them on and counts
+// their latched flags from the 4-byte status read; the step count and tilt once a second.
+static void sc_builtin()
+{
+    SECTION("built-in functions: free-fall, impact, orientation, tilt, steps counted once each");
+    setup(12 * S);
+    W->script.at(3 * S + 500, [] { W->sensor.regs[0x1B] |= 0x20; });                 // free-fall
+    W->script.at(4 * S + 500, [] { W->sensor.regs[0x1B] |= 0x08; });                 // wake-up (impact)
+    W->script.at(5 * S + 500, [] { W->sensor.regs[0x1B] |= 0x08; });                 // a second impact
+    W->script.at(6 * S + 500, [] { W->sensor.regs[0x1D] = 0x40 | 0x02; });           // 6D change to XH
+    W->script.at(7 * S + 500, [] { W->sensor.regs[0x53] |= 0x20; });                 // tilt
+    W->script.at(8 * S + 500, [] { W->sensor.regs[0x4B] = 0x34; W->sensor.regs[0x4C] = 0x12; });   // 0x1234 steps
+    CHECK(start());
+    CHECK_EQ((int)W->sensor.regs[0x16], 0x40);   // gyro high-pass filter on, 16 mHz
+    CHECK_EQ((int)W->sensor.regs[0x58], 0x81);   // functions on, flags latched
+    CHECK_EQ((int)W->sensor.regs[0x19], 0x1C);   // embedded functions: pedometer, tilt
+    CHECK_EQ((int)W->sensor.regs[R::INT1_CTRL], 0x01);   // INT1 still data-ready only
+    CHECK(sim::run_thread(0));
+    W->col.poll();
+    const ImuStatus st = imu_get_status();
+    CHECK_EQ(st.free_falls, 1u);
+    CHECK_EQ(st.impacts, 2u);
+    CHECK_EQ(st.orientation_changes, 1u);
+    CHECK_EQ((int)st.orientation, 0x02);
+    CHECK_EQ(st.tilts, 1u);
+    CHECK_EQ(st.steps, 0x1234u);
+    CHECK_EQ(st.i2c_errors, 0u);
+    // the samples themselves are untouched: every one delivered once, none missed
+    auto del = delivered();
+    CHECK(del.size() > 500);
+    CHECK_EQ(W->col.got.size(), del.size());
+    CHECK_EQ(st.samples_missed, 0u);
+    common_end_checks();
+}
+
 static void sc_normal()
 {
     SECTION("normal stream (latched data-ready)");
@@ -852,6 +891,7 @@ static void sc_long_uptime()
 struct Scenario { const char *name; void (*fn)(); };
 static const Scenario kScenarios[] = {
     {"normal", sc_normal},
+    {"builtin", sc_builtin},
     {"int1_dead", sc_int1_dead},
     {"edge_drop", sc_edge_drop},
     {"first_edge_lost", sc_first_edge_lost},

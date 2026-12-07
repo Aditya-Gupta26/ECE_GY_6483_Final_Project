@@ -72,7 +72,8 @@ int imu_format_status(char *buf, size_t cap, uint32_t now_ms, const ImuStatus *s
                      "# status t_ms=%lu ok=%d addr=0x%x who=0x%x total=%lu missed=%lu"
                      " saturated=%lu polled=%lu i2c_errors=%lu stalls=%lu recoveries=%lu frozen=%lu"
                      " spurious=%lu gyro_late=%lu int1_pulses=%lu rate_mhz=%lu"
-                     " recorder_skipped=%lu\n",
+                     " recorder_skipped=%lu free_falls=%lu impacts=%lu orient=0x%02x"
+                     " orient_changes=%lu tilts=%lu steps=%lu\n",
                      (unsigned long)now_ms, st->sensor_ok ? 1 : 0,
                      (unsigned)st->i2c_addr7, (unsigned)st->who_am_i,
                      (unsigned long)st->samples_total, (unsigned long)st->samples_missed,
@@ -81,7 +82,10 @@ int imu_format_status(char *buf, size_t cap, uint32_t now_ms, const ImuStatus *s
                      (unsigned long)st->stalls, (unsigned long)st->recoveries,
                      (unsigned long)st->frozen_events, (unsigned long)st->spurious_wakeups,
                      (unsigned long)st->gyro_late, (unsigned long)st->int1_pulses,
-                     (unsigned long)st->rate_millihz, (unsigned long)recorder_skipped);
+                     (unsigned long)st->rate_millihz, (unsigned long)recorder_skipped,
+                     (unsigned long)st->free_falls, (unsigned long)st->impacts,
+                     (unsigned)st->orientation, (unsigned long)st->orientation_changes,
+                     (unsigned long)st->tilts, (unsigned long)st->steps);
     return finish(buf, cap, n);
 }
 

@@ -47,6 +47,45 @@
 #define LSM6_STATUS_XLDA      (1u << 0)  // STATUS_REG: new accel data
 #define LSM6_STATUS_GDA       (1u << 1)  // STATUS_REG: new gyro data
 
+// ---- Built-in functions and filters (docs/SENSOR_NATIVE.md) -----------------------
+// What the chip does natively we use, instead of coding it again: the gyroscope's own
+// high-pass filter (removes the zero-rate offset), free-fall, wake-up (used for impacts),
+// 6D orientation, tilt and the pedometer. Their status registers sit next to STATUS_REG,
+// so one 4-byte read (WAKE_UP_SRC..STATUS_REG) per sample replaces the 1-byte STATUS_REG
+// read: no extra I2C transaction. INT1 stays data-ready only.
+#define LSM6_CTRL7_G          0x16  // gyroscope high-pass filter
+#define LSM6_CTRL10_C         0x19  // embedded functions: pedometer, tilt
+#define LSM6_WAKE_UP_SRC      0x1B  // free-fall / wake-up flags (latched, cleared by the read)
+#define LSM6_D6D_SRC          0x1D  // 6D orientation
+#define LSM6_SRC_BURST_LEN    4     // WAKE_UP_SRC, TAP_SRC, D6D_SRC, STATUS_REG
+#define LSM6_STEP_COUNTER_L   0x4B  // 16-bit step count, low byte first
+#define LSM6_FUNC_SRC1        0x53  // step / tilt flags (read once a second)
+#define LSM6_TAP_CFG          0x58  // enables the basic interrupts (6D, free-fall, wake-up)
+#define LSM6_TAP_THS_6D       0x59  // 6D threshold
+#define LSM6_WAKE_UP_THS      0x5B  // wake-up threshold
+#define LSM6_WAKE_UP_DUR      0x5C
+#define LSM6_FREE_FALL        0x5D  // free-fall threshold and duration
+
+#define LSM6_CTRL7_G_HP_EN_G        (1u << 6)  // gyro digital high-pass filter on
+#define LSM6_CTRL7_G_HPM_SHIFT      4          // HPM_G: 2-bit cut-off field
+#define LSM6_CTRL7_G_HPM_16MHZ      0          // cut-off 16 mHz (time constant ~10 s)
+#define LSM6_CTRL10_C_FUNC_EN       (1u << 2)  // embedded functions on
+#define LSM6_CTRL10_C_TILT_EN       (1u << 3)
+#define LSM6_CTRL10_C_PEDO_EN       (1u << 4)
+#define LSM6_TAP_CFG_LIR            (1u << 0)  // latch the function flags until read
+#define LSM6_TAP_CFG_INTERRUPTS_EN  (1u << 7)  // 6D, free-fall, wake-up, tap on
+#define LSM6_SIXD_THS_SHIFT         5          // TAP_THS_6D: 2-bit threshold field
+#define LSM6_SIXD_THS_60DEG         2
+#define LSM6_WK_THS_MASK            0x3F       // WAKE_UP_THS: 1 LSB = full scale / 64
+#define LSM6_FF_DUR_SHIFT           3          // FREE_FALL: duration (1 LSB = 1 sample)
+#define LSM6_FF_THS_312MG           3          // FREE_FALL: threshold code for 312 mg
+#define LSM6_WAKE_UP_SRC_WU_IA      (1u << 3)  // wake-up (here: impact) happened
+#define LSM6_WAKE_UP_SRC_FF_IA      (1u << 5)  // free-fall happened
+#define LSM6_D6D_SRC_D6D_IA         (1u << 6)  // orientation changed
+#define LSM6_D6D_SRC_ORIENT_MASK    0x3F       // XL XH YL YH ZL ZH
+#define LSM6_FUNC_SRC1_STEP_DET     (1u << 4)
+#define LSM6_FUNC_SRC1_TILT_IA      (1u << 5)
+
 // ---- Field codes (values from ST's driver enums) ---------------------------------
 #define LSM6_ODR_OFF     0
 #define LSM6_ODR_12HZ5   1
@@ -108,3 +147,11 @@ static_assert(lsm6_ctrl2_g(LSM6_ODR_52HZ, LSM6_FS_G_2000DPS) == 0x3C, "52 Hz, +/
 // Output layout: accel registers follow the 6 gyro bytes; the burst covers both.
 static_assert(LSM6_OUTX_L_XL - LSM6_OUTX_L_G == 6, "accel output follows gyro output");
 static_assert(LSM6_OUTX_L_G + LSM6_BURST_LEN - 1 == 0x2D, "burst ends at OUTZ_H_XL (0x2D)");
+
+// CTRL7_G value: gyro high-pass filter on, 16 mHz cut-off (ST's LSM6DS3TR_C_HP_16mHz_LP2).
+constexpr uint8_t lsm6_ctrl7_g_hpf_16mhz()
+{
+    return static_cast<uint8_t>(LSM6_CTRL7_G_HP_EN_G | (LSM6_CTRL7_G_HPM_16MHZ << LSM6_CTRL7_G_HPM_SHIFT));
+}
+static_assert(lsm6_ctrl7_g_hpf_16mhz() == 0x40, "CTRL7_G: HP_EN_G, HPM_G = 16 mHz");
+

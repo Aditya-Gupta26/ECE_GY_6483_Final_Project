@@ -24,4 +24,11 @@ typedef struct {
     uint32_t int1_pulses;        // data-ready pulses seen by the interrupt (should track the ODR)
     uint32_t rate_millihz;       // effective sample rate over the ring, e.g. 52000 = 52.000 Hz
     uint32_t last_sample_ms;     // timestamp of the newest stored sample
+    // The IMU's built-in functions (docs/SENSOR_NATIVE.md), counted since boot:
+    uint32_t free_falls;         // free-fall events (below 312 mg for 115 ms)
+    uint32_t impacts;            // wake-up events: a change of more than 3 g between samples
+    uint32_t orientation_changes;// 6D orientation changes (60 degree threshold)
+    uint8_t  orientation;        // the last 6D position (D6D_SRC bits XL XH YL YH ZL ZH)
+    uint32_t tilts;              // tilt events (about 35 degrees from the previous position)
+    uint32_t steps;              // the pedometer's count (16 bits, restarts after a recovery)
 } ImuStatus;

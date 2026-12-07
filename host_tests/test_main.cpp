@@ -438,16 +438,22 @@ static void test_format()
     st.who_am_i = 0x6A;
     st.samples_total = 5200;
     st.rate_millihz = 52000;
+    st.impacts = 3;
+    st.orientation = 0x20;          // ZH: face up
+    st.orientation_changes = 7;
+    st.steps = 1234;
     n = imu_format_status(buf, sizeof buf, 100000, &st, 0);
     CHECK_STR(buf,
               "# status t_ms=100000 ok=1 addr=0x6a who=0x6a total=5200 missed=0"
               " saturated=0 polled=0 i2c_errors=0 stalls=0 recoveries=0 frozen=0 spurious=0"
-              " gyro_late=0 int1_pulses=0 rate_mhz=52000 recorder_skipped=0\n");
-    // Worst case fits the recorder's 384-byte status buffer
+              " gyro_late=0 int1_pulses=0 rate_mhz=52000 recorder_skipped=0 free_falls=0"
+              " impacts=3 orient=0x20 orient_changes=7 tilts=0 steps=1234\n");
+    // Worst case (428 bytes with the built-in function counters) fits the recorder's
+    // 512-byte status buffer
     memset(&st, 0xFF, sizeof st);
     st.sensor_ok = true;
     n = imu_format_status(buf, sizeof buf, 0xFFFFFFFFu, &st, 0xFFFFFFFFu);
-    CHECK(n > 0 && n < 384);
+    CHECK(n > 0 && n < 512);
 }
 
 static void test_mark_and_line_reader()

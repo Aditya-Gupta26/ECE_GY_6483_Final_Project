@@ -66,6 +66,19 @@ def parse_st(refs, up, low, stem):
     return st
 
 
+def field(st, reg, name):
+    """(offset, width) of a field of an ST register struct."""
+    return st["structs"][reg][name]
+
+
+def enum_value(st, key):
+    """The value of an enum member by its name (without the chip prefix), from any enum."""
+    for vals in st["enums"].values():
+        if key in vals:
+            return vals[key]
+    raise KeyError(key)
+
+
 def bit(st, reg, field):
     off, w = st["structs"][reg][field]
     assert w == 1
@@ -165,6 +178,39 @@ def main():
             "LSM6_DRDY_LATCHED": 0,
             "LSM6_STATUS_XLDA": bit(st, "status_reg", "xlda"),
             "LSM6_STATUS_GDA": bit(st, "status_reg", "gda"),
+            # built-in functions and filters (docs/SENSOR_NATIVE.md)
+            "LSM6_CTRL7_G": d["CTRL7_G"],
+            "LSM6_CTRL10_C": d["CTRL10_C"],
+            "LSM6_WAKE_UP_SRC": d["WAKE_UP_SRC"],
+            "LSM6_D6D_SRC": d["D6D_SRC"],
+            "LSM6_SRC_BURST_LEN": d["STATUS_REG"] - d["WAKE_UP_SRC"] + 1,
+            "LSM6_STEP_COUNTER_L": d["STEP_COUNTER_L"],
+            "LSM6_FUNC_SRC1": d["FUNC_SRC1"],
+            "LSM6_TAP_CFG": d["TAP_CFG"],
+            "LSM6_TAP_THS_6D": d["TAP_THS_6D"],
+            "LSM6_WAKE_UP_THS": d["WAKE_UP_THS"],
+            "LSM6_WAKE_UP_DUR": d["WAKE_UP_DUR"],
+            "LSM6_FREE_FALL": d["FREE_FALL"],
+            "LSM6_CTRL7_G_HP_EN_G": bit(st, "ctrl7_g", "hp_en_g"),
+            "LSM6_CTRL7_G_HPM_SHIFT": field(st, "ctrl7_g", "hpm_g")[0],
+            # ST's HP_16mHz_LP2 = hp_en_g (bit 7 of the code) + hpm_g in bits 5:4
+            "LSM6_CTRL7_G_HPM_16MHZ": (enum_value(st, "HP_16mHz_LP2") & 0x30) >> 4,
+            "LSM6_CTRL10_C_FUNC_EN": bit(st, "ctrl10_c", "func_en"),
+            "LSM6_CTRL10_C_TILT_EN": bit(st, "ctrl10_c", "tilt_en"),
+            "LSM6_CTRL10_C_PEDO_EN": bit(st, "ctrl10_c", "pedo_en"),
+            "LSM6_TAP_CFG_LIR": bit(st, "tap_cfg", "lir"),
+            "LSM6_TAP_CFG_INTERRUPTS_EN": bit(st, "tap_cfg", "interrupts_enable"),
+            "LSM6_SIXD_THS_SHIFT": field(st, "tap_ths_6d", "sixd_ths")[0],
+            "LSM6_SIXD_THS_60DEG": enum_value(st, "DEG_60"),
+            "LSM6_WK_THS_MASK": (1 << field(st, "wake_up_ths", "wk_ths")[1]) - 1,
+            "LSM6_FF_DUR_SHIFT": field(st, "free_fall", "ff_dur")[0],
+            "LSM6_FF_THS_312MG": enum_value(st, "FF_TSH_312mg"),
+            "LSM6_WAKE_UP_SRC_WU_IA": bit(st, "wake_up_src", "wu_ia"),
+            "LSM6_WAKE_UP_SRC_FF_IA": bit(st, "wake_up_src", "ff_ia"),
+            "LSM6_D6D_SRC_D6D_IA": bit(st, "d6d_src", "d6d_ia"),
+            "LSM6_D6D_SRC_ORIENT_MASK": sum(bit(st, "d6d_src", f) for f in ("xl", "xh", "yl", "yh", "zl", "zh")),
+            "LSM6_FUNC_SRC1_STEP_DET": bit(st, "func_src1", "step_detected"),
+            "LSM6_FUNC_SRC1_TILT_IA": bit(st, "func_src1", "tilt_ia"),
             "LSM6_FS_XL_2G": en["fs_xl"]["2g"],
             "LSM6_FS_XL_16G": en["fs_xl"]["16g"],
             "LSM6_FS_XL_4G": en["fs_xl"]["4g"],

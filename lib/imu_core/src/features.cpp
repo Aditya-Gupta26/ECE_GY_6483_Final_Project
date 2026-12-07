@@ -136,46 +136,7 @@ float autocorr(const ImuSample *s, unsigned n, unsigned lag, const float m[3], f
 
 }  // namespace
 
-bool GyroBias::update(const ImuSample *s, unsigned n)
-{
-    const unsigned span = 2 * imu::kOdrHz;   // the newest 2 s
-    if (!s || n < span) return false;
-    const ImuSample *w = s + (n - span);
-    int16_t lo[3], hi[3];
-    float sum[3] = {0, 0, 0};
-    for (unsigned k = 0; k < 3; k++) lo[k] = hi[k] = w[0].gyro[k];
-    for (unsigned i = 0; i < span; i++) {
-        float a2 = 0;
-        for (unsigned k = 0; k < 3; k++) {
-            const int16_t g = w[i].gyro[k];
-            if (g < lo[k]) lo[k] = g;
-            if (g > hi[k]) hi[k] = g;
-            sum[k] += g * kDps;
-            const float a = w[i].acc[k] * kG;
-            a2 += a * a;
-        }
-        if (fabsf(sqrtf(a2) - 1.0f) > 0.05f) return false;          // not still: gravity only
-    }
-    for (unsigned k = 0; k < 3; k++)
-        if ((hi[k] - lo[k]) * kDps > 3.0f) return false;              // not still: rotating
-    for (unsigned k = 0; k < 3; k++) {
-        const float mean = sum[k] / span;
-        if (!known) {
-            dps[k] = mean;
-        } else {
-            // time constant ~60 updates (one per second), at most 0.5 dps per minute
-            float step = (mean - dps[k]) / 60.0f;
-            const float cap = 0.5f / 60.0f;
-            if (step > cap) step = cap;
-            if (step < -cap) step = -cap;
-            dps[k] += step;
-        }
-    }
-    known = true;
-    return true;
-}
-
-bool compute_features(const ImuSample *s, unsigned n, const GyroBias *bias, WindowFeatures *out)
+bool compute_features(const ImuSample *s, unsigned n, WindowFeatures *out)
 {
     WindowFeatures f;
     *out = f;
@@ -304,15 +265,14 @@ bool compute_features(const ImuSample *s, unsigned n, const GyroBias *bias, Wind
         if (f.rhythm < 0) f.rhythm = 0;
     }
 
-    // orientation and stillness over the newest second (bias-corrected gyro)
+    // orientation and stillness over the newest second (the IMU's high-pass filter has
+    // already removed the gyroscope's offset)
     float gsum[3] = {0, 0, 0}, mag_sum = 0;
     bool still = true;
-    const float b[3] = {bias && bias->known ? bias->dps[0] : 0.0f, bias && bias->known ? bias->dps[1] : 0.0f,
-                        bias && bias->known ? bias->dps[2] : 0.0f};
     for (unsigned i = r0; i < n; i++) {
         float a2 = 0, w2 = 0;
         for (unsigned k = 0; k < 3; k++) {
-            const float a = s[i].acc[k] * kG, w = s[i].gyro[k] * kDps - b[k];
+            const float a = s[i].acc[k] * kG, w = s[i].gyro[k] * kDps;
             gsum[k] += a;
             a2 += a * a;
             w2 += w * w;

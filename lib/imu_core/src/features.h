@@ -15,14 +15,10 @@
 
 namespace synapsense {
 
-// Gyroscope bias, learned while the wrist is still (L2-1): a slow running mean of each
-// gyroscope axis, updated only in still stretches, limited to 0.5 dps per minute of change.
-struct GyroBias {
-    float dps[3] = {0, 0, 0};
-    bool known = false;
-    // Feed one window; updates the bias if the window is still. Returns true if updated.
-    bool update(const ImuSample *s, unsigned n);
-};
+// The gyroscope's zero-rate offset is removed by the IMU itself: its built-in high-pass
+// filter (CTRL7_G, 16 mHz) is on (docs/SENSOR_NATIVE.md), so there is no software bias
+// estimate here. Recordings made before 2026-12-07 still carry the offset (a few deg/s,
+// well under the 8 deg/s stillness limit).
 
 struct WindowFeatures {
     bool ok = false;               // false: too few samples or a broken window
@@ -59,16 +55,16 @@ struct WindowFeatures {
     float axis_share = 0;          // largest eigenvalue / trace of the acceleration covariance
     float axis_dir[3] = {0, 0, 0}; // its unit eigenvector, sign chosen so the largest entry > 0
     float acc_gyro_coupling = 0;   // correlation of the acc and gyro envelopes (0.25 s), -1..1
-    // Orientation and stillness (bias-corrected gyro)
+    // Orientation and stillness
     float gravity[3] = {0, 0, 0};  // unit vector: mean acceleration of the newest second
     float acc_mag_mean = 0;        // mean |acc| of the newest second (g); about 1 at rest
     bool still = false;            // newest second: | |a| - 1 | < 0.05 g and |gyro| < 8 dps
     unsigned clipped = 0;          // samples at the +/-32767 rails
 };
 
-// Computes the features of the n samples in s (oldest first). bias may be null. Returns
-// out->ok. Needs at least 2 seconds of samples for the rhythm range to fit.
-bool compute_features(const ImuSample *s, unsigned n, const GyroBias *bias, WindowFeatures *out);
+// Computes the features of the n samples in s (oldest first). Returns out->ok. Needs at
+// least 2 seconds of samples for the rhythm range to fit.
+bool compute_features(const ImuSample *s, unsigned n, WindowFeatures *out);
 // (n may be at most imu::kRingLen, the 10 s ring. Not re-entrant: one caller at a time.)
 
 }  // namespace synapsense

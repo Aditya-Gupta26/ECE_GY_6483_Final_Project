@@ -13,7 +13,6 @@
 #include "seizure_model.h"
 #include "seizure_model_vectors.h"
 
-using synapsense::GyroBias;
 using synapsense::WindowFeatures;
 using synapsense::compute_features;
 
@@ -57,7 +56,7 @@ static void test_sine_frequency_energy_axis()
     for (double f : {2.0, 3.5, 5.0}) {
         auto s = make(208, [f](double t, double *a) { a[0] = sin(2 * PI * f * t); a[1] = 0; a[2] = 1; }, no_gyro);
         WindowFeatures r;
-        CHECK(compute_features(s.data(), 208, nullptr, &r));
+        CHECK(compute_features(s.data(), 208, &r));
         NEAR(r.f_dom, f, 0.15);
         CHECK(r.rhythm > 0.8);
         NEAR(r.acc_rms, 1 / sqrt(2.0), 0.02);
@@ -80,7 +79,7 @@ static void test_pulse_train_not_doubled()
         a[1] = 0; a[2] = 1;
     }, no_gyro);
     WindowFeatures r;
-    compute_features(s.data(), 208, nullptr, &r);
+    compute_features(s.data(), 208, &r);
     NEAR(r.f_dom, 2.0, 0.2);
     CHECK(r.jerk_peak > 20.0);                                       // sharp: large jerk
 }
@@ -91,7 +90,7 @@ static void test_rest_and_gravity()
     const double c = cos(0.5), sn = sin(0.5);                         // tilted 0.5 rad about x
     auto s = make(208, [c, sn](double, double *a) { a[0] = 0; a[1] = sn; a[2] = c; }, no_gyro);
     WindowFeatures r;
-    CHECK(compute_features(s.data(), 208, nullptr, &r));
+    CHECK(compute_features(s.data(), 208, &r));
     CHECK(r.still);
     NEAR(r.gravity[1], sn, 0.002);
     NEAR(r.gravity[2], c, 0.002);
@@ -101,7 +100,7 @@ static void test_rest_and_gravity()
     // a slow tilt is not still if the gyro shows the rotation
     auto m = make(208, [](double t, double *a) { a[0] = 0; a[1] = sin(0.3 * t); a[2] = cos(0.3 * t); },
                   [](double, double *w) { w[0] = 17.0; w[1] = 0; w[2] = 0; });
-    compute_features(m.data(), 208, nullptr, &r);
+    compute_features(m.data(), 208, &r);
     CHECK(!r.still);
 }
 
@@ -116,7 +115,7 @@ static void test_isotropic_noise_axis_share()
         for (int k = 0; k < 3; k++) { s[i].acc[k] = q(n01(rng) + (k == 2), G); s[i].gyro[k] = 0; }
     }
     WindowFeatures r;
-    compute_features(s.data(), 208, nullptr, &r);
+    compute_features(s.data(), 208, &r);
     CHECK(r.axis_share > 0.33 && r.axis_share < 0.5);
     CHECK(r.rhythm < 0.35);
 }
@@ -129,13 +128,13 @@ static void test_coupling()
                          [](double t, double *w) { const double e = 1 + sin(2 * PI * 0.5 * t);
                              w[0] = 300 * e * sin(2 * PI * 4 * t + 0.3); w[1] = w[2] = 0; });
     WindowFeatures r;
-    compute_features(together.data(), 208, nullptr, &r);
+    compute_features(together.data(), 208, &r);
     CHECK(r.acc_gyro_coupling > 0.7);
     auto apart = make(208, [](double t, double *a) { const double e = 1 + sin(2 * PI * 0.5 * t);
                           a[0] = e * sin(2 * PI * 4 * t); a[1] = 0; a[2] = 1; },
                       [](double t, double *w) { const double e = 1 - sin(2 * PI * 0.5 * t);
                           w[0] = 300 * e * sin(2 * PI * 4 * t); w[1] = w[2] = 0; });
-    compute_features(apart.data(), 208, nullptr, &r);
+    compute_features(apart.data(), 208, &r);
     CHECK(r.acc_gyro_coupling < -0.5);
 }
 
@@ -144,38 +143,13 @@ static void test_clipping_counted_without_breaking_means()
     printf("clipped samples counted; other axes unaffected\n");
     auto s = make(208, [](double, double *a) { a[0] = 0.2; a[1] = -0.3; a[2] = 0.93; }, no_gyro);
     WindowFeatures base;
-    compute_features(s.data(), 208, nullptr, &base);
+    compute_features(s.data(), 208, &base);
     for (unsigned i = 100; i < 103; i++) s[i].acc[0] = 32767;
     WindowFeatures r;
-    compute_features(s.data(), 208, nullptr, &r);
+    compute_features(s.data(), 208, &r);
     CHECK(r.clipped == 3);
     NEAR(r.acc_var[1], base.acc_var[1], 1e-9);    // y and z untouched by the x-axis rail
     NEAR(r.acc_var[2], base.acc_var[2], 1e-9);
-}
-
-static void test_gyro_bias()
-{
-    printf("gyro bias learned while still, not while moving, rate-limited\n");
-    const double off[3] = {0.6, -1.8, 2.3};                           // bring-up offsets (dps)
-    auto still = make(208, [](double, double *a) { a[0] = 0; a[1] = 0; a[2] = 1; },
-                      [&off](double, double *w) { for (int k = 0; k < 3; k++) w[k] = off[k]; });
-    GyroBias b;
-    CHECK(b.update(still.data(), 208));
-    for (int k = 0; k < 3; k++) NEAR(b.dps[k], off[k], 0.05);
-    WindowFeatures r;
-    compute_features(still.data(), 208, &b, &r);
-    CHECK(r.still);
-    auto moving = make(208, [](double t, double *a) { a[0] = 0.5 * sin(2 * PI * 3 * t); a[1] = 0; a[2] = 1; },
-                       [](double t, double *w) { w[0] = 50 * sin(2 * PI * 3 * t); w[1] = w[2] = 0; });
-    GyroBias b2 = b;
-    CHECK(!b2.update(moving.data(), 208));
-    NEAR(b2.dps[0], b.dps[0], 1e-9);
-    // a sudden 3 dps jump in the still reading moves the learned bias by at most 0.5/60 per update
-    auto jumped = make(208, [](double, double *a) { a[0] = 0; a[1] = 0; a[2] = 1; },
-                       [&off](double, double *w) { w[0] = off[0] + 3.0; w[1] = off[1]; w[2] = off[2]; });
-    GyroBias b3 = b;
-    CHECK(b3.update(jumped.data(), 208));
-    NEAR(b3.dps[0] - b.dps[0], 0.5 / 60.0, 1e-4);
 }
 
 static void test_too_short()
@@ -183,10 +157,10 @@ static void test_too_short()
     printf("too few samples or a broken clock: not ok\n");
     auto s = make(208, [](double, double *a) { a[0] = 0; a[1] = 0; a[2] = 1; }, no_gyro);
     WindowFeatures r;
-    CHECK(!compute_features(s.data(), 100, nullptr, &r) && !r.ok);
-    CHECK(!compute_features(nullptr, 208, nullptr, &r));
+    CHECK(!compute_features(s.data(), 100, &r) && !r.ok);
+    CHECK(!compute_features(nullptr, 208, &r));
     for (auto &x : s) x.t_ms = 5;                                     // all the same time
-    CHECK(!compute_features(s.data(), 208, nullptr, &r));
+    CHECK(!compute_features(s.data(), 208, &r));
 }
 
 // Pulses ("jerks") at the given times (s), each along its own unit direction.
@@ -221,7 +195,7 @@ static void test_direction_independent_rhythm()
     for (double x = 0.05; x < 4.0; x += 1.0 / 3.0) { t.push_back(x); d.push_back(random_dir(rng)); }
     auto s = pulses(t, d, 3.0);
     WindowFeatures r;
-    CHECK(compute_features(s.data(), 208, nullptr, &r));
+    CHECK(compute_features(s.data(), 208, &r));
     CHECK(r.rhythm_mag > 0.5);
     NEAR(r.f_mag, 3.0, 0.3);
     NEAR(r.onset_rate, 3.0, 0.2);
@@ -232,7 +206,7 @@ static void test_direction_independent_rhythm()
     std::vector<std::array<double, 3>> same(t.size(), {1.0, 0.0, 0.0});
     auto s1 = pulses(t, same, 3.0);
     WindowFeatures r1;
-    compute_features(s1.data(), 208, nullptr, &r1);
+    compute_features(s1.data(), 208, &r1);
     CHECK(r1.rhythm > 0.5);
     CHECK(r.rhythm < r1.rhythm);   // random directions weaken the axis-summed rhythm
 }
@@ -250,7 +224,7 @@ static void test_slowing_jerks_stay_regular()
     while (x < 4.0) { t.push_back(x); d.push_back(random_dir(rng)); x += gap; gap += 0.02; }
     auto s = pulses(t, d, 3.0);
     WindowFeatures r;
-    compute_features(s.data(), 208, nullptr, &r);
+    compute_features(s.data(), 208, &r);
     CHECK(r.onset_regularity > 0.85);
     NEAR(r.onset_slope, 0.02 / 0.27, 0.03);
     // and speeding up gives a negative slope
@@ -259,7 +233,7 @@ static void test_slowing_jerks_stay_regular()
     while (x < 4.0 && gap > 0.1) { t2.push_back(x); x += gap; gap -= 0.012; }
     auto s2 = pulses(t2, std::vector<std::array<double, 3>>(t2.size(), {1, 0, 0}), 3.0);
     WindowFeatures r2;
-    compute_features(s2.data(), 208, nullptr, &r2);
+    compute_features(s2.data(), 208, &r2);
     CHECK(r2.onset_slope < -0.02);
 }
 
@@ -274,10 +248,10 @@ static void test_irregular_jerks_not_regular()
     while (x < 4.0) { t.push_back(x); d.push_back(random_dir(rng)); x += 0.13 + gapd(rng); }
     auto s = pulses(t, d, 3.0);
     WindowFeatures r;
-    compute_features(s.data(), 208, nullptr, &r);
+    compute_features(s.data(), 208, &r);
     CHECK(r.onset_regularity < 0.6);
     auto rest = make(208, [](double, double *a) { a[0] = 0; a[1] = 0; a[2] = 1; }, no_gyro);
-    compute_features(rest.data(), 208, nullptr, &r);
+    compute_features(rest.data(), 208, &r);
     CHECK(r.onsets == 0 && r.rhythm_mag == 0 && r.onset_rate == 0);
 }
 
@@ -316,7 +290,6 @@ int main()
     test_isotropic_noise_axis_share();
     test_coupling();
     test_clipping_counted_without_breaking_means();
-    test_gyro_bias();
     test_too_short();
     test_direction_independent_rhythm();
     test_slowing_jerks_stay_regular();

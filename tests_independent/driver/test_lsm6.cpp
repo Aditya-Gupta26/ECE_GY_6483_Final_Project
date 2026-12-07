@@ -57,6 +57,18 @@ static void test_configure_ok(uint32_t odr_hz, uint8_t odr_code)
     CHECK_EQ((int)d.regs[R::DRDY_PULSE_CFG_G], 0x00);
     CHECK_EQ((int)d.regs[R::INT1_CTRL], 0x01);
     if (odr_hz == 52) { CHECK_EQ((int)c1, 0x34); CHECK_EQ((int)c2, 0x3C); }
+    // Built-in functions (docs/SENSOR_NATIVE.md), values written out from the datasheet,
+    // independently of lsm6_regs.h: CTRL7_G HP_EN_G (bit 6) + HPM_G 00 = 16 mHz;
+    // TAP_CFG INTERRUPTS_ENABLE (bit 7) + LIR (bit 0); TAP_THS_6D SIXD_THS 60 deg = 10b at
+    // [6:5]; WAKE_UP_THS 12 x (16 g / 64) = 3 g; FREE_FALL FF_DUR 6 at [7:3] + FF_THS 312 mg
+    // = 011b; CTRL10_C FUNC_EN (2) + TILT_EN (3) + PEDO_EN (4). INT1 still data-ready only.
+    CHECK_EQ((int)d.regs[0x16], 0x40);
+    CHECK_EQ((int)d.regs[0x58], 0x81);
+    CHECK_EQ((int)d.regs[0x59], 0x40);
+    CHECK_EQ((int)d.regs[0x5B], 12);
+    CHECK_EQ((int)d.regs[0x5C], 0x00);
+    CHECK_EQ((int)d.regs[0x5D], 0x33);
+    CHECK_EQ((int)d.regs[0x19], 0x1C);
     // Every transaction went to the probed address; writes end with STOP (repeated = false).
     long bad_addr = 0, write_no_stop = 0;
     for (size_t i = mark; i < d.log.size(); i++) {

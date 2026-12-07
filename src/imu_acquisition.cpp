@@ -96,6 +96,37 @@ static void bump(uint32_t *counter)
     s_lock.unlock();
 }
 
+// The built-in functions' flags from the 4-byte status read (docs/SENSOR_NATIVE.md).
+static void count_builtin_events(uint8_t wake_up_src, uint8_t d6d_src)
+{
+    if (!(wake_up_src & (LSM6_WAKE_UP_SRC_FF_IA | LSM6_WAKE_UP_SRC_WU_IA)) && !(d6d_src & LSM6_D6D_SRC_D6D_IA))
+        return;
+    s_lock.lock();
+    if (wake_up_src & LSM6_WAKE_UP_SRC_FF_IA) s_status.free_falls++;
+    if (wake_up_src & LSM6_WAKE_UP_SRC_WU_IA) s_status.impacts++;
+    if (d6d_src & LSM6_D6D_SRC_D6D_IA) {
+        s_status.orientation_changes++;
+        s_status.orientation = static_cast<uint8_t>(d6d_src & LSM6_D6D_SRC_ORIENT_MASK);
+    }
+    s_lock.unlock();
+}
+
+// Once a second: the pedometer's count and the tilt flag (2 short reads; a failure here
+// is counted but never touches the sample path).
+static void read_pedometer_and_tilt(void)
+{
+    uint8_t func = 0, steps[2] = {0, 0};
+    const bool ok = lsm6_read_reg(LSM6_FUNC_SRC1, &func) && lsm6_read_burst(LSM6_STEP_COUNTER_L, steps, 2);
+    s_lock.lock();
+    if (!ok) {
+        s_status.i2c_errors++;
+    } else {
+        if (func & LSM6_FUNC_SRC1_TILT_IA) s_status.tilts++;
+        s_status.steps = static_cast<uint32_t>(steps[0] | (steps[1] << 8));
+    }
+    s_lock.unlock();
+}
+
 // Wait before the next re-initialisation, after `failed` attempts in a row (>= 1):
 // 200 ms, 1 s, then 5 s from there on.
 static uint32_t backoff_after(uint32_t failed)
@@ -136,7 +167,15 @@ static void acquisition_task(void)
         if (sensor_ok) {
             uint8_t st = 0;
             uint8_t raw[LSM6_BURST_LEN];
-            if (!lsm6_read_reg(LSM6_STATUS_REG, &st)) {
+            // One 4-byte read: the built-in functions' flags (latched, cleared by this read)
+            // and STATUS_REG, which used to be read alone (docs/SENSOR_NATIVE.md).
+            uint8_t src[LSM6_SRC_BURST_LEN];
+            const bool src_ok = lsm6_read_burst(LSM6_WAKE_UP_SRC, src, LSM6_SRC_BURST_LEN);
+            if (src_ok) {
+                st = src[LSM6_SRC_BURST_LEN - 1];
+                count_builtin_events(src[0], src[2]);
+            }
+            if (!src_ok) {
                 consecutive_i2c_errors++;
                 bump(&s_status.i2c_errors);
             } else if ((st & LSM6_STATUS_XLDA) == 0) {
@@ -165,7 +204,9 @@ static void acquisition_task(void)
                 if ((st & LSM6_STATUS_GDA) == 0) s_status.gyro_late++;
                 if (frozen) s_status.frozen_events++;
                 s_status.last_sample_ms = t;
+                const bool once_a_second = (s_status.samples_total % imu::kOdrHz) == 0;
                 s_lock.unlock();
+                if (once_a_second) read_pedometer_and_tilt();
 
                 have_last = true;
                 last_t = t;

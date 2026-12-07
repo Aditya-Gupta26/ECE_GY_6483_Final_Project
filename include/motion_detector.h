@@ -50,6 +50,5 @@ private:
     float probability_ = 0;
     unsigned level1_ = 0;
     unsigned path_ = 0;
-    GyroBias bias_;
 };
 }

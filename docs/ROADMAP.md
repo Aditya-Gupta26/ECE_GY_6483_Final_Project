@@ -25,7 +25,8 @@ the project description (`SynapSense_Seizure_Detection_Project_Description.pdf`)
 | L2-1, L2-2 preprocessing and features | **Done.** All of section 4.3, plus a direction-independent rhythm and jerk timing. The FFT band ratio is still optional and not done | `lib/imu_core/src/features.h` |
 | L2-4 two-stage detection | **Done in a changed form, decided by the measurements.** A seizure-window model (logistic regression, 8 of 10 runs) with the Level 1 score as a safety net (16 of 20). The hand-tuned fast, normal and deferred paths below were replaced: the ablations showed the old score loses seizures under any long confirmation | `DetectorL2`, `docs/EVALUATION.md` |
 | L3-2 ML classification | **Started early**, at the team's request: a dataset of 22,000 synthetic occurrences, five model types, ablations, and real-data false alarms | `ablations/` |
-| L2-3 history and episodes (tonic precursor, slowing, stillness afterwards) | Next | |
+| Use the IMU's built-in functions, don't re-code them | **Done** (`docs/SENSOR_NATIVE.md`): the gyro's own high-pass filter replaces the software bias estimate; free-fall, impacts (wake-up), 6D orientation, tilt and the pedometer are on and counted from a 4-byte status read, with no extra I2C traffic. Short stillness stays in software because the chip's inactivity function drops the data rate to 12.5 Hz | `src/lsm6.cpp`, `src/imu_acquisition.cpp` |
+| L2-3 history and episodes (tonic precursor, slowing, stillness afterwards) | Next. The tonic posture step will use the native tilt and 6D events | |
 | L2-5 to L2-12 | Not started | |
 
 ---
@@ -252,7 +253,8 @@ angular-rate magnitudes, and flag missing and saturated samples. The last part i
 
 **Design.**
 
-1. **Gyroscope bias.**
+1. **Gyroscope bias.** *(Superseded 2026-12-07: the IMU's own gyro high-pass filter does
+   this, `docs/SENSOR_NATIVE.md`. The design below is kept for reference only.)*
    - Detect stillness: in the newest 2 s, every gyroscope axis varies by less than 3 °/s
      and |a| stays within 1 ± 0.05 g.
    - While still, update a slow running mean of each gyroscope axis (time constant about
@@ -646,7 +648,8 @@ suppressing all alerts during activity".
 
    A study (Kangas 2008) found the wrist a poor place to judge body posture, so these are
    soft hints, never rules.
-3. **Free-fall and impact.**
+3. **Free-fall and impact.** *(Done 2026-12-07 with the chip's functions; no software
+   rule, `docs/SENSOR_NATIVE.md`.)*
    - Turn on the built-in free-fall function (`FREE_FALL` register) and the wake-up function
      (`WAKE_UP_THS` / `WAKE_UP_DUR`) with a high threshold, so that only impacts count.
    - Only INT1 is wired on the XIAO and it is in use for data-ready, so we poll

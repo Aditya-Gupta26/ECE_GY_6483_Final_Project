@@ -184,9 +184,8 @@ Result DetectorL2::update(const ImuSample* samples, unsigned count, uint32_t now
     level1_ = valid ? matchScore(samples, count) : 0;
     probability_ = 0;
     if (valid) {
-        bias_.update(samples, count);
         WindowFeatures f;
-        if (compute_features(samples, count, &bias_, &f)) probability_ = seizure_probability(f);
+        if (compute_features(samples, count, &f)) probability_ = seizure_probability(f);
     }
     const bool modelHit = valid && probability_ >= kModelHit;
     const bool netHit = valid && level1_ >= kCandidateScore;

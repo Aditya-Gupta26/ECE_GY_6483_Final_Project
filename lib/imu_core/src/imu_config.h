@@ -93,4 +93,17 @@ constexpr uint32_t kRecoveryBackoffSteps = sizeof(kRecoveryBackoffMs) / sizeof(k
 // causes no reset, so a dead sensor cannot make the board reboot in a loop.
 constexpr uint32_t kResetAfterFailedRecoveries = 6;
 
+// ---- Built-in functions of the IMU (docs/SENSOR_NATIVE.md) --------------------------
+// Wake-up, used as an impact detector: a change of more than 3 g between samples.
+// WAKE_UP_THS counts in full scale / 64 = 16 g / 64 = 0.25 g at our +/-16 g.
+constexpr uint32_t kAccFullScaleG = 16;
+static_assert(kFsXl == LSM6_FS_XL_16G, "kAccFullScaleG must match kFsXl");
+constexpr float kImpactG = 3.0f;
+constexpr uint8_t kWakeUpThsCode = static_cast<uint8_t>(kImpactG * 64.0f / static_cast<float>(kAccFullScaleG) + 0.5f);
+static_assert(kWakeUpThsCode == 12 && kWakeUpThsCode <= LSM6_WK_THS_MASK, "wake-up threshold code (3 g)");
+// Free-fall: below 312 mg for at least 6 samples (115 ms at 52 Hz).
+constexpr uint8_t kFreeFallSamples = 6;
+constexpr uint8_t kFreeFallCode = static_cast<uint8_t>((kFreeFallSamples << LSM6_FF_DUR_SHIFT) | LSM6_FF_THS_312MG);
+static_assert(kFreeFallCode == 0x33, "FREE_FALL: duration 6 samples, threshold 312 mg");
+
 }  // namespace imu

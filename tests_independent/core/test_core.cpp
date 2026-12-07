@@ -958,11 +958,12 @@ static void test_format()
         std::string l2(b);
         CHECK(l2.find(" ok=0 ") != std::string::npos);
         CHECK(l2.find(" who=0x0 ") != std::string::npos || l2.find(" who=0x00 ") != std::string::npos);
-        // Worst case length must fit the recorder's 384-byte buffer.
+        // Worst case length must fit the recorder's buffer: 512 bytes since the built-in
+        // function counters were added (worst case 428).
         std::memset(&st, 0xFF, sizeof st);
         st.sensor_ok = true;
         n = imu_format_status(b, sizeof b, 0xFFFFFFFFu, &st, 0xFFFFFFFFu);
-        CHECK(n > 0 && n < 384);
+        CHECK(n > 0 && n < 512);
     }
 }
 
