@@ -1,0 +1,723 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SynapSense</title>
+<meta name="claude:search" content="Project website for SynapSense, a wrist-worn seizure detection and alerting prototype built for an embedded systems course. Opens on a blue band of stacked motion-sensor traces with the product name, then the team and four tabs: product specifications, technical overview, design decisions and testing. Includes an interactive replay of a real recorded alert and placeholders for demo videos and photos.">
+<meta name="description" content="SynapSense: a wrist-worn system for seizure detection and alerting, built on the XIAO nRF52840 Sense for the Embedded Systems course at NYU.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=Inter:wght@800&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<!-- Icons, used with <use href="#..."> -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 48 48"><circle cx="24" cy="24" r="22" fill="none" stroke="currentColor" stroke-width="2"/><path d="M19 15.5v17l14-8.5z" fill="currentColor"/></symbol>
+  <symbol id="i-photo" viewBox="0 0 48 48"><rect x="4" y="12" width="40" height="28" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 12l3-5h10l3 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="24" cy="26" r="8" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="i-chip" viewBox="0 0 34 34"><rect x="8" y="8" width="18" height="18" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M13 8V3M21 8V3M13 31v-5M21 31v-5M8 13H3M8 21H3M31 13h-5M31 21h-5" stroke="currentColor" stroke-width="2"/><circle cx="17" cy="17" r="3" fill="currentColor"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 34 34"><path d="M19 3L7 19h9l-2 12 13-17h-9z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-thread" viewBox="0 0 34 34"><path d="M4 9h26M4 17h18M4 25h22" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="28" cy="17" r="3" fill="currentColor"/></symbol>
+  <symbol id="i-ring" viewBox="0 0 34 34"><circle cx="17" cy="17" r="12" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="4 3"/><path d="M17 5a12 12 0 0 1 12 12" fill="none" stroke="currentColor" stroke-width="4"/></symbol>
+  <symbol id="i-wave" viewBox="0 0 34 34"><path d="M2 17h5l3-9 4 18 4-14 3 9 3-4h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 34 34"><path d="M9 24V15a8 8 0 0 1 16 0v9l3 3H6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M14 30h6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-check" viewBox="0 0 34 34"><rect x="4" y="6" width="26" height="22" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M11 17l4 4 8-8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-steps" viewBox="0 0 34 34"><circle cx="7" cy="17" r="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="27" cy="17" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M11 17h12M19 13l4 4-4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-radio" viewBox="0 0 34 34"><path d="M10 8l14 12-7 6V4l7 6-14 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 34 34"><rect x="9" y="3" width="16" height="28" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15 27h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-replay" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></symbol>
+</svg>
+
+<header class="hero">
+  <svg class="hero-art" aria-hidden="true"></svg>
+  <h1>SynapSense<span class="dot">.</span></h1>
+</header>
+
+<div class="wrap">
+  <div class="team">
+    <b>Aditya Gupta</b>
+    <b>Hongrui Zhuang</b>
+    <b>Tianqi Zhen</b>
+  </div>
+  <p class="uni">New York University</p>
+  <div class="intro">
+    <p>This is our project for the Embedded Systems course (ECE-GY 6483) at NYU: developing <strong>SynapSense, a wrist-worn system for seizure detection and alerting.</strong></p>
+    <p class="note">Student prototype, Fall 2026. Not a medical device.</p>
+  </div>
+</div>
+
+<nav class="tabbar" aria-label="Sections">
+  <div class="wrap">
+    <span class="brand">SynapSense</span>
+    <div class="tabs" role="tablist">
+      <a class="tab" role="tab" id="tab-specs" href="#specs" aria-controls="specs" aria-selected="true"><span class="long">Product specifications</span><span class="short">Specs</span></a>
+      <a class="tab" role="tab" id="tab-technical" href="#technical" aria-controls="technical" aria-selected="false" tabindex="-1"><span class="long">Technical overview</span><span class="short">Technical</span></a>
+      <a class="tab" role="tab" id="tab-design" href="#design" aria-controls="design" aria-selected="false" tabindex="-1"><span class="long">Design decisions</span><span class="short">Design</span></a>
+      <a class="tab" role="tab" id="tab-testing" href="#testing" aria-controls="testing" aria-selected="false" tabindex="-1"><span class="long">Testing</span><span class="short">Testing</span></a>
+    </div>
+  </div>
+</nav>
+
+<main>
+
+<!-- ============================== PRODUCT SPECIFICATIONS ============================== -->
+<div class="panel wrap" id="specs" role="tabpanel" aria-labelledby="tab-specs">
+
+  <section>
+    <h2>What SynapSense does</h2>
+    <p class="lead">Worn on the wrist like a watch, SynapSense watches for the sustained, rhythmic shaking of a convulsive (tonic–clonic) seizure. When it sees it, the LED blinks and an alert goes to a phone over Bluetooth.</p>
+    <div class="wide-left" style="margin-top:22px">
+      <figure class="media" data-media="demo">
+        <div class="frame"><div class="ph"><svg><use href="#i-play"/></svg><b>Demo video</b><span>Wearing SynapSense: rhythmic shaking, the LED alert, and the notification on the phone.</span></div></div>
+        <figcaption><b>Full demo.</b> From putting it on to the alert on the phone.</figcaption>
+      </figure>
+      <div class="stack-figs">
+        <div><b>≈ 4 s</b><span>from rhythmic shaking to the alert, measured on the board</span></div>
+        <div><b>52 Hz</b><span>six-axis motion sampling, up to ±16 g and ±2000 °/s</span></div>
+        <div><b>1</b><span>alert per episode; ready again after 10 s of calm</span></div>
+        <div><b>8</b><span>alerts kept if no phone is connected, sent when it reconnects</span></div>
+        <div><b>2 s</b><span>to restart itself if any part of the firmware stops responding</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>What it detects, and what it can't</h2>
+    <div class="cols" style="margin-top:18px">
+      <div>
+        <h3>Detects</h3>
+        <ul class="clean ticks">
+          <li>Generalized tonic–clonic seizures: strong wrist movement repeating 1.5 to 6 times a second, lasting several seconds</li>
+          <li>The convulsive phase of focal-to-bilateral tonic–clonic seizures</li>
+          <li>Its own problems: a failed sensor or missing data is reported as a fault, never as a seizure</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Doesn't detect</h3>
+        <ul class="clean crosses">
+          <li>Seizures without strong wrist movement, such as absence seizures or most focal seizures</li>
+          <li>A seizure before the shaking starts: it gives no advance warning</li>
+          <li>The difference between a seizure and long, vigorous rhythmic activity such as brushing teeth, which can raise a false alarm</li>
+          <li>Anything about the brain: it measures movement only and cannot diagnose epilepsy</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Specifications</h2>
+    <div class="wide-left" style="margin-top:18px">
+      <div class="spec">
+        <h3>Hardware</h3>
+        <dl>
+        <div class="row"><dt>Controller</dt><dd>Seeed Studio XIAO nRF52840 Sense: Nordic nRF52840, 64 MHz Arm Cortex-M4F, 256 KB RAM, 1 MB flash</dd></div>
+        <div class="row"><dt>Motion sensor</dt><dd>LSM6DS3TR-C on the board: 3-axis accelerometer and 3-axis gyroscope. The board's microphone is not used.</dd></div>
+        <div class="row"><dt>Wireless</dt><dd>Bluetooth Low Energy</dd></div>
+        <div class="row"><dt>On-device alert</dt><dd>Red LED</dd></div>
+        <div class="row"><dt>Battery</dt><dd>3.7 V LiPo, size 502020 (20 × 20 × 5 mm, 220 mAh), charged through the board's USB-C port</dd></div>
+        <div class="row"><dt>Battery life</dt><dd><span class="chip wait">To be measured</span></dd></div>
+        </dl>
+        <h3>Physical</h3>
+        <dl>
+        <div class="row"><dt>Case</dt><dd>3D-printed PLA, 40.8 × 28.0 × 14.7 mm</dd></div>
+        <div class="row"><dt>Strap</dt><dd>Standard 22 mm watch strap on spring bars</dd></div>
+        <div class="row"><dt>Weight</dt><dd><span class="chip wait">To be measured</span></dd></div>
+        </dl>
+        <h3>Sensing</h3>
+        <dl>
+        <div class="row"><dt>Sample rate</dt><dd>52 Hz (measured 52.64 Hz). Each reading is triggered by the sensor's data-ready interrupt.</dd></div>
+        <div class="row"><dt>Range</dt><dd>±16 g and ±2000 °/s. The hardest shaking we measured peaked at 11.8 g and 2,059 °/s without clipping.</dd></div>
+        <div class="row"><dt>Memory</dt><dd>The last 10 s of readings (520 samples). The detector analyses the newest 4 s once per second.</dd></div>
+        </dl>
+        <h3>Detection</h3>
+        <dl>
+        <div class="row"><dt>Looks for</dt><dd>Strong movement that repeats 1.5 to 6 times a second</dd></div>
+        <div class="row"><dt>Time to alert</dt><dd>About 4 s after rhythmic shaking starts, including 3 s of confirmation</dd></div>
+        <div class="row"><dt>Confidence</dt><dd>A score from 0 to 100, sent with every alert</dd></div>
+        <div class="row"><dt>Repeat alerts</dt><dd>One per episode, even if the shaking pauses. Re-arms after 10 s of calm.</dd></div>
+        </dl>
+        <h3>Alerts</h3>
+        <dl>
+        <div class="row"><dt>LED</dt><dd>Blinks for 6 s</dd></div>
+        <div class="row"><dt>Phone</dt><dd>A Bluetooth notification shown in any BLE app (for example nRF Connect), or in our web dashboard</dd></div>
+        <div class="row"><dt>Phone away</dt><dd>Up to 8 alerts are kept and delivered when the phone reconnects</dd></div>
+        <div class="row"><dt>Status</dt><dd>The current state is sent whenever it changes, and every 5 s</dd></div>
+        </dl>
+        <h3>Reliability</h3>
+        <dl>
+        <div class="row"><dt>Watchdog</dt><dd>A two-channel hardware watchdog restarts the board within 2 s if the sensor thread or the main loop stops</dd></div>
+        <div class="row"><dt>Sensor faults</dt><dd>Detected, reported to the phone, and recovered from automatically</dd></div>
+        </dl>
+        <h3>Firmware</h3>
+        <dl>
+        <div class="row"><dt>Built with</dt><dd>PlatformIO, Seeed's Mbed-based Arduino core (Mbed OS 6), ArduinoBLE</dd></div>
+        <div class="row"><dt>Footprint</dt><dd>92 KB of RAM (39%) and 323 KB of flash (40%)</dd></div>
+        </dl>
+      </div>
+      <div class="side">
+        <figure class="media photo" data-media="photo-wrist">
+          <div class="frame"><div class="ph"><svg><use href="#i-photo"/></svg><b>Photo</b><span>SynapSense on the wrist</span></div></div>
+          <figcaption>On the wrist, with a 22 mm strap.</figcaption>
+        </figure>
+        <figure class="media photo" data-media="photo-inside">
+          <div class="frame"><div class="ph"><svg><use href="#i-photo"/></svg><b>Photo</b><span>The XIAO board and battery inside the open case</span></div></div>
+          <figcaption>Inside: the XIAO board and the LiPo battery.</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Getting alerts on a phone</h2>
+    <div class="cols" style="margin-top:18px">
+      <div>
+        <h3>With nRF Connect (free, iPhone or Android)</h3>
+        <ol class="steps">
+          <li>Scan and connect to <b>SynapSense</b>.</li>
+          <li>Open the service starting <code>C6B1D0E0</code>.</li>
+          <li>Turn on notifications for the characteristic starting <code>C6B1D0E1</code>.</li>
+          <li>Switch the value display to text (UTF-8). <code>S,0</code> arrives every 5 s.</li>
+        </ol>
+      </div>
+      <div>
+        <h3>What the messages mean</h3>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>Message</th><th>Meaning</th></tr></thead>
+            <tbody>
+              <tr><td><code>S,0</code></td><td>Monitoring</td></tr>
+              <tr><td><code>S,1</code></td><td>Possible seizure movement, being checked</td></tr>
+              <tr><td><code>S,2</code></td><td>Alert</td></tr>
+              <tr><td><code>S,3</code></td><td>After an alert, waiting for calm</td></tr>
+              <tr><td><code>S,4</code></td><td>Sensor fault or missing data (not a seizure)</td></tr>
+              <tr><td><code class="nowrap">E,n,t,c</code></td><td>Suspected seizure number <i>n</i>, at <i>t</i> ms after the device started, confidence <i>c</i> (0–100)</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div class="cols" style="margin-top:36px;align-items:center">
+      <figure class="media shot">
+        <img src="assets/dashboard.jpg" alt="The SynapSense web dashboard showing its built-in demo alert: the current status, the event history with one simulated alert, and an alert banner." width="800" height="765" loading="lazy">
+        <figcaption>The dashboard's built-in demo alert, with no board connected.</figcaption>
+      </figure>
+      <div>
+        <h3>Or use our web dashboard</h3>
+        <p>It connects to SynapSense straight from the browser over Web Bluetooth. It shows the current state, pops up with a sound and vibration on an alert, keeps the event history, and exports it as CSV. A demo button shows what an alert looks like without the board.</p>
+        <p class="small muted">Works in Chrome or Edge on a laptop and in Chrome on Android. Safari on the iPhone has no Web Bluetooth, so use nRF Connect there.</p>
+        <a class="btn" href="https://tianqizhen426.github.io/SynapSense-Web/">Open the live dashboard</a>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>More videos</h2>
+    <div class="cols-3" style="margin-top:18px">
+      <figure class="media" data-media="phone-alert">
+        <div class="frame"><div class="ph"><svg><use href="#i-play"/></svg><b>Video</b><span>The alert arriving on the phone</span></div></div>
+        <figcaption><b>The phone side.</b> nRF Connect receiving the alert.</figcaption>
+      </figure>
+      <figure class="media" data-media="everyday">
+        <div class="frame"><div class="ph"><svg><use href="#i-play"/></svg><b>Video</b><span>Walking, typing, clapping and other everyday movements</span></div></div>
+        <figcaption><b>Everyday life.</b> Ordinary movements that should not raise an alert.</figcaption>
+      </figure>
+      <figure class="media" data-media="assembly">
+        <div class="frame"><div class="ph"><svg><use href="#i-play"/></svg><b>Video</b><span>Putting the board and battery into the printed case</span></div></div>
+        <figcaption><b>Assembly.</b> From printed parts to a watch.</figcaption>
+      </figure>
+    </div>
+  </section>
+</div>
+
+<!-- ============================== TECHNICAL OVERVIEW ============================== -->
+<div class="panel wrap" id="technical" role="tabpanel" aria-labelledby="tab-technical">
+
+  <section>
+    <h2>Architecture</h2>
+    <p class="lead">SynapSense runs three parts in one firmware on the XIAO's nRF52840, under Mbed OS. Each part hands the next a small, fixed piece of data, so each can be built and tested on its own.</p>
+    <div class="arch">
+      <div class="zone">
+        <h3>Motion sensing and acquisition</h3>
+        <p class="zsub">Captures every reading once and keeps the last 10 s.</p>
+        <ol class="chain">
+          <li><svg class="ic"><use href="#i-chip"/></svg><div><b>Motion sensor</b><span>LSM6DS3TR-C, six axes at 52 Hz. INT1 goes high when a reading is ready.</span></div></li>
+          <li><svg class="ic"><use href="#i-bolt"/></svg><div><b>Interrupt and acquisition thread</b><span>The interrupt releases a semaphore; the highest-priority thread reads and checks the sample.</span></div></li>
+          <li><svg class="ic"><use href="#i-ring"/></svg><div><b>Ring buffer</b><span>520 samples (10 s) of static memory behind a mutex.</span></div></li>
+        </ol>
+      </div>
+      <div class="link"><span>newest 4 s <br>(208 samples), once a second</span></div>
+      <div class="zone">
+        <h3>Seizure detection</h3>
+        <p class="zsub">Decides once a second whether the motion looks like a seizure.</p>
+        <ol class="chain">
+          <li><svg class="ic"><use href="#i-check"/></svg><div><b>Window check</b><span>4 s of samples, no gaps, newest one fresh. Otherwise: a fault, not a guess.</span></div></li>
+          <li><svg class="ic"><use href="#i-wave"/></svg><div><b>Score 0–100</b><span>Intensity × rhythm: strong movement repeating 1.5–6 times a second.</span></div></li>
+          <li><svg class="ic"><use href="#i-steps"/></svg><div><b>State machine</b><span>Monitoring, Candidate, Alert, Cooldown. A new event on entering Alert.</span></div></li>
+        </ol>
+      </div>
+      <div class="link"><span>new event, state, <br>score, valid</span></div>
+      <div class="zone hot">
+        <h3>Alerts and connectivity</h3>
+        <p class="zsub">Tells the wearer and the phone, and keeps what the phone missed.</p>
+        <ol class="chain">
+          <li><svg class="ic"><use href="#i-bell"/></svg><div><b>LED</b><span>Blinks for 6 s on every alert, with or without a phone.</span></div></li>
+          <li><svg class="ic"><use href="#i-radio"/></svg><div><b>Bluetooth LE</b><span>Plain-text notifications: the state every 5 s, an event message on each alert.</span></div></li>
+          <li><svg class="ic"><use href="#i-phone"/></svg><div><b>Phone</b><span>nRF Connect, or our Web Bluetooth dashboard.</span></div></li>
+        </ol>
+      </div>
+    </div>
+    <div class="cols" style="margin-top:30px">
+      <div>
+        <h3>What ties them together</h3>
+        <p>The acquisition thread runs on its own, driven by the sensor. The main loop wakes every 10 ms: it services Bluetooth and the LED, and once a second it copies the newest window, runs the detector and passes the result to the alerts.</p>
+        <p>Both feed the hardware watchdog on separate channels, so if either stops for 2 s the board restarts.</p>
+      </div>
+      <div class="scroll">
+        <table class="stack">
+          <thead><tr><th>Thread</th><th>Priority</th><th>Runs</th></tr></thead>
+          <tbody>
+            <tr><td><b>INT1 interrupt</b></td><td>Interrupt</td><td>Every sample (52 Hz)</td></tr>
+            <tr><td><b>Acquisition</b></td><td>High</td><td>Each time the semaphore is released</td></tr>
+            <tr><td><b>Main loop</b></td><td>Normal</td><td>Every 10 ms; detector once a second</td></tr>
+            <tr><td><b>Recorder</b></td><td>Below normal</td><td>Test builds only: every sample as CSV over USB</td></tr>
+          </tbody>
+        </table>
+        <p class="small muted" style="margin-top:10px">The shortest period gets the highest priority (rate-monotonic). Every thread blocks when it has nothing to do, so the processor idles instead of spinning.</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Motion sensing and acquisition</h2>
+    <p class="lead">Every reading the sensor makes is captured exactly once, time-stamped and checked, and the last 10 seconds are always ready for the detector.</p>
+    <div class="cols" style="margin-top:18px">
+      <div>
+        <h3>How one sample arrives</h3>
+        <ol class="steps">
+          <li>The sensor finishes a reading and raises INT1. The line stays high until the data is read, so an edge can't be missed.</li>
+          <li>The interrupt handler counts the pulse and releases a binary semaphore. Nothing else: no I2C, no locks, no printing.</li>
+          <li>The acquisition thread wakes, checks the status register and reads all 12 bytes (six axes, two bytes each) in one I2C burst.</li>
+          <li>It stamps the time from the low-power timer, checks for gaps, clipping and a frozen sensor, and pushes the sample into the ring buffer under the mutex.</li>
+          <li>It feeds its watchdog channel and waits again. If no interrupt comes within 24 ms (1.25 sample periods) it checks the sensor anyway, and after three polled samples in a row it checks every 7 ms, so no sample is lost even if interrupts stop.</li>
+        </ol>
+      </div>
+      <div>
+        <h3>Sensor configuration</h3>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>Register</th><th>Value</th><th>Sets</th></tr></thead>
+            <tbody>
+              <tr><td><code>CTRL3_C</code></td><td><code>0x44</code></td><td>Block data update and address auto-increment</td></tr>
+              <tr><td><code>CTRL1_XL</code></td><td><code>0x34</code></td><td>Accelerometer: 52 Hz, ±16 g</td></tr>
+              <tr><td><code>CTRL2_G</code></td><td><code>0x3C</code></td><td>Gyroscope: 52 Hz, ±2000 °/s</td></tr>
+              <tr><td><code>DRDY_PULSE_CFG_G</code></td><td><code>0x00</code></td><td>Data-ready latched, not pulsed</td></tr>
+              <tr><td><code>INT1_CTRL</code></td><td><code>0x01</code></td><td>Accelerometer data-ready on INT1</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="small muted" style="margin-top:10px">Each value is written and then read back to verify it. On the XIAO the sensor is powered from pin P1.08, sits on I2C (P0.07, P0.27) at address 0x6A, and its INT1 goes to P0.11.</p>
+      </div>
+    </div>
+    <div class="cols" style="margin-top:28px">
+      <div>
+        <h3>What the detection part receives</h3>
+        <p>Each sample is 16 bytes: the time in milliseconds and six raw readings (0.488 mg and 0.07 °/s per count). The detector calls <code>imu_get_latest()</code> for a consistent copy of the newest 208 samples; <code>imu_get_status()</code> gives the health counters and <code>imu_now_ms()</code> the same clock.</p>
+      </div>
+      <div>
+        <h3>Health and recovery</h3>
+        <ul class="clean">
+          <li>Counted all the time: samples, missed samples, clipped readings, polled samples, bus errors, stalls, frozen periods, recoveries.</li>
+          <li>A fault is no data for 100 ms, identical readings for 3 s, or 5 bus errors in a row. It is reported to the phone as a fault.</li>
+          <li>Recovery re-initialises the sensor after 200 ms, 1 s, then every 5 s. After 6 failed attempts the board resets once.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Seizure detection</h2>
+    <p class="lead">Once a second the detector looks at the newest 4 seconds of motion and asks two questions: is it strong, and does it repeat quickly? Here it is on a real recording, made on the board during a hand-shaking test with an iPhone connected. Drag across the chart to read any moment, or replay it.</p>
+    <div class="trace">
+      <div class="readout" aria-live="polite">
+        <div><span>Time</span><b id="ro-time">10.3 s</b></div>
+        <div><span>Detector state</span><b id="ro-state">Alert</b></div>
+        <div><span>Score</span><b id="ro-score">100</b></div>
+        <div><span>Acceleration</span><b id="ro-acc">9.8 g</b></div>
+        <div class="phone"><span>Phone receives</span><b class="mono" id="ro-phone">E,2,1732331,100</b></div>
+      </div>
+      <div class="fig" id="trace-fig">
+        <svg id="trace-svg" tabindex="0" role="img" aria-label="Acceleration, detector score and detector state over 34 seconds. The wrist is still for 6 seconds, then shakes; the detector becomes a candidate after 1.5 seconds and raises the alert 4.5 seconds after the shaking began. After the shaking stops it returns to monitoring 10 seconds later."></svg>
+      </div>
+      <div class="controls">
+        <button class="btn" id="replay" type="button"><svg><use href="#i-replay"/></svg><span>Replay at 3× speed</span></button>
+        <div class="legend">
+          <span><i style="background:var(--mon)"></i>Monitoring</span>
+          <span><i style="background:var(--cand)"></i>Candidate</span>
+          <span><i style="background:var(--alert)"></i>Alert</span>
+          <span><i style="background:var(--cool)"></i>Cooldown</span>
+        </div>
+      </div>
+    </div>
+    <p class="small muted" style="margin-top:12px">Data: <code>data/recordings/2026-12-06_phone_shake_tests.csv</code>, board time 1722–1756 s. Acceleration is the magnitude of all three axes (1 g at rest). The state and score are the detector's own output, once per second.</p>
+
+    <div class="cols" style="margin-top:30px">
+      <div>
+        <h3>The score</h3>
+        <ol class="steps">
+          <li><b>Check the window.</b> 208 samples (4 s), no gaps, newest sample at most 250 ms old.</li>
+          <li><b>Intensity.</b> How hard the wrist moves: acceleration and rotation around their averages, which removes gravity and the gyroscope's offset. Taken over the whole 4 s and over the newest second; the lower one counts.</li>
+          <li><b>Rhythm.</b> How regularly it repeats: the strongest autocorrelation peak of the acceleration at a delay of 1/6 to 2/3 s, which is motion repeating 1.5 to 6 times a second.</li>
+          <li><b>Score</b> = 100 × intensity × rhythm, from 0 to 100.</li>
+        </ol>
+      </div>
+      <div class="callout">
+        <h3>Why both numbers</h3>
+        <p>A single hard knock is intense but not rhythmic. Slow, smooth arm movement is regular but weak. Walking and running swing the arm less than 1.5 times a second. Only movement that is strong <em>and</em> repeats quickly scores high, and it has to stay high for 3 s before the alert.</p>
+        <p>The rules are deliberately simple, so every alert can be explained from the recording.</p>
+      </div>
+    </div>
+
+    <div class="cols" style="margin-top:30px">
+      <div>
+        <h3>Parameters</h3>
+        <div class="scroll">
+          <table class="stack">
+            <thead><tr><th>Parameter</th><th>Value</th></tr></thead>
+            <tbody>
+              <tr><td>Window</td><td>4 s (208 samples), evaluated every 1 s</td></tr>
+              <tr><td>Intensity</td><td>0.65 × acceleration (RMS 0.20 to 0.95 g) + 0.35 × rotation (RMS 30 to 145 °/s), each scaled 0 to 1</td></tr>
+              <tr><td>Rhythm</td><td>Autocorrelation peak from 0.25 to 0.72, scaled 0 to 1</td></tr>
+              <tr><td>Candidate</td><td>Score of 70 or more</td></tr>
+              <tr><td>Confirmation</td><td>3 s as Candidate</td></tr>
+              <tr><td>Alert state</td><td>At least 2 s</td></tr>
+              <tr><td>Re-arm</td><td>Score of 35 or less for 10 s</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div>
+        <h3>What the alerts part receives</h3>
+        <p>Each update returns four values: <code>newEvent</code> (true once, on entering Alert), <code>state</code>, <code>score</code> and <code>valid</code> (false during start-up or when the data can't be trusted).</p>
+        <p>Before integration, the detector was checked by replaying recorded and synthetic motion on a laptop: one alert for the seizure-like example, none for rest, walking, brushing or clapping.</p>
+      </div>
+    </div>
+
+    <h3 style="margin-top:34px">The state machine</h3>
+    <div class="states">
+      <div class="state"><div class="pill"><i class="dot" style="background:var(--mon);border:1px solid var(--cool)"></i>Monitoring<span class="code">S,0</span></div><p>Normal wear.</p><span class="go">score of 70 or more</span></div>
+      <div class="state"><div class="pill"><i class="dot" style="background:var(--cand)"></i>Candidate<span class="code">S,1</span></div><p>Possible seizure movement. Falls back to Monitoring if the score drops.</p><span class="go">held for 3 s</span></div>
+      <div class="state"><div class="pill"><i class="dot" style="background:var(--alert)"></i>Alert<span class="code">S,2</span></div><p>The new event: message to the phone, LED blinking, 4 s window saved.</p><span class="go">after 2 s</span></div>
+      <div class="state"><div class="pill"><i class="dot" style="background:var(--cool)"></i>Cooldown<span class="code">S,3</span></div><p>Same episode: no second alert, even through pauses.</p><span class="go">score 35 or less for 10 s</span></div>
+    </div>
+    <div class="loop" aria-hidden="true"></div>
+    <p class="loopnote">Back to Monitoring. Separate trigger (70) and reset (35) levels give one alert per episode.</p>
+    <div class="fault"><span class="chip wait">S,4</span><span><b>Fault</b>, at any time: the sensor failed, data is missing, or the window is stale. Reported separately from seizure alerts.</span></div>
+  </section>
+
+  <section>
+    <h2>Alerts and connectivity</h2>
+    <p class="lead">Each detector result becomes an LED pattern and a Bluetooth message. Any BLE app can read the messages, so no custom phone app is needed.</p>
+    <div class="cols" style="margin-top:18px">
+      <div>
+        <h3>From detector result to alert</h3>
+        <div class="scroll">
+          <table class="stack">
+            <thead><tr><th>Detector result</th><th>What happens</th></tr></thead>
+            <tbody>
+              <tr><td>New event</td><td><code>E</code> message to the phone, LED blinks for 6 s, state Alert; then the 4 s of data behind it is saved with its time</td></tr>
+              <tr><td>Valid, no new event</td><td>The state: Monitoring, Candidate, Alert or Cooldown</td></tr>
+              <tr><td>Sensor fault, gap or stale data</td><td>Fault (<code>S,4</code>)</td></tr>
+              <tr><td>First 4 s after start-up</td><td>Nothing yet: the window is still filling</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div>
+        <h3>Bluetooth interface</h3>
+        <div class="scroll">
+          <table>
+            <tbody>
+              <tr><td class="muted">Device name</td><td><b>SynapSense</b></td></tr>
+              <tr><td class="muted">Service</td><td><code>c6b1d0e0-3c2a-4b7f-92bc-4a5f35d60a11</code></td></tr>
+              <tr><td class="muted">Characteristic</td><td><code>c6b1d0e1-3c2a-4b7f-92bc-4a5f35d60a11</code>, read and notify</td></tr>
+              <tr><td class="muted">Messages</td><td>Plain text, at most 20 bytes. The longest, <code>E,999,4294967295,100</code>, is exactly 20.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div class="cols" style="margin-top:28px">
+      <div>
+        <h3>When the phone isn't there</h3>
+        <ul class="clean">
+          <li>The characteristic always holds the latest message, so a plain read shows the current state.</li>
+          <li>Alerts raised while no phone is listening are kept (up to 8) and sent oldest first when one subscribes. The state follows 5 s later, so it doesn't replace the alert on screen.</li>
+          <li>If the radio has no free buffer, a message waits instead of blocking the firmware. A link stuck for 3 s is dropped so the phone can reconnect.</li>
+          <li>If Bluetooth fails to start, it is retried every 5 s. The LED alert works regardless.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>The dashboard and the saved data</h3>
+        <p>The web dashboard (<code>web/index.html</code>) connects over Web Bluetooth (Chrome on a laptop or Android), using the same service and messages as above. It shows the state, pops up with a sound and vibration on an alert, keeps the event history and exports it as CSV.</p>
+        <p>The 4 s of sensor data behind each alert is written out with the event's time, as the brief asks, so every alert can be checked afterwards.</p>
+        <a class="btn" href="https://tianqizhen426.github.io/SynapSense-Web/">Open the live dashboard</a>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Keeping it running</h2>
+    <div class="cols" style="margin-top:18px">
+      <ul class="clean">
+        <li><b>Two-channel watchdog (2 s).</b> The acquisition thread and the main loop each feed their own channel, and the hardware resets the board unless both did. A hung detector or Bluetooth stack is caught, not only a hung sensor.</li>
+        <li><b>Sensor recovery.</b> Stalls, bus errors and frozen readings are detected and recovered from, as described above.</li>
+      </ul>
+      <ul class="clean">
+        <li><b>No waiting on USB.</b> If a connected computer stops reading, for example because it went to sleep, debug output is dropped after 20 ms instead of hanging the board.</li>
+        <li><b>No waiting on the radio.</b> The Bluetooth library could wait forever for a free buffer. We check before sending and drop a dead link (see Testing).</li>
+      </ul>
+    </div>
+  </section>
+
+  <section>
+    <h2>Where the code is</h2>
+    <div class="scroll" style="margin-top:14px">
+      <table class="stack">
+        <thead><tr><th>Part</th><th>File</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td>Sensing</td><td><code>src/imu_acquisition.cpp</code></td><td>Interrupt, acquisition thread, ring buffer, sensor health and recovery</td></tr>
+          <tr><td>Sensing</td><td><code>src/lsm6.cpp</code></td><td>Sensor driver: register setup and burst reads over I2C</td></tr>
+          <tr><td>Detection</td><td><code>src/motion_detector.cpp</code></td><td>Score and state machine</td></tr>
+          <tr><td>Alerts</td><td><code>src/Alerts.cpp</code></td><td>LED and Bluetooth messages</td></tr>
+          <tr><td>Alerts</td><td><code>web/index.html</code></td><td>Web Bluetooth dashboard</td></tr>
+          <tr><td>Whole system</td><td><code>src/main_xiao.cpp</code></td><td>Start-up and the main loop that ties the three parts together</td></tr>
+          <tr><td>Whole system</td><td><code>src/board_xiao.cpp</code></td><td>Board pins, sensor power, watchdog, USB console</td></tr>
+          <tr><td>Tests</td><td><code>host_tests/</code>, <code>tests_independent/</code></td><td>Tests that run on a laptop</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+<!-- ============================== DESIGN DECISIONS ============================== -->
+<div class="panel wrap" id="design" role="tabpanel" aria-labelledby="tab-design">
+
+  <section>
+    <h2>Design decisions</h2>
+    <p class="lead">Each choice comes from the project brief, the course material, or something we measured on the board.</p>
+
+    <h3 style="margin-top:28px">Motion sensing and acquisition</h3>
+    <div class="decisions">
+      <div class="decision"><b>Sample at 52 Hz</b><p>Convulsive jerks repeat a few times a second; the vigorous shaking we measured was at 4.7 Hz, with 99% of its energy below 10 Hz. 52 Hz gives about ten readings per jerk, stays well above the Nyquist limit, and costs half as much as 104 Hz.</p></div>
+      <div class="decision"><b>±16 g and ±2000 °/s</b><p>Violent shaking must not be cut off. Our measured peaks, 11.8 g and 2,059 °/s, fit, and the resolution is still far finer than needed.</p></div>
+      <div class="decision"><b>Data-ready interrupt that stays high</b><p>The sensor's own clock times every reading, and each is read exactly once. On the nRF52, Mbed's InterruptIn can miss a short pulse, so the line stays high until read, and a fallback check covers a missed edge.</p></div>
+      <div class="decision"><b>The interrupt only releases a semaphore</b><p>An I2C read blocks and takes a lock, which an interrupt must never do. A binary semaphore also means extra pulses can't cause duplicate reads.</p></div>
+      <div class="decision"><b>Highest-priority acquisition thread</b><p>Shortest period, highest priority (rate-monotonic), so detection and Bluetooth work never delay a sample.</p></div>
+      <div class="decision"><b>One 12-byte burst read</b><p>With block data update and address auto-increment, all six axes come from the same instant, in one bus transaction.</p></div>
+      <div class="decision"><b>Static ring buffer behind a mutex</b><p>Fixed memory and no malloc; the detector always gets a consistent copy, and the mutex has priority inheritance.</p></div>
+    </div>
+
+    <h3 style="margin-top:36px">Seizure detection</h3>
+    <div class="decisions">
+      <div class="decision"><b>A transparent, rule-based detector</b><p>The brief recommends a staged detector before machine learning. Every alert can be explained from two numbers, intensity and rhythm.</p></div>
+      <div class="decision"><b>Intensity × rhythm</b><p>A single strong movement only raises intensity. A seizure is both strong and repetitive.</p></div>
+      <div class="decision"><b>Rhythm band 1.5–6 Hz, real peaks only</b><p>Covers clonic jerking. Walking and running arm swing (below 1.5 Hz) never alert, and slow smooth motion no longer counts as rhythm.</p></div>
+      <div class="decision"><b>The newest second must be intense too</b><p>A short burst stops counting as soon as it ends, instead of lingering for 4 s inside the window.</p></div>
+      <div class="decision"><b>3 s of confirmation</b><p>Brief everyday movements, such as shaking water off the hands, don't alert. The alert still comes about 4 s after the shaking starts.</p></div>
+      <div class="decision"><b>Trigger at 70, reset at 35, 10 s to re-arm</b><p>Hysteresis and a cooldown: one alert per episode, even when the shaking pauses.</p></div>
+      <div class="decision"><b>Clipped readings don't invalidate a window</b><p>Otherwise the most violent shaking would be reported as a sensor fault instead of an alert.</p></div>
+      <div class="decision"><b>Faults reported separately</b><p>A failed sensor or missing data shows <code>S,4</code>, never a seizure alert.</p></div>
+    </div>
+
+    <h3 style="margin-top:36px">Alerts and connectivity</h3>
+    <div class="decisions">
+      <div class="decision"><b>Short plain-text messages</b><p>Any BLE app can show them, as the brief allows, and each fits in a single notification.</p></div>
+      <div class="decision"><b>LED on the board</b><p>The required local alert. It works even when no phone is connected or Bluetooth is down.</p></div>
+      <div class="decision"><b>Keep alerts while no phone listens</b><p>A seizure while the phone is out of range or the app is closed shouldn't be lost. Up to 8 are kept, oldest dropped first.</p></div>
+      <div class="decision"><b>Send the alert first, then save the data</b><p>Writing the 4 s window takes about 90 ms over USB, and the phone shouldn't wait for it.</p></div>
+      <div class="decision"><b>The state follows a kept alert 5 s later</b><p>nRF Connect shows only the latest value. On the iPhone, an immediate status replaced the alert before it could be seen.</p></div>
+    </div>
+
+    <h3 style="margin-top:36px">Reliability and power</h3>
+    <div class="decisions">
+      <div class="decision"><b>Two-channel watchdog</b><p>A hung detector or Bluetooth stack must reset the board too, not only a hung sensor thread.</p></div>
+      <div class="decision"><b>Never block on Bluetooth or USB</b><p>Library code could wait forever. We found this when the board froze while the laptop slept.</p></div>
+      <div class="decision"><b>Threads block when idle</b><p>Interrupt-driven sampling and a main loop that sleeps 10 ms between passes let the processor idle instead of polling.</p></div>
+      <div class="decision"><b>52 Hz, burst reads, low-power timer</b><p>Fewer wake-ups and bus transactions per second. The timestamps come from the LowPowerTimer, which keeps time in sleep.</p></div>
+      <div class="decision"><b>Microphone off</b><p>The brief advises against audio as a trigger (privacy), and leaving it off saves power.</p></div>
+      <div class="decision"><b>Current draw</b><p>Measuring it on battery is next, to turn these choices into a battery-life figure. <span class="chip wait">To be measured</span></p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>The enclosure</h2>
+    <div class="wide-left" style="margin-top:18px">
+      <figure class="media" style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px">
+        <img src="assets/enclosure-exploded.png" alt="Exploded view of the case: the body upside down, the button plunger, the XIAO board face down, the 502020 battery, and the snap-on bottom cover." loading="lazy" width="1500" height="1640">
+      </figure>
+      <div>
+        <p>We print the case design provided by the course staff, in PLA. Before buying a battery we checked the fit against the CAD model:</p>
+        <ul class="clean">
+          <li>The XIAO fits the top pocket face down, with its USB-C port at the side opening.</li>
+          <li>The battery bay takes only a 20 × 20 mm cell up to 5.2 mm thick, so we chose a 502020 LiPo (220 mAh).</li>
+          <li>Assembly, body upside down: button plunger, board, battery, then the bottom cover snaps on.</li>
+          <li>Spring-bar lugs 22.5 mm apart take a standard 22 mm strap.</li>
+          <li>The tethered USB plug only installs if printed in flexible TPU, so in PLA we leave it off.</li>
+        </ul>
+        <div class="cols" style="margin-top:20px">
+          <figure class="media photo" data-media="photo-parts">
+            <div class="frame"><div class="ph"><svg><use href="#i-photo"/></svg><b>Photo</b><span>The printed parts</span></div></div>
+          </figure>
+          <figure class="media photo" data-media="photo-assembled">
+            <div class="frame"><div class="ph"><svg><use href="#i-photo"/></svg><b>Photo</b><span>The assembled watch</span></div></div>
+          </figure>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>What we would do next</h2>
+    <div class="cols" style="margin-top:18px">
+      <ul class="clean">
+        <li><b>Two-stage alert.</b> A short local warning the wearer can cancel, without ever requiring a cancel to confirm.</li>
+        <li><b>Battery level on the phone.</b> The brief suggests sending it with the status.</li>
+      </ul>
+      <ul class="clean">
+        <li><b>Personal calibration.</b> Tune the thresholds on recordings of the wearer's own daily activities.</li>
+        <li><b>Loose-fit detection.</b> Notice when the watch is off the wrist or loose.</li>
+      </ul>
+    </div>
+  </section>
+</div>
+
+<!-- ============================== TESTING ============================== -->
+<div class="panel wrap" id="testing" role="tabpanel" aria-labelledby="tab-testing">
+
+  <section>
+    <h2>Testing</h2>
+    <p class="lead">Tested at every level: on a laptop, on the board with synthetic motion, and on the board with real shaking and a real phone.</p>
+    <div class="figures" style="margin-top:22px">
+      <div><b>268</b><span>unit-test checks on the hardware-independent code, run with sanitizers</span></div>
+      <div><b>59</b><span>independent test programs with fake Mbed and Bluetooth objects and a simulated sensor</span></div>
+      <div><b>13</b><span>firmware builds, with no warnings in our code</span></div>
+      <div><b>0</b><span>samples missed in every normal run on the board</span></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Results on the board</h2>
+    <div class="scroll" style="margin-top:14px">
+      <table class="stack">
+        <thead><tr><th>Test</th><th>What we did</th><th>Result</th><th></th></tr></thead>
+        <tbody>
+          <tr><td><b>Sample rate</b></td><td>18 min at rest</td><td>52.64 Hz. Every one of 56,995 interrupts gave exactly one sample.</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>No lost data</b></td><td>10 min at rest, then 20 min with Bluetooth advertising</td><td>0 missed samples, no false alarm</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Sensor power cut</b></td><td>Cut the sensor's power for 2 s while running</td><td>Fault reported, recovered automatically, the gap counted exactly</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Watchdog</b></td><td>Deliberately hung the firmware</td><td>The board reset itself and resumed</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Self-test</b></td><td>Synthetic 3 Hz motion fed through the real detector on the board</td><td>Alert 3 s after it became a candidate, exactly one <code>E</code>, LED blinking about 6 s</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Real shaking</b></td><td>Shaking by hand with an iPhone subscribed in nRF Connect</td><td>Alert about 4 s after the shaking began, one per episode, monitoring again 10 s after it stopped</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Phone not listening</b></td><td>Notifications off during the shaking, then on again</td><td>The alert was kept and delivered when notifications came back</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Bluetooth from a Mac</b></td><td>Connect, read, subscribe, unsubscribe, reconnect</td><td>Found in under 2 s. Reads always showed the current state; a kept alert arrived 3 ms after subscribing.</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Radio stall</b></td><td>Forced every Bluetooth buffer busy</td><td>No freeze. The link was dropped after 3 s, and the kept alert arrived 2 ms after reconnecting.</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Soak</b></td><td>15 min with three Bluetooth sessions</td><td>46,744 samples, 0 missed, 140 notifications, no reset</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Laptop asleep</b></td><td>The USB host slept for 59 s and then 145 s</td><td>Kept running: no reset, 0 missed</td><td><span class="chip pass">Pass</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="cols" style="margin-top:28px">
+      <figure class="media" data-media="test-shake">
+        <div class="frame"><div class="ph"><svg><use href="#i-play"/></svg><b>Video</b><span>Shake test: the board, the LED and the phone side by side</span></div></div>
+        <figcaption><b>Shake test.</b> The alert on the board and on the phone.</figcaption>
+      </figure>
+      <figure class="media" data-media="test-selftest">
+        <div class="frame"><div class="ph"><svg><use href="#i-play"/></svg><b>Video</b><span>The hardware self-test running on the board</span></div></div>
+        <figcaption><b>Self-test.</b> Synthetic motion through the real detector.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>Detector checks on synthetic motion</h2>
+    <p class="lead">An independent characterisation compared the first detector draft with the brief. The revision fixed every case except continuous vigorous brushing or whisking, which needs real wrist recordings to settle.</p>
+    <div class="scroll" style="margin-top:14px">
+      <table class="stack">
+        <thead><tr><th>Case</th><th>First draft</th><th>Final</th></tr></thead>
+        <tbody>
+          <tr><td>Tonic–clonic example: onset to alert</td><td>3.1 s, 1 alert</td><td>4.1 s, 1 alert</td></tr>
+          <tr><td>Weak tonic–clonic example</td><td>5.5 s, 1 alert</td><td>6.5 s, 1 alert</td></tr>
+          <tr><td>Clonic jerking slowing from 2 to 0.7 Hz</td><td>1–2 alerts</td><td>1 alert</td></tr>
+          <tr><td>Shortest strong burst that alerts</td><td>0.75–1 s</td><td>3.5–4 s</td></tr>
+          <tr><td>Shaking water off the hands (1.5 s)</td><td>Alert</td><td>No alert</td></tr>
+          <tr><td>Intermittent shaking, 2 s on and 5 s off</td><td>3 alerts</td><td>No alert</td></tr>
+          <tr><td>Running with a big arm swing (1.4 Hz)</td><td>Alert</td><td>No alert</td></tr>
+          <tr><td>Slow arm motion, 0.6–0.8 Hz</td><td>Alert</td><td>No alert</td></tr>
+          <tr><td>Continuous vigorous brushing, whisking</td><td>Alert</td><td>Alert (needs real data)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="callout">
+      <h3>A bug we found: the board froze five times</h3>
+      <p>During phone testing on 6 December the board froze and the watchdog restarted it, five times, exactly 50 s apart. A diagnostic build that records every thread's state just before a reset found two library calls that can wait forever: the Bluetooth library waiting for a free radio buffer, and the USB serial port waiting for the computer to take its data.</p>
+      <p>The laptop's power log showed the trigger. The laptop had gone to sleep, so the USB write hung, and each board restart woke the laptop for about 45 s before it slept again. Both waits now have limits. The fixed firmware kept running through two real laptop sleeps.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>Still to test</h2>
+    <div class="scroll" style="margin-top:14px">
+      <table class="stack">
+        <thead><tr><th>Test</th><th>How</th><th>Expected</th><th>Result</th></tr></thead>
+        <tbody>
+          <tr><td><b>Walking</b></td><td>30 s, worn on the wrist</td><td>No alert</td><td><span class="chip wait">Pending</span></td></tr>
+          <tr><td><b>Jogging</b></td><td>30 s</td><td>No alert</td><td><span class="chip wait">Pending</span></td></tr>
+          <tr><td><b>Brushing teeth</b></td><td>30 s</td><td>May alert (known limit)</td><td><span class="chip wait">Pending</span></td></tr>
+          <tr><td><b>Clapping</b></td><td>30 s</td><td>No alert</td><td><span class="chip wait">Pending</span></td></tr>
+          <tr><td><b>Waving</b></td><td>30 s</td><td>No alert</td><td><span class="chip wait">Pending</span></td></tr>
+          <tr><td><b>Typing</b></td><td>30 s</td><td>No alert</td><td><span class="chip wait">Pending</span></td></tr>
+          <tr><td><b>Wrist drops</b></td><td>Drop the arm onto a table, several times</td><td>No alert</td><td><span class="chip wait">Pending</span></td></tr>
+          <tr><td><b>On battery</b></td><td>No laptop: shake, check the LED and the phone</td><td>Alert on both</td><td><span class="chip wait">Pending</span></td></tr>
+          <tr><td><b>Battery life</b></td><td>Full charge, run until it stops</td><td>Hours of monitoring</td><td><span class="chip wait">Pending</span></td></tr>
+          <tr><td><b>Web dashboard</b></td><td>Connect from Chrome and shake</td><td>Pop-up and event history</td><td><span class="chip wait">Pending</span></td></tr>
+          <tr><td><b>In the case</b></td><td>Assembled, worn on the strap</td><td>Same results as above</td><td><span class="chip wait">Pending</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div>
+      <b>SynapSense</b>
+      <p>A wrist-worn system for seizure detection and alerting. Embedded Challenge, ECE-GY 6483, NYU Tandon School of Engineering, Fall 2026.</p>
+      <p>A student prototype, not a medical device. It does not diagnose epilepsy and must not replace supervision or emergency care.</p>
+    </div>
+    <div>
+      <b>Team</b>
+      <ul>
+        <li>Aditya Gupta</li>
+        <li>Hongrui Zhuang</li>
+        <li>Tianqi Zhen</li>
+      </ul>
+    </div>
+    <div>
+      <b>Links</b>
+      <ul>
+        <li><a href="https://github.com/Aditya-Gupta26/ECE_GY_6483_Final_Project">Source code on GitHub</a></li>
+        <li><a href="https://tianqizhen426.github.io/SynapSense-Web/">Live web dashboard</a></li>
+      </ul>
+    </div>
+  </div>
+</footer>
+
+<script src="assets/trace-data.js"></script>
+<script src="assets/site.js"></script>
+</body>
+</html>
