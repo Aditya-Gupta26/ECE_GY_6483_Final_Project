@@ -481,24 +481,6 @@
     </div>
   </section>
 
-  <section>
-    <h2>Where the code is</h2>
-    <div class="scroll" style="margin-top:14px">
-      <table class="stack">
-        <thead><tr><th>Part</th><th>File</th><th>What it does</th></tr></thead>
-        <tbody>
-          <tr><td>Sensing</td><td><code>src/imu_acquisition.cpp</code></td><td>Interrupt, acquisition thread, ring buffer, sensor health and recovery</td></tr>
-          <tr><td>Sensing</td><td><code>src/lsm6.cpp</code></td><td>Sensor driver (register setup and burst reads over I2C)</td></tr>
-          <tr><td>Detection</td><td><code>src/motion_detector.cpp</code></td><td>Score and state machine</td></tr>
-          <tr><td>Alerts</td><td><code>src/Alerts.cpp</code></td><td>LED and Bluetooth messages</td></tr>
-          <tr><td>Alerts</td><td><code>web/index.html</code></td><td>Web Bluetooth dashboard</td></tr>
-          <tr><td>Whole system</td><td><code>src/main_xiao.cpp</code></td><td>Start-up and the main loop that connects the three parts</td></tr>
-          <tr><td>Whole system</td><td><code>src/board_xiao.cpp</code></td><td>Board pins, sensor power, watchdog and USB console</td></tr>
-          <tr><td>Tests</td><td><code>host_tests/</code>, <code>tests_independent/</code></td><td>Tests that run on a laptop</td></tr>
-        </tbody>
-      </table>
-    </div>
-  </section>
 </div>
 
 <!-- ============================== DESIGN DECISIONS ============================== -->
