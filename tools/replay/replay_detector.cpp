@@ -255,12 +255,12 @@ int main(int argc, char **argv)
         std::fprintf(f, "t_ms,label,state,score,valid,ok,hz,acc_rms,gyro_rms,acc_rms_1s,gyro_rms_1s,"
                         "acc_p2p,gyro_p2p,acc_var_x,acc_var_y,acc_var_z,rhythm,f_dom,jerk_rms,jerk_peak,"
                         "axis_share,axis_x,axis_y,axis_z,coupling,grav_x,grav_y,grav_z,acc_mag_mean,"
-                        "still,clipped\n");
+                        "still,clipped,rhythm_mag,f_mag,onsets,onset_rate,onset_regularity,onset_slope\n");
         for (const auto &u : updates) {
             const Label *l = label_at(labels, u.now, false);
             const auto &x = u.f;
             std::fprintf(f, "%u,%s,%s,%u,%d,%d,%.3f,%.5f,%.3f,%.5f,%.3f,%.5f,%.3f,%.6f,%.6f,%.6f,%.4f,%.4f,"
-                            "%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%u\n",
+                            "%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%u,%.4f,%.4f,%u,%.4f,%.4f,%.4f\n",
                          u.now, l ? l->name.c_str() : "", synapsense::stateName(u.r.state), u.r.score,
                          u.r.valid ? 1 : 0, x.ok ? 1 : 0, static_cast<double>(x.hz),
                          static_cast<double>(x.acc_rms), static_cast<double>(x.gyro_rms),
@@ -274,7 +274,9 @@ int main(int argc, char **argv)
                          static_cast<double>(x.axis_dir[2]), static_cast<double>(x.acc_gyro_coupling),
                          static_cast<double>(x.gravity[0]), static_cast<double>(x.gravity[1]),
                          static_cast<double>(x.gravity[2]), static_cast<double>(x.acc_mag_mean),
-                         x.still ? 1 : 0, x.clipped);
+                         x.still ? 1 : 0, x.clipped, static_cast<double>(x.rhythm_mag),
+                         static_cast<double>(x.f_mag), x.onsets, static_cast<double>(x.onset_rate),
+                         static_cast<double>(x.onset_regularity), static_cast<double>(x.onset_slope));
         }
         std::fclose(f);
     }

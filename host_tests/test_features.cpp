@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <array>
 #include <random>
 #include <vector>
 
@@ -186,6 +187,98 @@ static void test_too_short()
     CHECK(!compute_features(s.data(), 208, nullptr, &r));
 }
 
+// Pulses ("jerks") at the given times (s), each along its own unit direction.
+static std::vector<ImuSample> pulses(const std::vector<double> &times, const std::vector<std::array<double, 3>> &dirs,
+                                     double peak_g)
+{
+    return make(208, [&](double t, double *a) {
+        a[0] = a[1] = 0; a[2] = 1;
+        for (size_t k = 0; k < times.size(); k++) {
+            const double x = (t - times[k]) / 0.12;
+            if (x >= 0 && x < 1) {
+                const double p = peak_g * sin(2 * PI * x) * exp(-2 * x);
+                for (size_t j = 0; j < 3; j++) a[j] += p * dirs[k][j];
+            }
+        }
+    }, no_gyro);
+}
+static std::array<double, 3> random_dir(std::mt19937 &rng)
+{
+    std::normal_distribution<double> n01(0, 1);
+    double v[3] = {n01(rng), n01(rng), n01(rng)};
+    const double n = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    return {v[0] / n, v[1] / n, v[2] / n};
+}
+
+static void test_direction_independent_rhythm()
+{
+    printf("jerks in random directions: magnitude rhythm and jerk timing find them\n");
+    std::mt19937 rng(11);
+    std::vector<double> t;
+    std::vector<std::array<double, 3>> d;
+    for (double x = 0.05; x < 4.0; x += 1.0 / 3.0) { t.push_back(x); d.push_back(random_dir(rng)); }
+    auto s = pulses(t, d, 3.0);
+    WindowFeatures r;
+    CHECK(compute_features(s.data(), 208, nullptr, &r));
+    CHECK(r.rhythm_mag > 0.5);
+    NEAR(r.f_mag, 3.0, 0.3);
+    NEAR(r.onset_rate, 3.0, 0.2);
+    CHECK(r.onset_regularity > 0.8);
+    NEAR(r.onset_slope, 0.0, 0.03);
+    CHECK(r.onsets >= 10 && r.onsets <= 13);
+    // the same jerks along ONE axis: the axis-summed rhythm sees them too (sanity)
+    std::vector<std::array<double, 3>> same(t.size(), {1.0, 0.0, 0.0});
+    auto s1 = pulses(t, same, 3.0);
+    WindowFeatures r1;
+    compute_features(s1.data(), 208, nullptr, &r1);
+    CHECK(r1.rhythm > 0.5);
+    CHECK(r.rhythm < r1.rhythm);   // random directions weaken the axis-summed rhythm
+}
+
+static void test_slowing_jerks_stay_regular()
+{
+    printf("jerks slowing down: still regular, slope shows the slowing\n");
+    std::mt19937 rng(5);
+    std::vector<double> t;
+    std::vector<std::array<double, 3>> d;
+    // gaps grow from 0.15 s by 0.02 s per jerk (about 6.7 Hz slowing to 2.6 Hz in 4 s): the
+    // raw gaps spread a lot (regularity ~0.74 without removing the trend), around the trend
+    // they are almost exact
+    double x = 0.05, gap = 0.15;
+    while (x < 4.0) { t.push_back(x); d.push_back(random_dir(rng)); x += gap; gap += 0.02; }
+    auto s = pulses(t, d, 3.0);
+    WindowFeatures r;
+    compute_features(s.data(), 208, nullptr, &r);
+    CHECK(r.onset_regularity > 0.85);
+    NEAR(r.onset_slope, 0.02 / 0.27, 0.03);
+    // and speeding up gives a negative slope
+    std::vector<double> t2;
+    x = 0.05; gap = 0.40;
+    while (x < 4.0 && gap > 0.1) { t2.push_back(x); x += gap; gap -= 0.012; }
+    auto s2 = pulses(t2, std::vector<std::array<double, 3>>(t2.size(), {1, 0, 0}), 3.0);
+    WindowFeatures r2;
+    compute_features(s2.data(), 208, nullptr, &r2);
+    CHECK(r2.onset_slope < -0.02);
+}
+
+static void test_irregular_jerks_not_regular()
+{
+    printf("jerks at random times: not regular\n");
+    std::mt19937 rng(3);
+    std::exponential_distribution<double> gapd(3.0);
+    std::vector<double> t;
+    std::vector<std::array<double, 3>> d;
+    double x = 0.05;
+    while (x < 4.0) { t.push_back(x); d.push_back(random_dir(rng)); x += 0.13 + gapd(rng); }
+    auto s = pulses(t, d, 3.0);
+    WindowFeatures r;
+    compute_features(s.data(), 208, nullptr, &r);
+    CHECK(r.onset_regularity < 0.6);
+    auto rest = make(208, [](double, double *a) { a[0] = 0; a[1] = 0; a[2] = 1; }, no_gyro);
+    compute_features(rest.data(), 208, nullptr, &r);
+    CHECK(r.onsets == 0 && r.rhythm_mag == 0 && r.onset_rate == 0);
+}
+
 int main()
 {
     test_sine_frequency_energy_axis();
@@ -196,6 +289,9 @@ int main()
     test_clipping_counted_without_breaking_means();
     test_gyro_bias();
     test_too_short();
+    test_direction_independent_rhythm();
+    test_slowing_jerks_stay_regular();
+    test_irregular_jerks_not_regular();
     printf("\nfeatures: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

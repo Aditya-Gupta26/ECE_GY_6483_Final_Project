@@ -3,6 +3,8 @@
 
 #include <math.h>
 
+#include <algorithm>
+
 #include "imu_config.h"
 
 namespace synapsense {
@@ -17,6 +19,88 @@ inline bool at_rail(int16_t v) { return v == 32767 || v == -32768; }
 // smoothed over about 0.25 s. Static: one window at a time, never on the stack.
 constexpr unsigned kMaxN = imu::kRingLen;
 float g_env_a[kMaxN], g_env_g[kMaxN];
+
+float g_tmp[kMaxN];
+
+// Direction-independent rhythm from the magnitude series g_env_a[0..n): autocorrelation
+// peak at lags for 0.75..6 Hz, and the jerk-timing measures. Fills the fields of f.
+void magnitude_rhythm(unsigned n, float hz, WindowFeatures *f)
+{
+    float m = 0;
+    for (unsigned i = 0; i < n; i++) m += g_env_a[i];
+    m /= static_cast<float>(n);
+    float e0 = 0;
+    for (unsigned i = 0; i < n; i++) e0 += (g_env_a[i] - m) * (g_env_a[i] - m);
+    if (e0 > 1e-9f) {
+        auto r = [&](unsigned lag) {
+            float c = 0;
+            for (unsigned i = lag; i < n; i++) c += (g_env_a[i] - m) * (g_env_a[i - lag] - m);
+            return c / e0;
+        };
+        const unsigned low = static_cast<unsigned>(hz / 6.0f + 0.5f);
+        unsigned high = static_cast<unsigned>(hz / 0.75f);
+        if (high > n / 2) high = n / 2;
+        if (low >= 2 && high > low) {
+            float prev = r(low - 1), cur = r(low);
+            for (unsigned lag = low; lag <= high; lag++) {
+                const float next = r(lag + 1);
+                if (cur >= prev && cur >= next && cur > f->rhythm_mag) {
+                    f->rhythm_mag = cur;
+                    const float den = prev - 2 * cur + next;
+                    float delta = den < -1e-9f ? 0.5f * (prev - next) / den : 0.0f;
+                    delta = delta > 0.5f ? 0.5f : (delta < -0.5f ? -0.5f : delta);
+                    f->f_mag = hz / (static_cast<float>(lag) + delta);
+                }
+                prev = cur;
+                cur = next;
+            }
+        }
+    }
+    // jerk timing
+    for (unsigned i = 0; i < n; i++) g_tmp[i] = g_env_a[i];
+    const unsigned k95 = (n * 95) / 100;
+    std::nth_element(g_tmp, g_tmp + k95, g_tmp + n);
+    float th = 0.4f * g_tmp[k95];
+    if (th < 0.05f) th = 0.05f;
+    const unsigned sep = static_cast<unsigned>(0.12f * hz + 0.5f);
+    float times[64];
+    float heights[64];
+    unsigned count = 0;
+    for (unsigned i = 1; i + 1 < n; i++) {
+        const float v = g_env_a[i];
+        if (v <= th || v <= g_env_a[i - 1] || v < g_env_a[i + 1]) continue;
+        const float t = static_cast<float>(i) / hz;
+        if (count > 0 && (t - times[count - 1]) * hz < static_cast<float>(sep)) {
+            if (v > heights[count - 1]) { times[count - 1] = t; heights[count - 1] = v; }   // keep the larger
+            continue;
+        }
+        if (count < 64) { times[count] = t; heights[count] = v; count++; }
+    }
+    f->onsets = count;
+    if (count >= 4) {
+        const unsigned ng = count - 1;
+        float sx = 0, sy = 0, sxx = 0, sxy = 0;
+        for (unsigned k = 0; k < ng; k++) {
+            const float x = static_cast<float>(k), y = times[k + 1] - times[k];
+            sx += x; sy += y; sxx += x * x; sxy += x * y;
+        }
+        const float N = static_cast<float>(ng);
+        const float mean = sy / N;
+        const float den = N * sxx - sx * sx;
+        const float b = den > 1e-9f ? (N * sxy - sx * sy) / den : 0.0f;
+        const float a = (sy - b * sx) / N;
+        float res = 0;
+        for (unsigned k = 0; k < ng; k++) {
+            const float y = times[k + 1] - times[k], fit = a + b * static_cast<float>(k);
+            res += (y - fit) * (y - fit);
+        }
+        const float spread = sqrtf(res / N);
+        f->onset_rate = mean > 1e-6f ? 1.0f / mean : 0.0f;
+        float reg = mean > 1e-6f ? 1.0f - spread / mean : 0.0f;
+        f->onset_regularity = reg < 0 ? 0 : (reg > 1 ? 1 : reg);
+        f->onset_slope = mean > 1e-6f ? b / mean : 0.0f;
+    }
+}
 
 // Pearson correlation of the two series after a trailing moving average of w samples.
 float envelope_correlation(unsigned n, unsigned w)
@@ -172,6 +256,9 @@ bool compute_features(const ImuSample *s, unsigned n, const GyroBias *bias, Wind
         const unsigned w = hz_round / 4 > 0 ? hz_round / 4 : 1;
         f.acc_gyro_coupling = envelope_correlation(n, w);
     }
+
+    // direction-independent rhythm and jerk timing (uses g_env_a, filled above)
+    magnitude_rhythm(n, f.hz, &f);
 
     // axis relationships: principal axis of the acceleration covariance (power iteration)
     C[1][0] = C[0][1]; C[2][0] = C[0][2]; C[2][1] = C[1][2];

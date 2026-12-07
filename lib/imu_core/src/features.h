@@ -40,6 +40,18 @@ struct WindowFeatures {
     // the three axes (independent of how the watch is rotated), lags 1/6..2/3 s (1.5-6 Hz).
     float rhythm = 0;              // highest normalised autocorrelation PEAK in that range, 0..1
     float f_dom = 0;               // Hz of that peak, refined by parabolic interpolation; 0 if none
+    // Direction-independent rhythm (Level 2, docs/EVALUATION.md): the same questions asked of
+    // the acceleration MAGNITUDE around the window mean, which does not care which way each
+    // jerk points, over a wider range of 0.75-6 Hz (the slow end of a clonic phase).
+    float rhythm_mag = 0;          // highest autocorrelation peak of the magnitude, 0..1
+    float f_mag = 0;               // Hz of that peak (interpolated); 0 if none
+    // Jerk timing: peaks of the magnitude (at least 40% of its 95th percentile and 0.05 g,
+    // at least 0.12 s apart), their gaps, and how regular the gaps are after a straight-line
+    // trend is removed (so steady slowing still counts as regular).
+    unsigned onsets = 0;           // peaks found
+    float onset_rate = 0;          // Hz: 1 / mean gap (needs 4 or more peaks)
+    float onset_regularity = 0;    // 1 - spread of the gaps around the trend / mean gap, 0..1
+    float onset_slope = 0;         // trend of the gaps, relative change per gap (+: slowing)
     // Jerk: the derivative of the acceleration (g/s)
     float jerk_rms = 0;
     float jerk_peak = 0;
