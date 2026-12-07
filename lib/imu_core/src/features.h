@@ -1,0 +1,62 @@
+// features.h - motion features of one detector window (docs/ROADMAP.md L2-1, L2-2).
+//
+// The project description (section 4.2-4.3) asks to "remove sensor bias, apply suitable
+// filtering, calculate acceleration magnitude and angular-rate magnitude" and to compute
+// "signal energy, peak-to-peak amplitude, variance, dominant frequency, periodicity, jerk,
+// axis relationships, and duration". This file computes all of them, except duration
+// (which needs the history of windows, see the episode tracker), from one window of raw
+// samples. The same code runs in the firmware, in the host tests, in the replay tool and
+// in the ablation / ML tools, so what is trained and measured is what the board computes.
+//
+// Pure C++14 with float maths (the nRF52840 has a hardware FPU), no Mbed, no heap.
+#pragma once
+#include <stdint.h>
+#include "imu_sample.h"
+
+namespace synapsense {
+
+// Gyroscope bias, learned while the wrist is still (L2-1): a slow running mean of each
+// gyroscope axis, updated only in still stretches, limited to 0.5 dps per minute of change.
+struct GyroBias {
+    float dps[3] = {0, 0, 0};
+    bool known = false;
+    // Feed one window; updates the bias if the window is still. Returns true if updated.
+    bool update(const ImuSample *s, unsigned n);
+};
+
+struct WindowFeatures {
+    bool ok = false;               // false: too few samples or a broken window
+    float hz = 0;                  // sample rate measured from the timestamps
+    // Energy (around the window's mean, which removes gravity and the gyro offset)
+    float acc_rms = 0;             // g, all three axes
+    float gyro_rms = 0;            // deg/s
+    float acc_rms_1s = 0;          // the newest second
+    float gyro_rms_1s = 0;
+    // Peak-to-peak: the largest (max - min) over the three axes
+    float acc_p2p = 0;             // g
+    float gyro_p2p = 0;            // deg/s
+    float acc_var[3] = {0, 0, 0};  // g^2 per axis
+    // Periodicity and dominant frequency, from the acceleration autocorrelation summed over
+    // the three axes (independent of how the watch is rotated), lags 1/6..2/3 s (1.5-6 Hz).
+    float rhythm = 0;              // highest normalised autocorrelation PEAK in that range, 0..1
+    float f_dom = 0;               // Hz of that peak, refined by parabolic interpolation; 0 if none
+    // Jerk: the derivative of the acceleration (g/s)
+    float jerk_rms = 0;
+    float jerk_peak = 0;
+    // Axis relationships
+    float axis_share = 0;          // largest eigenvalue / trace of the acceleration covariance
+    float axis_dir[3] = {0, 0, 0}; // its unit eigenvector, sign chosen so the largest entry > 0
+    float acc_gyro_coupling = 0;   // correlation of the acc and gyro envelopes (0.25 s), -1..1
+    // Orientation and stillness (bias-corrected gyro)
+    float gravity[3] = {0, 0, 0};  // unit vector: mean acceleration of the newest second
+    float acc_mag_mean = 0;        // mean |acc| of the newest second (g); about 1 at rest
+    bool still = false;            // newest second: | |a| - 1 | < 0.05 g and |gyro| < 8 dps
+    unsigned clipped = 0;          // samples at the +/-32767 rails
+};
+
+// Computes the features of the n samples in s (oldest first). bias may be null. Returns
+// out->ok. Needs at least 2 seconds of samples for the rhythm range to fit.
+bool compute_features(const ImuSample *s, unsigned n, const GyroBias *bias, WindowFeatures *out);
+// (n may be at most imu::kRingLen, the 10 s ring. Not re-entrant: one caller at a time.)
+
+}  // namespace synapsense

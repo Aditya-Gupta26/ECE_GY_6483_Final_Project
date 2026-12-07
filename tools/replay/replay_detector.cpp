@@ -11,6 +11,11 @@
 //
 //   replay_detector REC.csv [--labels REC.labels.csv] [--per-second OUT.csv]
 //                   [--loop-ms 10] [--times-from-board] [--compare-board] [--quiet]
+//                   [--features OUT.csv]
+//
+// --features writes, for every detector run, the run time, the detector's state and score,
+// the label at that time, and every feature of lib/imu_core/src/features.h computed on the
+// same window (the dataset for the ablations and the ML experiments).
 //
 // Output: one JSON summary line on stdout (see print_summary) and, with --compare-board,
 // how closely the replay matches the detector's own output stored in the recording.
@@ -22,6 +27,7 @@
 // otherwise from the seizure label's start. A label whose name starts with "check" (for
 // example the team's hand-shake tests) is neither: alerts inside it are counted as
 // check_alerts, not as detections or false alarms, and its time is not negative time.
+#include "features.h"
 #include "imu_config.h"
 #include "motion_detector.h"
 
@@ -53,6 +59,7 @@ struct BoardLine {          // a {"newEvent":..} line the firmware printed
 struct Update {             // one replayed detector run
     uint32_t now;
     synapsense::Result r;
+    synapsense::WindowFeatures f;
 };
 
 bool starts_with_digit(const char *s) { return *s >= '0' && *s <= '9'; }
@@ -157,13 +164,19 @@ std::vector<Update> replay(const std::vector<ImuSample> &s, unsigned loop_ms, co
 {
     std::vector<Update> out;
     synapsense::Detector detector;
+    synapsense::GyroBias bias;
     if (s.empty()) return out;
     size_t visible = 0;   // samples with t_ms <= now
     auto run = [&](uint32_t now) {
         while (visible < s.size() && static_cast<int32_t>(s[visible].t_ms - now) <= 0) visible++;
         const unsigned count = static_cast<unsigned>(visible < imu::kWindowLen ? visible : imu::kWindowLen);
         const ImuSample *window = count ? &s[visible - count] : nullptr;
-        out.push_back({now, detector.update(window, count, now)});
+        synapsense::WindowFeatures f;
+        if (count == imu::kWindowLen) {
+            bias.update(window, count);
+            synapsense::compute_features(window, count, &bias, &f);
+        }
+        out.push_back({now, detector.update(window, count, now), f});
     };
     if (times) {
         for (uint32_t t : *times) run(t);
@@ -191,12 +204,13 @@ void json_escape_print(const std::string &s)
 
 int main(int argc, char **argv)
 {
-    const char *rec = nullptr, *labels_path = nullptr, *per_second = nullptr;
+    const char *rec = nullptr, *labels_path = nullptr, *per_second = nullptr, *features_path = nullptr;
     unsigned loop_ms = 10;
     bool from_board = false, compare = false, quiet = false;
     for (int i = 1; i < argc; i++) {
         if (!std::strcmp(argv[i], "--labels") && i + 1 < argc) labels_path = argv[++i];
         else if (!std::strcmp(argv[i], "--per-second") && i + 1 < argc) per_second = argv[++i];
+        else if (!std::strcmp(argv[i], "--features") && i + 1 < argc) features_path = argv[++i];
         else if (!std::strcmp(argv[i], "--loop-ms") && i + 1 < argc) loop_ms = static_cast<unsigned>(std::atoi(argv[++i]));
         else if (!std::strcmp(argv[i], "--times-from-board")) from_board = true;
         else if (!std::strcmp(argv[i], "--compare-board")) compare = true;
@@ -230,6 +244,36 @@ int main(int argc, char **argv)
             const Label *l = label_at(labels, u.now, false);
             std::fprintf(f, "%u,%s,%u,%d,%d,%s\n", u.now, synapsense::stateName(u.r.state), u.r.score,
                          u.r.valid ? 1 : 0, u.r.newEvent ? 1 : 0, l ? l->name.c_str() : "");
+        }
+        std::fclose(f);
+    }
+
+    if (features_path) {
+        FILE *f = std::fopen(features_path, "w");
+        if (!f) { std::fprintf(stderr, "cannot write %s\n", features_path); return 2; }
+        std::fprintf(f, "t_ms,label,state,score,valid,ok,hz,acc_rms,gyro_rms,acc_rms_1s,gyro_rms_1s,"
+                        "acc_p2p,gyro_p2p,acc_var_x,acc_var_y,acc_var_z,rhythm,f_dom,jerk_rms,jerk_peak,"
+                        "axis_share,axis_x,axis_y,axis_z,coupling,grav_x,grav_y,grav_z,acc_mag_mean,"
+                        "still,clipped\n");
+        for (const auto &u : updates) {
+            const Label *l = label_at(labels, u.now, false);
+            const auto &x = u.f;
+            std::fprintf(f, "%u,%s,%s,%u,%d,%d,%.3f,%.5f,%.3f,%.5f,%.3f,%.5f,%.3f,%.6f,%.6f,%.6f,%.4f,%.4f,"
+                            "%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%u\n",
+                         u.now, l ? l->name.c_str() : "", synapsense::stateName(u.r.state), u.r.score,
+                         u.r.valid ? 1 : 0, x.ok ? 1 : 0, static_cast<double>(x.hz),
+                         static_cast<double>(x.acc_rms), static_cast<double>(x.gyro_rms),
+                         static_cast<double>(x.acc_rms_1s), static_cast<double>(x.gyro_rms_1s),
+                         static_cast<double>(x.acc_p2p), static_cast<double>(x.gyro_p2p),
+                         static_cast<double>(x.acc_var[0]), static_cast<double>(x.acc_var[1]),
+                         static_cast<double>(x.acc_var[2]), static_cast<double>(x.rhythm),
+                         static_cast<double>(x.f_dom), static_cast<double>(x.jerk_rms),
+                         static_cast<double>(x.jerk_peak), static_cast<double>(x.axis_share),
+                         static_cast<double>(x.axis_dir[0]), static_cast<double>(x.axis_dir[1]),
+                         static_cast<double>(x.axis_dir[2]), static_cast<double>(x.acc_gyro_coupling),
+                         static_cast<double>(x.gravity[0]), static_cast<double>(x.gravity[1]),
+                         static_cast<double>(x.gravity[2]), static_cast<double>(x.acc_mag_mean),
+                         x.still ? 1 : 0, x.clipped);
         }
         std::fclose(f);
     }
