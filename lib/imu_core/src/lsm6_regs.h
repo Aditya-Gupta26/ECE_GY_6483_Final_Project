@@ -50,16 +50,18 @@
 // ---- Built-in functions and filters (docs/SENSOR_NATIVE.md) -----------------------
 // What the chip does natively we use, instead of coding it again: the gyroscope's own
 // high-pass filter (removes the zero-rate offset), free-fall, wake-up (used for impacts),
-// 6D orientation, tilt and the pedometer. Their status registers sit next to STATUS_REG,
-// so one 4-byte read (WAKE_UP_SRC..STATUS_REG) per sample replaces the 1-byte STATUS_REG
-// read: no extra I2C transaction. INT1 stays data-ready only.
+// 6D orientation, tilt and the pedometer. The free-fall, wake-up and 6D flags sit next to
+// STATUS_REG, so one 4-byte read (WAKE_UP_SRC..STATUS_REG) per sample replaces the 1-byte
+// STATUS_REG read; the tilt flag (FUNC_SRC1) is one more 1-byte read. The flags are not
+// latched (nothing is routed to a pin): each is up while its event lasts, and the firmware
+// counts its rising edges. INT1 stays data-ready only.
 #define LSM6_CTRL7_G          0x16  // gyroscope high-pass filter
 #define LSM6_CTRL10_C         0x19  // embedded functions: pedometer, tilt
-#define LSM6_WAKE_UP_SRC      0x1B  // free-fall / wake-up flags (latched, cleared by the read)
+#define LSM6_WAKE_UP_SRC      0x1B  // free-fall / wake-up flags (up while the event lasts)
 #define LSM6_D6D_SRC          0x1D  // 6D orientation
 #define LSM6_SRC_BURST_LEN    4     // WAKE_UP_SRC, TAP_SRC, D6D_SRC, STATUS_REG
 #define LSM6_STEP_COUNTER_L   0x4B  // 16-bit step count, low byte first
-#define LSM6_FUNC_SRC1        0x53  // step / tilt flags (read once a second)
+#define LSM6_FUNC_SRC1        0x53  // step / tilt flags (read with every sample: tilt is a 1/26 s pulse)
 #define LSM6_TAP_CFG          0x58  // enables the basic interrupts (6D, free-fall, wake-up)
 #define LSM6_TAP_THS_6D       0x59  // 6D threshold
 #define LSM6_WAKE_UP_THS      0x5B  // wake-up threshold
@@ -72,7 +74,7 @@
 #define LSM6_CTRL10_C_FUNC_EN       (1u << 2)  // embedded functions on
 #define LSM6_CTRL10_C_TILT_EN       (1u << 3)
 #define LSM6_CTRL10_C_PEDO_EN       (1u << 4)
-#define LSM6_TAP_CFG_LIR            (1u << 0)  // latch the function flags until read
+#define LSM6_TAP_CFG_LIR            (1u << 0)  // latch flags until read; only for events routed to a pin (unused)
 #define LSM6_TAP_CFG_INTERRUPTS_EN  (1u << 7)  // 6D, free-fall, wake-up, tap on
 #define LSM6_SIXD_THS_SHIFT         5          // TAP_THS_6D: 2-bit threshold field
 #define LSM6_SIXD_THS_60DEG         2

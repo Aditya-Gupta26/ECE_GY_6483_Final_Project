@@ -96,34 +96,46 @@ static void bump(uint32_t *counter)
     s_lock.unlock();
 }
 
-// The built-in functions' flags from the 4-byte status read (docs/SENSOR_NATIVE.md).
-static void count_builtin_events(uint8_t wake_up_src, uint8_t d6d_src)
+// The built-in functions' flags (docs/SENSOR_NATIVE.md). They are NOT latched: ST's latch
+// (TAP_CFG LIR) works only for events routed to an interrupt pin (AN5130 sections 5 and 6.3),
+// and INT1 carries data-ready alone. So a flag is up for as long as its condition lasts:
+// free-fall for the whole fall, wake-up while the jolt is over the threshold, 6D for one
+// sample, tilt for 1/26 s. They are read at every sample (19 ms), faster than the shortest
+// of them, and one event is counted when a flag that was down at the previous read is up.
+enum : uint8_t { kFlagFreeFall = 1u << 0, kFlagImpact = 1u << 1, kFlagOrient = 1u << 2, kFlagTilt = 1u << 3 };
+
+// Returns the flags now up, to pass back as `before` at the next read.
+static uint8_t count_builtin_events(uint8_t wake_up_src, uint8_t d6d_src, uint8_t func_src1, uint8_t before)
 {
-    if (!(wake_up_src & (LSM6_WAKE_UP_SRC_FF_IA | LSM6_WAKE_UP_SRC_WU_IA)) && !(d6d_src & LSM6_D6D_SRC_D6D_IA))
-        return;
-    s_lock.lock();
-    if (wake_up_src & LSM6_WAKE_UP_SRC_FF_IA) s_status.free_falls++;
-    if (wake_up_src & LSM6_WAKE_UP_SRC_WU_IA) s_status.impacts++;
-    if (d6d_src & LSM6_D6D_SRC_D6D_IA) {
-        s_status.orientation_changes++;
-        s_status.orientation = static_cast<uint8_t>(d6d_src & LSM6_D6D_SRC_ORIENT_MASK);
+    uint8_t up = 0;
+    if (wake_up_src & LSM6_WAKE_UP_SRC_FF_IA) up |= kFlagFreeFall;
+    if (wake_up_src & LSM6_WAKE_UP_SRC_WU_IA) up |= kFlagImpact;
+    if (d6d_src & LSM6_D6D_SRC_D6D_IA) up |= kFlagOrient;
+    if (func_src1 & LSM6_FUNC_SRC1_TILT_IA) up |= kFlagTilt;
+    const uint8_t rose = static_cast<uint8_t>(up & ~before);
+    if (rose != 0) {
+        s_lock.lock();
+        if (rose & kFlagFreeFall) s_status.free_falls++;
+        if (rose & kFlagImpact) s_status.impacts++;
+        if (rose & kFlagOrient) {
+            s_status.orientation_changes++;
+            s_status.orientation = static_cast<uint8_t>(d6d_src & LSM6_D6D_SRC_ORIENT_MASK);
+        }
+        if (rose & kFlagTilt) s_status.tilts++;
+        s_lock.unlock();
     }
-    s_lock.unlock();
+    return up;
 }
 
-// Once a second: the pedometer's count and the tilt flag (2 short reads; a failure here
-// is counted but never touches the sample path).
-static void read_pedometer_and_tilt(void)
+// Once a second: the pedometer's count (one short read; a failure here is counted but
+// never touches the sample path).
+static void read_pedometer(void)
 {
-    uint8_t func = 0, steps[2] = {0, 0};
-    const bool ok = lsm6_read_reg(LSM6_FUNC_SRC1, &func) && lsm6_read_burst(LSM6_STEP_COUNTER_L, steps, 2);
+    uint8_t steps[2] = {0, 0};
+    const bool ok = lsm6_read_burst(LSM6_STEP_COUNTER_L, steps, 2);
     s_lock.lock();
-    if (!ok) {
-        s_status.i2c_errors++;
-    } else {
-        if (func & LSM6_FUNC_SRC1_TILT_IA) s_status.tilts++;
-        s_status.steps = static_cast<uint32_t>(steps[0] | (steps[1] << 8));
-    }
+    if (!ok) s_status.i2c_errors++;
+    else s_status.steps = static_cast<uint32_t>(steps[0] | (steps[1] << 8));
     s_lock.unlock();
 }
 
@@ -154,6 +166,7 @@ static void acquisition_task(void)
     uint32_t next_attempt = sensor_ok ? 0u : now_ms() + backoff_after(1);
     bool     sensor_worked = false;
     uint32_t polled_in_a_row = 0;   // samples stored by the fallback since the last interrupt
+    uint8_t  flags_up = 0;          // the built-in functions' flags at the previous read
 
     while (true) {
         // Sleep until the ISR releases the semaphore, but at most ~1.2 sample periods:
@@ -167,13 +180,18 @@ static void acquisition_task(void)
         if (sensor_ok) {
             uint8_t st = 0;
             uint8_t raw[LSM6_BURST_LEN];
-            // One 4-byte read: the built-in functions' flags (latched, cleared by this read)
-            // and STATUS_REG, which used to be read alone (docs/SENSOR_NATIVE.md).
+            // One 4-byte read: the built-in functions' flags and STATUS_REG, which used to be
+            // read alone; then the tilt flag, which sits elsewhere (docs/SENSOR_NATIVE.md).
             uint8_t src[LSM6_SRC_BURST_LEN];
             const bool src_ok = lsm6_read_burst(LSM6_WAKE_UP_SRC, src, LSM6_SRC_BURST_LEN);
             if (src_ok) {
                 st = src[LSM6_SRC_BURST_LEN - 1];
-                count_builtin_events(src[0], src[2]);
+                uint8_t func = 0;
+                if (!lsm6_read_reg(LSM6_FUNC_SRC1, &func)) {
+                    bump(&s_status.i2c_errors);   // counted; never touches the sample path
+                    func = (flags_up & kFlagTilt) ? LSM6_FUNC_SRC1_TILT_IA : 0;   // as before: no false edge
+                }
+                flags_up = count_builtin_events(src[0], src[2], func, flags_up);
             }
             if (!src_ok) {
                 consecutive_i2c_errors++;
@@ -206,7 +224,7 @@ static void acquisition_task(void)
                 s_status.last_sample_ms = t;
                 const bool once_a_second = (s_status.samples_total % imu::kOdrHz) == 0;
                 s_lock.unlock();
-                if (once_a_second) read_pedometer_and_tilt();
+                if (once_a_second) read_pedometer();
 
                 have_last = true;
                 last_t = t;

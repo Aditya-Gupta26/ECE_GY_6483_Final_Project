@@ -4,3 +4,5 @@ data/recordings/2026-12-05_selftest_hil_1.csv,data/recordings/2026-12-05_selftes
 data/recordings/2026-12-05_integrated_final_rest_desk.csv,data/recordings/2026-12-05_integrated_final_rest_desk.labels.csv,negative,"see data/recordings/NOTES.md"
 data/recordings/2026-12-06_fixed_soak_ble_desk.csv,data/recordings/2026-12-06_fixed_soak_ble_desk.labels.csv,negative,"see data/recordings/NOTES.md"
 data/recordings/2026-12-06_phone_shake_tests.csv,data/recordings/2026-12-06_phone_shake_tests.labels.csv,check,"see data/recordings/NOTES.md"
+data/recordings/2026-12-08_wrist_native_functions_1.csv,data/recordings/2026-12-08_wrist_native_functions_1.labels.csv,negative,"see data/recordings/NOTES.md"
+data/recordings/2026-12-08_wrist_native_functions_2.csv,data/recordings/2026-12-08_wrist_native_functions_2.labels.csv,negative,"see data/recordings/NOTES.md"

@@ -337,20 +337,25 @@ static long runtime_read_failures()
 
 // ================================================================ scenarios
 // The IMU's built-in functions (docs/SENSOR_NATIVE.md): the firmware turns them on and counts
-// their latched flags from the 4-byte status read; the step count and tilt once a second.
+// their flags, which are NOT latched (nothing is routed to a pin; ST AN5130 sections 5, 6.3):
+// each is up for as long as its event lasts, and one event must count once.
 static void sc_builtin()
 {
     SECTION("built-in functions: free-fall, impact, orientation, tilt, steps counted once each");
     setup(12 * S);
-    W->script.at(3 * S + 500, [] { W->sensor.regs[0x1B] |= 0x20; });                 // free-fall
-    W->script.at(4 * S + 500, [] { W->sensor.regs[0x1B] |= 0x08; });                 // wake-up (impact)
-    W->script.at(5 * S + 500, [] { W->sensor.regs[0x1B] |= 0x08; });                 // a second impact
-    W->script.at(6 * S + 500, [] { W->sensor.regs[0x1D] = 0x40 | 0x02; });           // 6D change to XH
-    W->script.at(7 * S + 500, [] { W->sensor.regs[0x53] |= 0x20; });                 // tilt
+    const uint64_t sample = 1000000 / 52, tilt_pulse = 1000000 / 26;
+    W->script.at(3 * S + 500, [] { W->sensor.raise_flag(0x1B, 0x20, 200000); });   // a 20 cm drop: up ~0.2 s, ~10 samples
+    W->script.at(4 * S + 500, [=] { W->sensor.raise_flag(0x1B, 0x08, 2 * sample); });   // impact: 2 samples over the threshold
+    W->script.at(5 * S + 500, [=] { W->sensor.raise_flag(0x1B, 0x08, 2 * sample); });   // a second impact
+    W->script.at(6 * S + 500, [=] { W->sensor.regs[0x1D] = 0x02; W->sensor.raise_flag(0x1D, 0x40, sample); });   // 6D to XH, one sample
+    W->script.at(7 * S + 500, [=] { W->sensor.raise_flag(0x53, 0x20, tilt_pulse); });   // tilt: 1/26 s, between two once-a-second reads
+    W->script.at(9 * S + 300000, [=] { W->sensor.raise_flag(0x53, 0x20, tilt_pulse); });   // a second tilt
     W->script.at(8 * S + 500, [] { W->sensor.regs[0x4B] = 0x34; W->sensor.regs[0x4C] = 0x12; });   // 0x1234 steps
     CHECK(start());
     CHECK_EQ((int)W->sensor.regs[0x16], 0x40);   // gyro high-pass filter on, 16 mHz
-    CHECK_EQ((int)W->sensor.regs[0x58], 0x81);   // functions on, flags latched
+    CHECK_EQ((int)W->sensor.regs[0x58], 0x80);   // functions on; no latch (it needs a pin)
+    CHECK_EQ((int)W->sensor.regs[0x5E] | W->sensor.regs[0x5F], 0);   // nothing routed to a pin
+    CHECK_EQ((int)W->sensor.regs[0x5B], 6);      // wake-up: slope 1.5 g = a 3 g change between samples
     CHECK_EQ((int)W->sensor.regs[0x19], 0x1C);   // embedded functions: pedometer, tilt
     CHECK_EQ((int)W->sensor.regs[R::INT1_CTRL], 0x01);   // INT1 still data-ready only
     CHECK(sim::run_thread(0));
@@ -360,7 +365,7 @@ static void sc_builtin()
     CHECK_EQ(st.impacts, 2u);
     CHECK_EQ(st.orientation_changes, 1u);
     CHECK_EQ((int)st.orientation, 0x02);
-    CHECK_EQ(st.tilts, 1u);
+    CHECK_EQ(st.tilts, 2u);
     CHECK_EQ(st.steps, 0x1234u);
     CHECK_EQ(st.i2c_errors, 0u);
     // the samples themselves are untouched: every one delivered once, none missed

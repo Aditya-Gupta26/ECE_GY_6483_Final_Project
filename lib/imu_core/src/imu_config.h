@@ -94,13 +94,17 @@ constexpr uint32_t kRecoveryBackoffSteps = sizeof(kRecoveryBackoffMs) / sizeof(k
 constexpr uint32_t kResetAfterFailedRecoveries = 6;
 
 // ---- Built-in functions of the IMU (docs/SENSOR_NATIVE.md) --------------------------
-// Wake-up, used as an impact detector: a change of more than 3 g between samples.
-// WAKE_UP_THS counts in full scale / 64 = 16 g / 64 = 0.25 g at our +/-16 g.
+// Wake-up, used as an impact detector: a change of more than 3 g between two samples.
+// The chip compares its slope filter, (acc(t) - acc(t-1)) / 2, with WAKE_UP_THS (ST AN5130
+// section 3.7.1), and WAKE_UP_THS counts in full scale / 64 = 0.25 g at our +/-16 g:
+// a 3 g change is a 1.5 g slope, code 6. (Code 12 had meant a 6 g change; found on the
+// board on 2026-12-08.)
 constexpr uint32_t kAccFullScaleG = 16;
 static_assert(kFsXl == LSM6_FS_XL_16G, "kAccFullScaleG must match kFsXl");
 constexpr float kImpactG = 3.0f;
-constexpr uint8_t kWakeUpThsCode = static_cast<uint8_t>(kImpactG * 64.0f / static_cast<float>(kAccFullScaleG) + 0.5f);
-static_assert(kWakeUpThsCode == 12 && kWakeUpThsCode <= LSM6_WK_THS_MASK, "wake-up threshold code (3 g)");
+constexpr uint8_t kWakeUpThsCode =
+    static_cast<uint8_t>(kImpactG / 2.0f * 64.0f / static_cast<float>(kAccFullScaleG) + 0.5f);
+static_assert(kWakeUpThsCode == 6 && kWakeUpThsCode <= LSM6_WK_THS_MASK, "wake-up threshold code (3 g change)");
 // Free-fall: below 312 mg for at least 6 samples (115 ms at 52 Hz).
 constexpr uint8_t kFreeFallSamples = 6;
 constexpr uint8_t kFreeFallCode = static_cast<uint8_t>((kFreeFallSamples << LSM6_FF_DUR_SHIFT) | LSM6_FF_THS_312MG);

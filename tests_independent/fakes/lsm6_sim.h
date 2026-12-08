@@ -82,6 +82,12 @@ public:
     Lsm6Sim();
     void power_on_reset();
     uint64_t period_num() const;         // ODR in Hz (0 = off)
+    // A built-in function's event: sets `mask` in `reg` now. ST AN5130 (sections 5 and 6.3):
+    // with TAP_CFG LIR = 1 AND the event routed to an interrupt pin (MD1_CFG / MD2_CFG), the
+    // flag stays up until its register is read; otherwise "the latch feature does not take
+    // effect" and the flag is up for `duration_us` (the length of the fall or jolt, one
+    // sample for 6D, 1/26 s for tilt), whatever is read.
+    void raise_flag(uint8_t reg, uint8_t mask, uint64_t duration_us);
 
     // sim::I2cDevice
     int write(int addr8, const char *data, int len, bool repeated) override;
@@ -100,6 +106,10 @@ private:
     uint64_t next_tick_ = UINT64_MAX;
     uint8_t out_[12];
     bool have_sample_ = false;
+    struct Flag { uint8_t reg, mask; uint64_t until_us; };
+    std::vector<Flag> flags_;
+    bool flags_latched() const;
+    void expire_flags();
     void update_reset();
     void set_regs_default();
     void write_reg(uint8_t reg, uint8_t v);

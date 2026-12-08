@@ -43,12 +43,14 @@ board), the replay gives:
 
 What the replay doesn't know is exactly when the board ran each check, and that is enough to
 move one alert by 3 s. Since the Level 2 firmware every status line carries the run time
-(`"t"`), and `--times-from-board` replays those exact times. **On the board (2026-12-07):**
+(`"t"`), and `--times-from-board` replays those exact times. **On the board (2026-12-07 and -08):**
 
 | Recording | Board decisions compared | Same state | Same alert | Largest score difference |
 |---|---|---|---|---|
 | 150 s at rest (`xiao_integrated_rec`) | 149 | 100% | 100% | 0 |
 | The self-test (`xiao_hil`), replayed with `--hil` (the same injected motion) | 85 | 100% | 100% | 1 |
+| **On the wrist** (2026-12-08): palm turns, forearm raises, knocks, stepping on the spot, typing (`2026-12-08_wrist_native_functions_1`) | 149 | 100% | 100% | 0 |
+| **On the wrist**: palm turns, watch-check raises, taps, rest (`..._2`) | 100 | 100% | 100% | 0 |
 
 The board and the replay agree decision by decision, including the self-test's alert at
 31.2 s by the model. (The host test predicts 28 s for the same motion: it runs the detector
@@ -185,7 +187,7 @@ every recording through the firmware code, runs the same state machine in Python
 | Synthetic activities, false alarms | 9 | 6 (hand shake 3, hair brushing 2, scrubbing 1) | **0** |
 | **Real activity (WISDM, 45 h), false alarms** | 25 (0.55/h) | 6 (0.13/h): jogging 3, dribbling 2, clapping 1 | **1 (0.02/h)**: jogging, from the model |
 | Vigorous activity then rest (WISDM joined, 89 h) | | 13 | **3**: the same jogging twice (model), clapping then sitting (stillness) |
-| Team recordings, false alarms | 0 | 0 | 0 |
+| Team recordings, false alarms (since 2026-12-08 including the first two on the wrist, 4 min) | 0 | 0 | 0 |
 | Hand-shake check episodes, alerts | 3 of 3 | 1 of 3 | 1 of 3 (21 s after the shake, once the board lay still on the desk) |
 | Model off: the safety net alone | | 2 of 24 seizures, 12 false alarms | 2 of 24 seizures (by slowing), **0 false alarms** |
 

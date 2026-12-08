@@ -1,0 +1,8 @@
+start_ms,end_ms,label
+463295,470000,rest
+474000,492000,wrist_palm_turns
+493000,512000,forearm_raise
+512000,521000,wrist_knock_table
+523000,559000,walk_in_place_cable
+559000,567000,rest
+568000,610347,typing

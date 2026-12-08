@@ -95,12 +95,13 @@ bool lsm6_configure(uint32_t odr_hz)
         && write_and_verify(LSM6_INT1_CTRL, LSM6_INT1_DRDY_XL)                      // 0x01
         // 3. The chip's built-in functions (docs/SENSOR_NATIVE.md), so we don't code them:
         //    the gyro's own high-pass filter removes its zero-rate offset (16 mHz);
-        //    free-fall, wake-up (impacts) and 6D orientation, latched until read;
-        //    the pedometer and tilt. Polled with the status read: INT1 stays data-ready.
+        //    free-fall, wake-up (impacts), 6D orientation, the pedometer and tilt.
+        //    Their flags are polled with every sample, so INT1 stays data-ready. Not
+        //    latched: ST's latch (TAP_CFG LIR) only works for events routed to a pin.
         && write_and_verify(LSM6_CTRL7_G, lsm6_ctrl7_g_hpf_16mhz())                 // 0x40
-        && write_and_verify(LSM6_TAP_CFG, LSM6_TAP_CFG_INTERRUPTS_EN | LSM6_TAP_CFG_LIR)   // 0x81
+        && write_and_verify(LSM6_TAP_CFG, LSM6_TAP_CFG_INTERRUPTS_EN)               // 0x80
         && write_and_verify(LSM6_TAP_THS_6D, LSM6_SIXD_THS_60DEG << LSM6_SIXD_THS_SHIFT)  // 0x40
-        && write_and_verify(LSM6_WAKE_UP_THS, imu::kWakeUpThsCode)                  // 12: 3 g
+        && write_and_verify(LSM6_WAKE_UP_THS, imu::kWakeUpThsCode)                  // 6: a 3 g change
         && write_and_verify(LSM6_WAKE_UP_DUR, 0)
         && write_and_verify(LSM6_FREE_FALL, imu::kFreeFallCode)                     // 0x33
         && write_and_verify(LSM6_CTRL10_C, LSM6_CTRL10_C_FUNC_EN | LSM6_CTRL10_C_TILT_EN |

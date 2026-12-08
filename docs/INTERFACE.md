@@ -164,5 +164,10 @@ every sample over USB as CSV, which is what B's recordings are made with.
 
 They are printed at the end of every `# status` line.
 
+**Corrected 2026-12-08** (first test on the wrist): each counter now counts events, not
+reads. Before, one fall could add about 11 to `free_falls` and most tilts were missed,
+because the chip's flags are not latched on this board (`docs/SENSOR_NATIVE.md`). The
+impact threshold is now a true 3 g change (it was 6 g).
+
 The gyroscope readings are now high-pass filtered by the chip (16 mHz), so its zero-rate
 offset no longer shows: a gyro at rest reads close to 0 deg/s.

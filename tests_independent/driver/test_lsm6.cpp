@@ -59,13 +59,17 @@ static void test_configure_ok(uint32_t odr_hz, uint8_t odr_code)
     if (odr_hz == 52) { CHECK_EQ((int)c1, 0x34); CHECK_EQ((int)c2, 0x3C); }
     // Built-in functions (docs/SENSOR_NATIVE.md), values written out from the datasheet,
     // independently of lsm6_regs.h: CTRL7_G HP_EN_G (bit 6) + HPM_G 00 = 16 mHz;
-    // TAP_CFG INTERRUPTS_ENABLE (bit 7) + LIR (bit 0); TAP_THS_6D SIXD_THS 60 deg = 10b at
-    // [6:5]; WAKE_UP_THS 12 x (16 g / 64) = 3 g; FREE_FALL FF_DUR 6 at [7:3] + FF_THS 312 mg
-    // = 011b; CTRL10_C FUNC_EN (2) + TILT_EN (3) + PEDO_EN (4). INT1 still data-ready only.
+    // TAP_CFG INTERRUPTS_ENABLE (bit 7), no LIR (its latch needs a pin; AN5130 section 5);
+    // TAP_THS_6D SIXD_THS 60 deg = 10b at [6:5]; WAKE_UP_THS compares the slope
+    // (a(t) - a(t-1)) / 2 (AN5130 section 3.7.1), so a 3 g change = 1.5 g = 6 x (16 g / 64);
+    // FREE_FALL FF_DUR 6 at [7:3] + FF_THS 312 mg = 011b; CTRL10_C FUNC_EN (2) + TILT_EN (3)
+    // + PEDO_EN (4). INT1 still data-ready only; nothing routed to a pin (MD1_CFG, MD2_CFG).
     CHECK_EQ((int)d.regs[0x16], 0x40);
-    CHECK_EQ((int)d.regs[0x58], 0x81);
+    CHECK_EQ((int)d.regs[0x58], 0x80);
     CHECK_EQ((int)d.regs[0x59], 0x40);
-    CHECK_EQ((int)d.regs[0x5B], 12);
+    CHECK_EQ((int)d.regs[0x5B], 6);
+    CHECK_EQ((int)d.regs[0x5E], 0x00);
+    CHECK_EQ((int)d.regs[0x5F], 0x00);
     CHECK_EQ((int)d.regs[0x5C], 0x00);
     CHECK_EQ((int)d.regs[0x5D], 0x33);
     CHECK_EQ((int)d.regs[0x19], 0x1C);

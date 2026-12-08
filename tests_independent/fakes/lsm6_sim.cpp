@@ -18,6 +18,35 @@ void Lsm6Sim::set_regs_default()
     regs[R::CTRL3_C] = 0x04;   // IF_INC = 1 after boot / reset
     odr_hz_ = 0;
     next_tick_ = UINT64_MAX;
+    flags_.clear();
+}
+
+// Latched only with LIR (TAP_CFG 0x58 bit 0) and the events routed to a pin (MD1_CFG 0x5E,
+// MD2_CFG 0x5F).
+bool Lsm6Sim::flags_latched() const
+{
+    return (regs[0x58] & 0x01) && (regs[0x5E] | regs[0x5F]) != 0;
+}
+
+void Lsm6Sim::raise_flag(uint8_t reg, uint8_t mask, uint64_t duration_us)
+{
+    regs[reg] |= mask;
+    flags_.push_back({reg, mask, sim::now_us + duration_us});
+}
+
+void Lsm6Sim::expire_flags()
+{
+    if (flags_latched()) return;
+    for (size_t i = 0; i < flags_.size();) {
+        if (flags_[i].until_us <= sim::now_us) {
+            regs[flags_[i].reg] &= (uint8_t)~flags_[i].mask;
+            flags_.erase(flags_.begin() + (long)i);
+        } else {
+            i++;
+        }
+    }
+    // a flag still up from another, longer event stays up
+    for (const Flag &f : flags_) regs[f.reg] |= f.mask;
 }
 
 void Lsm6Sim::power_on_reset()
@@ -91,13 +120,22 @@ uint8_t Lsm6Sim::read_reg(uint8_t reg)
     } else if (reg == R::WHO_AM_I) {
         v = who;
     } else {
+        expire_flags();
         v = regs[reg & 0x7F];
-        // The built-in functions' flags are latched (TAP_CFG LIR = 1) and cleared by reading
-        // them: WAKE_UP_SRC (free-fall, wake-up), D6D_SRC (orientation change; the position
-        // bits stay), FUNC_SRC1 (step, tilt).
-        if (reg == 0x1B && (regs[0x58] & 0x01)) regs[0x1B] = 0;
-        if (reg == 0x1D && (regs[0x58] & 0x01)) regs[0x1D] &= 0x3F;
-        if (reg == 0x53) regs[0x53] = 0;
+        // The built-in functions' flags: cleared by this read only when latched (see
+        // raise_flag): WAKE_UP_SRC (free-fall, wake-up), D6D_SRC (orientation change; the
+        // position bits stay), FUNC_SRC1 (step, tilt).
+        if (flags_latched()) {
+            if (reg == 0x1B) regs[0x1B] = 0;
+            if (reg == 0x1D) regs[0x1D] &= 0x3F;
+            if (reg == 0x53) regs[0x53] = 0;
+            if (reg == 0x1B || reg == 0x1D || reg == 0x53) {
+                for (size_t i = 0; i < flags_.size();) {
+                    if (flags_[i].reg == reg) flags_.erase(flags_.begin() + (long)i);
+                    else i++;
+                }
+            }
+        }
     }
     return v;
 }

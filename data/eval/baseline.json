@@ -34,6 +34,20 @@
   "kind": "check",
   "latency_s": []
  },
+ "data/recordings/2026-12-08_wrist_native_functions_1.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "negative",
+  "latency_s": []
+ },
+ "data/recordings/2026-12-08_wrist_native_functions_2.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "negative",
+  "latency_s": []
+ },
  "synthetic/brushing_gentle_01.csv": {
   "check_alerts": 0,
   "detected": [],
