@@ -65,6 +65,10 @@ public:
     // 4 stillness afterwards; 0 = none yet.
     unsigned alertPath() const { return path_; }
     bool netWaiting() const { return waiting_; }          // the safety net is waiting for evidence
+    bool lastHit() const { return lastHit_; }              // the last run was a model or net hit
+    // The window features of the last run (for the dashboard's live values); ok is false if
+    // that window was unusable.
+    const WindowFeatures& features() const { return features_; }
 private:
     bool useModel_;
     State state_ = State::Monitoring;
@@ -83,6 +87,8 @@ private:
     uint32_t lastNetHit_ = 0;
     bool stillRun_ = false;            // still in every run since stillSince_ (after the last net hit)
     uint32_t stillSince_ = 0;
+    bool lastHit_ = false;
+    WindowFeatures features_{};
 };
 
 // The trend of a jerk-rate history (Hz per run, oldest first; 0 or less = no rate that run),

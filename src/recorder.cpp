@@ -40,7 +40,7 @@ static const size_t   kLineMax = 128;             // longest line: Teleplot, 96 
 static ImuSample      s_batch[kBatch];
 static char           s_out[kBatch * kLineMax];
 static char           s_line[kLineMax];
-static char           s_text[512];                // header (< 256) or status line (worst case 428)
+static char           s_text[512];                // header (< 256) or status line (worst case 448)
 
 // Write all of buf. False if nobody is listening (XIAO USB port closed).
 static bool emit(const char *buf, int len)

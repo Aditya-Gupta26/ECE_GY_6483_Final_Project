@@ -49,6 +49,12 @@ struct Ble {
     std::vector<std::pair<std::string, std::string>> attached;   // (service uuid, characteristic uuid)
     std::vector<BleWrite> writes;
     std::string value;             // current characteristic value (what a GATT read returns)
+    // The live-values characteristic (docs/ROADMAP.md appendix A), recorded apart from the
+    // alert characteristic above: its own subscription, value and writes.
+    std::string live_uuid = "c6b1d0e3-3c2a-4b7f-92bc-4a5f35d60a11";
+    bool live_subscribed = false;
+    std::vector<BleWrite> live_writes;
+    std::string live_value;
 };
 Ble &ble();
 

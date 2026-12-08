@@ -55,6 +55,18 @@ int BLECharacteristic::writeValue(const uint8_t value[], int length, bool)
     int stored = length < valueSize_ ? length : valueSize_;
     if (stored < 0) stored = 0;
     std::string v(reinterpret_cast<const char *>(value), (size_t)stored);
+    if (b.live_uuid == uuid_) {
+        b.live_value = v;
+        const bool live_notify = (props_ & BLENotify) && b.live_subscribed;
+        if (live_notify && b.connected && b.hci_buffers > 0 && b.hci_in_flight >= b.hci_buffers) b.writes_while_full++;
+        const bool live_delivered = live_notify && b.connected;
+        b.live_writes.push_back({std::string(reinterpret_cast<const char *>(value), (size_t)(length > 0 ? length : 0)),
+                                 length, live_delivered && !b.notify_fails, fake::millis_now,
+                                 fake::console_printf_lines().size()});
+        b.calls.push_back("writeValue(live)");
+        if (live_notify) return live_delivered && !b.notify_fails ? stored : 0;
+        return stored;
+    }
     b.value = v;
     bool notify = (props_ & BLENotify) && b.subscribed;
     if (notify && b.connected && b.hci_buffers > 0 && b.hci_in_flight >= b.hci_buffers) b.writes_while_full++;
@@ -67,7 +79,10 @@ int BLECharacteristic::writeValue(const uint8_t value[], int length, bool)
     return stored;
 }
 
-bool BLECharacteristic::subscribed() { return fake::ble().subscribed; }
+bool BLECharacteristic::subscribed()
+{
+    return fake::ble().live_uuid == uuid_ ? fake::ble().live_subscribed : fake::ble().subscribed;
+}
 
 BLEService::BLEService(const char *uuid) : uuid_(uuid) { fake::ble().service_uuids.push_back(uuid); }
 

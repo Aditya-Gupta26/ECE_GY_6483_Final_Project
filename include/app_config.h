@@ -58,3 +58,14 @@
 #ifndef SYNAPSENSE_DETECTOR_LEVEL
 #define SYNAPSENSE_DETECTOR_LEVEL 2
 #endif
+
+// The two-stage alert (include/two_stage.h, docs/ROADMAP.md L2-8): the watch's LED asks the
+// wearer first, and the phone is alerted only if nobody responds. On by default with the
+// Level 2 detector and Bluetooth; -D SYNAPSENSE_TWO_STAGE=0 alerts the phone at once.
+#ifndef SYNAPSENSE_TWO_STAGE
+#if defined(SYNAPSENSE_DETECTION) && defined(SYNAPSENSE_BLE) && SYNAPSENSE_DETECTOR_LEVEL >= 2
+#define SYNAPSENSE_TWO_STAGE 1
+#else
+#define SYNAPSENSE_TWO_STAGE 0
+#endif
+#endif

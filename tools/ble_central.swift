@@ -1,6 +1,7 @@
 // ble_central.swift - acts like the phone (macOS, CoreBluetooth): finds "SynapSense",
 // subscribes to its notify characteristic and prints every value with the host time
-// in ms. Build and use: docs/INTEGRATION.md ("BLE from a Mac without a phone").
+// in ms ("RX"), and to the live-values characteristic when the firmware has it ("LIVE").
+// Build and use: docs/INTEGRATION.md ("BLE from a Mac without a phone").
 //   ble_central SECONDS [PLAN]      PLAN = "t:action,..." (t = s after subscribing;
 //                                   actions: read, unsub, sub, disconnect)
 import Foundation
@@ -9,6 +10,7 @@ import CoreBluetooth
 setvbuf(stdout, nil, _IOLBF, 0)
 let svcUUID = CBUUID(string: "c6b1d0e0-3c2a-4b7f-92bc-4a5f35d60a11")
 let chrUUID = CBUUID(string: "c6b1d0e1-3c2a-4b7f-92bc-4a5f35d60a11")
+let liveUUID = CBUUID(string: "c6b1d0e3-3c2a-4b7f-92bc-4a5f35d60a11")   // live values (2026-12-08)
 func ms() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 func log(_ s: String) { print("\(ms()) \(s)") }
 
@@ -64,11 +66,12 @@ final class Central: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
                 readPending += 1; p.readValue(for: c)
                 p.setNotifyValue(true, for: c)
             }
+            if c.uuid == liveUUID { p.setNotifyValue(true, for: c) }
         }
     }
     func peripheral(_ p: CBPeripheral, didUpdateNotificationStateFor c: CBCharacteristic, error: Error?) {
-        log("INFO notifying=\(c.isNotifying) error=\(String(describing: error))")
-        if c.isNotifying && !planStarted {
+        log("INFO notifying=\(c.isNotifying) uuid=\(c.uuid.uuidString) error=\(String(describing: error))")
+        if c.isNotifying && c.uuid == chrUUID && !planStarted {
             planStarted = true
             for (t, action) in plan {
                 DispatchQueue.main.asyncAfter(deadline: .now() + t) { self.run(action) }
@@ -87,6 +90,7 @@ final class Central: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     }
     func peripheral(_ p: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
         let text = String(data: c.value ?? Data(), encoding: .utf8) ?? "<binary \(c.value?.count ?? 0) bytes>"
+        if c.uuid == liveUUID { log("LIVE \(text)"); return }
         // A value that arrives while a read is outstanding is reported as READ (CoreBluetooth
         // does not say whether it was a read response or a notification).
         if readPending > 0 && !c.isNotifying { readPending -= 1; log("READ \(text)") }

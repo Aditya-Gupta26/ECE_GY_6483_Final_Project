@@ -9,8 +9,13 @@
 namespace {
 const char kServiceUuid[] = "c6b1d0e0-3c2a-4b7f-92bc-4a5f35d60a11";
 const char kNotifyUuid[]  = "c6b1d0e1-3c2a-4b7f-92bc-4a5f35d60a11";
+// The dashboard's live values (lib/imu_core/src/live_values.h): their own characteristic,
+// so a line every second never overwrites an alert (nRF Connect shows only the latest
+// value) and is never kept or retried. UUID next to the planned write characteristic (e2).
+const char kLiveUuid[]    = "c6b1d0e3-3c2a-4b7f-92bc-4a5f35d60a11";
 BLEService eventService(kServiceUuid);
 BLECharacteristic eventNotify(kNotifyUuid, BLERead | BLENotify, 20);
+BLECharacteristic liveNotify(kLiveUuid, BLERead | BLENotify, 20);
 Alerts::State currentState = Alerts::State::Monitoring;
 bool bleUp = false;     // BLE.begin() succeeded and the service is added (done once)
 bool bleReady = false;  // advertising (or connected)
@@ -21,6 +26,27 @@ uint32_t ledAlertStartMs = 0;
 bool ledAlertActive = false;
 bool previousLedOn = false;
 constexpr uint32_t kLedAlertDurationMs = 6000;
+// The two-stage alert (include/two_stage.h): the XIAO's RGB LED, every colour active LOW.
+// Red (LED_BUILTIN = LEDR, P0.26): the alert. Blue (LEDB, P0.06), fast blink: the stage-1
+// prompt, which must not look like the red alert. Green (LEDG, P0.30), 1 s: a response was
+// accepted. Red wins over green, green over blue.
+bool promptOn = false;
+uint32_t promptStartMs = 0;
+bool ackActive = false;
+uint32_t ackStartMs = 0;
+bool previousGreenOn = false;
+bool previousBlueOn = false;
+constexpr uint32_t kAckMs = 1000;
+constexpr uint32_t kPromptHalfPeriodMs = 100;
+// The episode's sequence number: the prompt takes one, and its C or E uses the same, so
+// the phone can tell which prompt an alert or a cancel belongs to.
+bool episodeOpen = false;
+uint16_t episodeSeq = 0;
+// The newest live lines, sent one per update() pass; a new set replaces what is unsent.
+constexpr unsigned kLiveMax = 5;
+char liveLines[kLiveMax][21];
+unsigned liveCount = 0;
+unsigned liveNext = 0;
 constexpr uint32_t kStatusIntervalMs = 5000;
 constexpr uint32_t kBlinkHalfPeriodMs = 220;
 constexpr uint32_t kBleRetryMs = 5000;   // retry a failed BLE start / advertising
@@ -41,12 +67,24 @@ unsigned pendingHead = 0;
 unsigned pendingCount = 0;
 
 bool hasSubscriber() { return bleReady && BLE.connected() && eventNotify.subscribed(); }
+bool hasLiveSubscriber() { return bleReady && BLE.connected() && liveNotify.subscribed(); }
 
 // True if a notification now would have to wait for a free controller buffer that may
 // never come. (0 buffers: not reported yet, nothing known.)
 bool bleBuffersFull() {
     const uint8_t buffers = ble_hci_buffers();
     return buffers > 0 && ble_hci_in_flight() >= buffers;
+}
+// At least `spare` controller buffers free (and their number known): room for a live line
+// that still leaves a buffer for an alert.
+bool bleHasRoom(uint8_t spare) {
+    const uint8_t buffers = ble_hci_buffers();
+    const uint8_t inFlight = ble_hci_in_flight();
+    return buffers > 0 && inFlight < buffers && buffers - inFlight >= spare;
+}
+uint16_t nextSequence() {
+    sequenceNumber = static_cast<uint16_t>((sequenceNumber + 1) % 1000);
+    return sequenceNumber;
 }
 
 // Stores msg as the characteristic's value, so a phone that READS it sees the latest
@@ -80,13 +118,21 @@ void keepPending(const char *msg) {
 }
 bool sendEvent(char kind, uint8_t score) {
     if (score > 100) score = 100;
-    sequenceNumber = static_cast<uint16_t>((sequenceNumber + 1) % 1000);
+    // An alert after a prompt carries the prompt's number; anything else takes a new one.
+    uint16_t seq;
+    if (kind == 'E' && episodeOpen) {
+        seq = episodeSeq;
+        episodeOpen = false;
+    } else {
+        seq = nextSequence();
+    }
     const uint32_t now = millis();
     char msg[21];
     const int n = std::snprintf(msg, sizeof(msg), "%c,%u,%lu,%u", kind,
-        static_cast<unsigned>(sequenceNumber), static_cast<unsigned long>(now),
+        static_cast<unsigned>(seq), static_cast<unsigned long>(now),
         static_cast<unsigned>(score));
     if (n < 1 || n > 20) return false;
+    promptOn = false;
     ledAlertStartMs = now;
     ledAlertActive = true; // local LED also works when BLE disconnected
     const bool queued = notifyText(msg);
@@ -109,6 +155,7 @@ void startBle() {
         // Use name-only advertising: 128-bit UUID plus name may exceed 31-byte legacy advertising payload.
         // The custom service remains discoverable after connecting.
         eventService.addCharacteristic(eventNotify);
+        eventService.addCharacteristic(liveNotify);
         BLE.addService(eventService);
         char initStatus[21];
         std::snprintf(initStatus, sizeof(initStatus), "S,%u", static_cast<unsigned>(currentState));
@@ -127,9 +174,14 @@ namespace Alerts {
 void begin() {
     pinMode(LED_BUILTIN, OUTPUT);
     digitalWrite(LED_BUILTIN, HIGH); // XIAO user LED active LOW
+    pinMode(LEDG, OUTPUT);
+    digitalWrite(LEDG, HIGH);
+    pinMode(LEDB, OUTPUT);
+    digitalWrite(LEDB, HIGH);
     startBle();
 }
 bool isConnected() { return bleReady && BLE.connected(); }
+State state() { return currentState; }
 void setState(State state) {
     if (state == currentState) return;
     currentState = state;
@@ -141,6 +193,45 @@ bool sendSuspectedEvent(uint8_t score) {
     return sendEvent('E',score);
 }
 bool sendTestEvent(uint8_t score) { return sendEvent('T',score); }
+bool sendPrompt() {
+    episodeSeq = nextSequence();
+    episodeOpen = true;
+    promptOn = true;
+    promptStartMs = millis();
+    char msg[21];
+    std::snprintf(msg, sizeof(msg), "P,%u", static_cast<unsigned>(episodeSeq));
+    const bool sent = notifyText(msg);   // a log line for the phone: not kept if nobody listens
+    console_printf("Part C: %s -> %s (stage-1 prompt on the watch)", msg, sent ? "BLE queued" : "not sent");
+    return sent;
+}
+bool sendCancelled() {
+    promptOn = false;
+    ackActive = true;
+    ackStartMs = millis();
+    char msg[21];
+    std::snprintf(msg, sizeof(msg), "C,%u", static_cast<unsigned>(episodeSeq));
+    const bool sent = notifyText(msg);
+    console_printf("Part C: %s -> %s (the wearer responded on the watch: no alert)", msg,
+                   sent ? "BLE queued" : "not sent");
+    return sent;
+}
+void setPrompt(bool on) {
+    if (on && !promptOn) promptStartMs = millis();
+    promptOn = on;
+}
+void endEpisode() {
+    episodeOpen = false;
+    promptOn = false;
+}
+void setLive(const char *const lines[], unsigned count) {
+    if (count > kLiveMax) count = kLiveMax;
+    for (unsigned i = 0; i < count; i++) {
+        std::strncpy(liveLines[i], lines[i], 20);
+        liveLines[i][20] = '\0';
+    }
+    liveCount = count;
+    liveNext = 0;
+}
 void update() {
     uint32_t now = millis();
     if (!bleReady && static_cast<uint32_t>(now - lastBleAttemptMs) >= kBleRetryMs) {
@@ -187,6 +278,18 @@ void update() {
         lastStatusMs = now;
         sendStatus();
     }
+    // One live line per pass, only with a buffer to spare: never in an alert's way. A line
+    // waits while the buffers are busy (until the next set replaces it); with nobody
+    // subscribed it is dropped.
+    if (liveNext < liveCount) {
+        if (!hasLiveSubscriber()) {
+            liveNext = liveCount;
+        } else if (bleHasRoom(2)) {
+            const char *line = liveLines[liveNext];
+            liveNotify.writeValue(reinterpret_cast<const uint8_t *>(line), static_cast<int>(std::strlen(line)));
+            liveNext++;
+        }
+    }
     bool on = false;
     if (ledAlertActive) {
         if (static_cast<uint32_t>(now - ledAlertStartMs) >= kLedAlertDurationMs) {
@@ -195,9 +298,24 @@ void update() {
             on = ((now - ledAlertStartMs) / kBlinkHalfPeriodMs) % 2 == 0;
         }
     }
+    bool green = false;
+    if (ackActive) {
+        if (static_cast<uint32_t>(now - ackStartMs) >= kAckMs) ackActive = false;
+        else green = !ledAlertActive;
+    }
+    const bool blue = promptOn && !ledAlertActive && !green &&
+                      ((now - promptStartMs) / kPromptHalfPeriodMs) % 2 == 0;
     if (on != previousLedOn) {
         digitalWrite(LED_BUILTIN, on ? LOW : HIGH);
         previousLedOn = on;
+    }
+    if (green != previousGreenOn) {
+        digitalWrite(LEDG, green ? LOW : HIGH);
+        previousGreenOn = green;
+    }
+    if (blue != previousBlueOn) {
+        digitalWrite(LEDB, blue ? LOW : HIGH);
+        previousBlueOn = blue;
     }
 }
 } // namespace Alerts

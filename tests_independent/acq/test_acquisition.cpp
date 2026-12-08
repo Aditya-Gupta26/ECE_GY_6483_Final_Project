@@ -376,6 +376,46 @@ static void sc_builtin()
     common_end_checks();
 }
 
+// The wearer's flip gesture (lib/imu_core/src/flip_gesture.h), counted by the acquisition
+// thread from the 6D position in D6D_SRC (read with every sample) and the sample's gyro:
+// still in face up / face down, turning in between (on its side half-way).
+static void sc_gesture()
+{
+    SECTION("flip gesture: counted once, from the 6D position and the gyro of every sample");
+    setup(14 * S);
+    W->sensor.gen = [](uint64_t k, uint32_t e, uint64_t t, int16_t g[3], int16_t a[3], bool *gda) {
+        default_gen(k, e, t, g, a, gda);
+        // 0-3 s face up and still; then holds of 0.6 s and turns of 0.6 s: up, down, up,
+        // down, up; then face up and still to the end (stillness alone never counts)
+        const double x = (double)t / 1e6;
+        uint8_t pos = 0x20;
+        bool turning = false;
+        if (x >= 3.6 && x < 3.6 + 4 * 1.2) {
+            const double u = std::fmod(x - 3.6, 1.2);
+            const int step = (int)((x - 3.6) / 1.2);
+            turning = u < 0.6;
+            const uint8_t from = step % 2 == 0 ? 0x20 : 0x10, to = step % 2 == 0 ? 0x10 : 0x20;
+            pos = turning ? (u < 0.3 ? from : 0x04) : to;
+        }
+        W->sensor.regs[0x1D] = (uint8_t)((W->sensor.regs[0x1D] & 0xC0) | pos);
+        // still: a few counts of noise (default_gen's full-scale spike every 77 samples would
+        // rightly break a hold: a jolt is not "held still")
+        for (int i = 0; i < 3; i++) g[i] = (int16_t)((int)((k * 7 + (uint64_t)i * 3) % 11) - 5);
+        if (turning) g[0] = (int16_t)(300.0 / 0.070);                         // 300 dps
+        a[0] = 0; a[1] = 0; a[2] = (int16_t)(pos == 0x10 ? -2048 : 2048);
+    };
+    CHECK(start());
+    CHECK(sim::run_thread(0));
+    W->col.poll();
+    const ImuStatus st = imu_get_status();
+    CHECK_EQ(st.gestures, 1u);
+    CHECK_EQ(st.i2c_errors, 0u);
+    auto del = delivered();
+    CHECK_EQ(W->col.got.size(), del.size());
+    CHECK_EQ(st.samples_missed, 0u);
+    common_end_checks();
+}
+
 static void sc_normal()
 {
     SECTION("normal stream (latched data-ready)");
@@ -897,6 +937,7 @@ struct Scenario { const char *name; void (*fn)(); };
 static const Scenario kScenarios[] = {
     {"normal", sc_normal},
     {"builtin", sc_builtin},
+    {"gesture", sc_gesture},
     {"int1_dead", sc_int1_dead},
     {"edge_drop", sc_edge_drop},
     {"first_edge_lost", sc_first_edge_lost},

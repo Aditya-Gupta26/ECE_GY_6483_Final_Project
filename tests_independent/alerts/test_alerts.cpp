@@ -24,6 +24,7 @@ using fake::millis_now;
 
 static const char *kServiceUuid = "c6b1d0e0-3c2a-4b7f-92bc-4a5f35d60a11";
 static const char *kNotifyUuid = "c6b1d0e1-3c2a-4b7f-92bc-4a5f35d60a11";
+static const char *kLiveUuid = "c6b1d0e3-3c2a-4b7f-92bc-4a5f35d60a11";   // ROADMAP appendix A
 
 static std::vector<std::string> delivered_from(size_t first_write)
 {
@@ -41,6 +42,18 @@ static std::string join(const std::vector<std::string> &v)
 }
 
 // LED level as the user sees it: true = lit. Active LOW.
+static bool pin_lit_at(int pin, uint32_t t_ms_rel, uint32_t base, bool *known)
+{
+    bool lit = false;
+    *known = false;
+    for (auto &w : fake::pin_writes()) {
+        if (w.pin != pin) continue;
+        if ((int32_t)(w.t_ms - base) > (int32_t)t_ms_rel) break;
+        lit = (w.value == LOW);
+        *known = true;
+    }
+    return lit;
+}
 static bool led_lit_at(uint32_t t_ms_rel, uint32_t base, bool *known)
 {
     bool lit = false;
@@ -101,19 +114,29 @@ static void sc_formats()
     CHECK_EQ(ble().local_name, std::string("SynapSense"));    // dashboard filters namePrefix 'SynapSense'
     CHECK_EQ(ble().device_name, std::string("SynapSense"));
     CHECK_EQ(ble().service_uuids.size(), (size_t)1);
-    CHECK_EQ(ble().characteristics.size(), (size_t)1);
+    // two characteristics: the alerts (c6b1d0e1) and, since 2026-12-08, the live values (e3)
+    CHECK_EQ(ble().characteristics.size(), (size_t)2);
     if (ble().service_uuids.size() == 1) CHECK_EQ(ble().service_uuids[0], std::string(kServiceUuid));
-    if (ble().characteristics.size() == 1) {
-        BLECharacteristic *c = ble().characteristics[0];
-        CHECK_EQ(std::string(c->uuid_), std::string(kNotifyUuid));
+    const char *want_uuids[2] = {kNotifyUuid, kLiveUuid};
+    for (size_t i = 0; i < 2 && i < ble().characteristics.size(); i++) {
+        BLECharacteristic *c = ble().characteristics[i];
+        CHECK_EQ(std::string(c->uuid_), std::string(want_uuids[i]));
         CHECK(c->props_ & BLENotify);
+        CHECK(c->props_ & BLERead);
         CHECK(c->valueSize_ >= 20);
         CHECK(!c->fixedLength_);                        // fixed length would pad short messages
     }
-    CHECK_EQ(ble().attached.size(), (size_t)1);
-    if (ble().attached.size() == 1) {
-        CHECK_EQ(ble().attached[0].first, std::string(kServiceUuid));
-        CHECK_EQ(ble().attached[0].second, std::string(kNotifyUuid));
+    CHECK_EQ(ble().attached.size(), (size_t)2);
+    for (size_t i = 0; i < 2 && i < ble().attached.size(); i++) {
+        CHECK_EQ(ble().attached[i].first, std::string(kServiceUuid));
+        CHECK_EQ(ble().attached[i].second, std::string(want_uuids[i]));
+    }
+    SECTION("begin: all three LED colours off (active LOW)");
+    for (int pin : {LED_BUILTIN, LEDG, LEDB}) {
+        bool out = false, off = false;
+        for (auto &m : fake::pin_modes()) out = out || (m.pin == pin && m.mode == OUTPUT);
+        for (auto &w : fake::pin_writes()) if (w.pin == pin) { off = w.value == HIGH; break; }
+        CHECK_MSG(out && off, "pin " + std::to_string(pin));
     }
     CHECK_EQ(ble().services_added.size(), (size_t)1);
     // characteristic attached and service added before advertising starts
@@ -226,6 +249,54 @@ static void sc_sequence(const char *dump_path)
         if (expected_seq == 999) CHECK_EQ(want.size(), (size_t)20);   // worst case is exactly 20 bytes
     }
     CHECK_EQ(bad, 0L);
+
+    SECTION("two-stage messages: P,seq and C,seq; an alert after the cancel keeps the seq");
+    for (int ep = 0; ep < 3; ep++) {
+        Alerts::endEpisode();
+        expected_seq = (expected_seq + 1) % 1000;
+        millis_now += 1000;
+        size_t w0 = ble().writes.size();
+        Alerts::sendPrompt();
+        auto d = delivered_from(w0);
+        CHECK_MSG(d.size() == 1 && d[0] == "P," + std::to_string(expected_seq), join(d));
+        if (d.size() == 1) dump_line(d[0], "\"type\":\"P\",\"seq\":" + std::to_string(expected_seq));
+        if (ep == 0) continue;   // the first prompt: no response, no alert (detector gave up)
+        w0 = ble().writes.size();
+        Alerts::sendCancelled();
+        d = delivered_from(w0);
+        CHECK_MSG(d.size() == 1 && d[0] == "C," + std::to_string(expected_seq), join(d));
+        if (d.size() == 1) dump_line(d[0], "\"type\":\"C\",\"seq\":" + std::to_string(expected_seq));
+        if (ep == 1) continue;
+        w0 = ble().writes.size();
+        Alerts::sendSuspectedEvent(97);   // the re-alert after a cancel: same seq
+        d = delivered_from(w0);
+        const std::string want = ev('E', expected_seq, millis_now, 97);
+        CHECK_MSG(d.size() == 2 && d[1] == want, join(d));
+        if (d.size() == 2) {
+            dump_line(d[0], "\"type\":\"S\",\"state\":2");
+            dump_line(d[1], "\"type\":\"E\",\"seq\":" + std::to_string(expected_seq) + ",\"uptime\":" +
+                                std::to_string(millis_now) + ",\"score\":97,\"afterCancel\":true");
+        }
+    }
+    Alerts::endEpisode();
+
+    SECTION("live values (own characteristic), as the dashboard must read them");
+    ble().live_subscribed = true;
+    const char *lines[][5] = {
+        {"D,1,87,87,74,9", "M,1235,321,43,32", "H,1,0,2,5263", "U,1,3,18,8", "G,2,19,1"},
+        {"D,9,100,100,100,63", "M,99999,9999,999,63", "H,1,99999,99999,9999", "U,999,999,9999,65535", "G,99999,99999,9"},
+        {"D,0,0,-1,0,0", "M,0,0,0,0", "H,0,0,0,0", "U,0,0,0,0", "G,0,0,0"},
+    };
+    for (auto &set : lines) {
+        const size_t l0 = ble().live_writes.size();
+        Alerts::setLive(set, 5);
+        step_until(millis_now + 60, 10);
+        CHECK_EQ(ble().live_writes.size() - l0, (size_t)5);
+        for (size_t i = l0; i < ble().live_writes.size(); i++) {
+            CHECK(ble().live_writes[i].delivered);
+            dump_line(ble().live_writes[i].value, "\"type\":\"live\"");
+        }
+    }
     check_all_writes_well_formed();
 }
 
@@ -729,6 +800,210 @@ static void sc_hci()
     check_all_writes_well_formed();
 }
 
+// The live values (lib/imu_core/src/live_values.h) on their own characteristic.
+static void sc_live()
+{
+    ble().connected = true;
+    ble().subscribed = true;
+    ble().live_subscribed = true;
+    millis_now = 0;
+    Alerts::begin();
+    const char *set1[5] = {"D,0,0,1,0,1", "M,12,3,0,32", "H,1,0,0,5263", "U,0,0,0,0", "G,0,0,0"};
+    const char *set2[5] = {"D,1,90,90,80,9", "M,999,300,43,32", "H,1,0,0,5263", "U,0,0,1,0", "G,0,1,2"};
+
+    SECTION("one line per update() pass, in order, only on the live characteristic");
+    const size_t w0 = ble().writes.size();
+    millis_now = 1000;
+    Alerts::setLive(set1, 5);
+    for (int i = 0; i < 5; i++) {
+        const size_t l0 = ble().live_writes.size();
+        millis_now += 10;
+        Alerts::update();
+        CHECK_EQ(ble().live_writes.size() - l0, (size_t)1);
+        if (ble().live_writes.size() > l0) CHECK_EQ(ble().live_writes.back().value, std::string(set1[i]));
+    }
+    millis_now += 10;
+    Alerts::update();
+    CHECK_EQ(ble().live_writes.size(), (size_t)5);          // nothing more until the next set
+    for (size_t i = w0; i < ble().writes.size(); i++)
+        CHECK_MSG(ble().writes[i].value.compare(0, 2, "S,") == 0, ble().writes[i].value);   // alert char: status only
+    CHECK_EQ(ble().value.substr(0, 2), std::string("S,"));  // a GATT read of the alert char never shows a live line
+
+    SECTION("a new set replaces what is unsent");
+    Alerts::setLive(set1, 5);
+    millis_now += 10;
+    Alerts::update();                                       // set1[0] out
+    Alerts::setLive(set2, 5);
+    step_until(millis_now + 100, 10);
+    const auto &lw = ble().live_writes;
+    CHECK_EQ(lw.size(), (size_t)11);
+    if (lw.size() == 11) {
+        CHECK_EQ(lw[5].value, std::string(set1[0]));
+        for (int i = 0; i < 5; i++) CHECK_EQ(lw[6 + (size_t)i].value, std::string(set2[i]));
+    }
+
+    SECTION("fewer than 2 free controller buffers: the live line waits (an alert keeps its buffer)");
+    ble().hci_buffers = 4;
+    ble().hci_in_flight = 3;
+    const size_t l1 = ble().live_writes.size();
+    Alerts::setLive(set1, 5);
+    step_until(millis_now + 100, 10);
+    CHECK_EQ(ble().live_writes.size(), l1);                 // nothing while busy
+    CHECK_EQ(ble().writes_while_full, 0L);
+    ble().hci_in_flight = 2;                                // room again: the same set goes out
+    step_until(millis_now + 100, 10);
+    CHECK_EQ(ble().live_writes.size(), l1 + 5);
+    if (ble().live_writes.size() == l1 + 5) CHECK_EQ(ble().live_writes[l1].value, std::string(set1[0]));
+    SECTION("busy, then a new set: only the new set goes out");
+    ble().hci_in_flight = 3;
+    Alerts::setLive(set1, 5);
+    step_until(millis_now + 50, 10);
+    Alerts::setLive(set2, 5);
+    ble().hci_in_flight = 0;
+    const size_t l1b = ble().live_writes.size();
+    step_until(millis_now + 100, 10);
+    CHECK_EQ(ble().live_writes.size(), l1b + 5);
+    if (ble().live_writes.size() == l1b + 5) CHECK_EQ(ble().live_writes[l1b].value, std::string(set2[0]));
+
+    SECTION("buffer count not reported yet (0): no live line");
+    ble().hci_buffers = 0;
+    const size_t l2 = ble().live_writes.size();
+    Alerts::setLive(set1, 5);
+    step_until(millis_now + 100, 10);
+    CHECK_EQ(ble().live_writes.size(), l2);
+    ble().hci_buffers = 4;
+
+    SECTION("not subscribed to live values, or not connected: nothing sent");
+    ble().live_subscribed = false;
+    const size_t l3 = ble().live_writes.size();
+    Alerts::setLive(set1, 5);
+    step_until(millis_now + 100, 10);
+    CHECK_EQ(ble().live_writes.size(), l3);
+    ble().live_subscribed = true;
+    ble().connected = false;
+    Alerts::setLive(set1, 5);
+    step_until(millis_now + 100, 10);
+    CHECK_EQ(ble().live_writes.size(), l3);
+    ble().connected = true;
+
+    SECTION("an alert while live lines are queued: the alert goes out at once");
+    Alerts::setLive(set2, 5);
+    const size_t w1 = ble().writes.size();
+    millis_now += 10;
+    CHECK(Alerts::sendSuspectedEvent(88));
+    auto d = delivered_from(w1);
+    CHECK_MSG(d.size() == 2 && d[1].compare(0, 2, "E,") == 0, join(d));
+    step_until(millis_now + 100, 10);
+
+    SECTION("lines longer than 20 bytes are cut to 20");
+    const char *longline[1] = {"D,1234567890123456789012345"};
+    const size_t l4 = ble().live_writes.size();
+    Alerts::setLive(longline, 1);
+    step_until(millis_now + 30, 10);
+    CHECK_EQ(ble().live_writes.size(), l4 + 1);
+    if (ble().live_writes.size() == l4 + 1) CHECK_EQ(ble().live_writes.back().length, 20);
+}
+
+// The two-stage alert's messages and LED patterns (include/two_stage.h decides when).
+static void sc_two_stage()
+{
+    ble().connected = true;
+    ble().subscribed = true;
+    millis_now = 0;
+    Alerts::begin();
+
+    SECTION("prompt: P,seq, blue LED blinking 100 ms on / 100 ms off; red and green off");
+    millis_now = 1000;
+    size_t w0 = ble().writes.size();
+    Alerts::sendPrompt();
+    auto d = delivered_from(w0);
+    CHECK_MSG(d.size() == 1 && d[0] == "P,1", join(d));
+    step_until(3000, 10);
+    bool known = false;
+    int blue_on = 0, blue_off = 0;
+    for (uint32_t t = 10; t < 2000; t += 50) {   // from the first update() after the prompt
+        const bool lit = pin_lit_at(LEDB, t, 1000, &known);
+        const bool want = ((t / 100) % 2) == 0;
+        CHECK_MSG(known && lit == want, "blue at +" + std::to_string(t));
+        (lit ? blue_on : blue_off)++;
+        CHECK(!pin_lit_at(LED_BUILTIN, t, 1000, &known));
+        CHECK(!pin_lit_at(LEDG, t, 1000, &known));
+    }
+    CHECK(blue_on > 10 && blue_off > 10);
+    CHECK_EQ(Alerts::state(), Alerts::State::Monitoring);   // the phone is not alarmed
+
+    SECTION("no response: the alert carries the prompt's number; red takes over, blue stops");
+    w0 = ble().writes.size();
+    CHECK(Alerts::sendSuspectedEvent(91));
+    d = delivered_from(w0);
+    CHECK_MSG(d.size() == 2 && d[0] == "S,2" && d[1] == ev('E', 1, 3000, 91), join(d));
+    step_until(3500, 10);
+    CHECK(!pin_lit_at(LEDB, 450, 3000, &known));
+    CHECK(pin_lit_at(LED_BUILTIN, 100, 3000, &known));
+    step_until(10000, 10);
+    Alerts::endEpisode();
+
+    SECTION("the next prompt takes a new number; a cancel: C,seq, green for 1 s, blue off");
+    w0 = ble().writes.size();
+    millis_now = 10000;
+    Alerts::sendPrompt();
+    step_until(12000, 10);
+    millis_now = 12000;
+    Alerts::sendCancelled();
+    d = delivered_from(w0);
+    CHECK_MSG(d.size() >= 2 && d[0] == "P,2" && d.back() == "C,2", join(d));
+    step_until(14000, 10);
+    for (uint32_t t = 10; t < 1000; t += 100) CHECK_MSG(pin_lit_at(LEDG, t, 12000, &known), "green at +" + std::to_string(t));
+    CHECK(!pin_lit_at(LEDG, 1100, 12000, &known));
+    for (uint32_t t = 10; t < 2000; t += 50) CHECK(!pin_lit_at(LEDB, t, 12000, &known));
+
+    SECTION("an alert after the cancel (the re-alert rule) keeps the episode's number");
+    w0 = ble().writes.size();
+    millis_now = 20000;
+    CHECK(Alerts::sendSuspectedEvent(97));
+    d = delivered_from(w0);
+    CHECK_MSG(!d.empty() && d.back() == ev('E', 2, 20000, 97), join(d));
+    step_until(27000, 10);
+    Alerts::endEpisode();
+
+    SECTION("a test event and an alert outside any episode take new numbers");
+    w0 = ble().writes.size();
+    millis_now = 30000;
+    CHECK(Alerts::sendTestEvent(80));
+    CHECK(Alerts::sendSuspectedEvent(80));
+    d = delivered_from(w0);
+    CHECK_MSG(d.size() == 3 && d[0] == ev('T', 3, 30000, 80) && d[2] == ev('E', 4, 30000, 80), join(d));
+    step_until(37000, 10);
+
+    SECTION("setPrompt(false) stops the blue LED; setPrompt(true) restarts it");
+    millis_now = 40000;
+    Alerts::sendPrompt();
+    step_until(40500, 10);
+    Alerts::setPrompt(false);
+    step_until(41500, 10);
+    for (uint32_t t = 10; t < 900; t += 50) CHECK(!pin_lit_at(LEDB, t, 40500, &known));
+    Alerts::setPrompt(true);
+    step_until(42000, 10);
+    CHECK(pin_lit_at(LEDB, 20, 41500, &known));
+    Alerts::endEpisode();
+    step_until(42500, 10);
+    CHECK(!pin_lit_at(LEDB, 450, 42000, &known));
+
+    SECTION("prompt with nobody listening: not kept (a log line), the LED still shows");
+    ble().subscribed = false;
+    millis_now = 50000;
+    w0 = ble().writes.size();
+    Alerts::sendPrompt();
+    step_until(50500, 10);
+    CHECK(delivered_from(w0).empty());
+    CHECK(pin_lit_at(LEDB, 20, 50000, &known));
+    ble().subscribed = true;
+    const size_t w1 = ble().writes.size();
+    step_until(56000, 10);
+    for (auto &x : delivered_from(w1)) CHECK_MSG(x[0] != 'P', x);
+    check_all_writes_well_formed();
+}
+
 int main(int argc, char **argv)
 {
     const std::string sc = argc > 1 ? argv[1] : "";
@@ -742,8 +1017,10 @@ int main(int argc, char **argv)
     else if (sc == "clamp") sc_clamp();
     else if (sc == "pending") sc_pending();
     else if (sc == "hci") sc_hci();
+    else if (sc == "live") sc_live();
+    else if (sc == "two_stage") sc_two_stage();
     else if (sc == "--list") {
-        std::printf("formats sequence status gating led init_fail adv_fail clamp pending hci\n");
+        std::printf("formats sequence status gating led init_fail adv_fail clamp pending hci live two_stage\n");
         return 0;
     } else {
         std::printf("unknown scenario '%s'\n", sc.c_str());

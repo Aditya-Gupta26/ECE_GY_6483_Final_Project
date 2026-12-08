@@ -1,0 +1,731 @@
+// test_two_stage.cpp - the two-stage alert (include/two_stage.h), the wearer's flip gesture
+// (lib/imu_core/src/flip_gesture.h) and the dashboard's live values (live_values.h).
+//
+// Part 1: the gesture on its own, from hand-made 6D positions and gyro samples.
+// Part 2: the two-stage rules, on scripted detector results.
+// Part 3: the whole chain on synthetic motion, as the board runs it: samples at 52 Hz, the
+//         6D position emulated from the accelerometer (AN5130 5.4.1: one axis over the
+//         threshold, the others under, for two samples; three thresholds, because the
+//         chip's exact rule is not published), the gesture fed every sample, the Level 2
+//         detector every second, the two-stage logic on its results.
+// Part 4: the live value lines.
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include <functional>
+#include <random>
+#include <string>
+#include <vector>
+
+#include "flip_gesture.h"
+#include "gesture_recording.h"
+#include "imu_config.h"
+#include "live_values.h"
+#include "motion_detector.h"
+#include "two_stage.h"
+
+using synapsense::Result;
+using synapsense::State;
+using synapsense::StageOut;
+using synapsense::TwoStage;
+using synapsense::TwoStageConfig;
+
+static int checks = 0, failures = 0;
+#define CHECK(c) do { checks++; if (!(c)) { failures++; printf("  FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+static const double PI = 3.14159265358979;
+
+static int16_t q(double v, double per)
+{
+    long c = lround(v / per);
+    if (c > 32767) c = 32767;
+    if (c < -32768) c = -32768;
+    return static_cast<int16_t>(c);
+}
+
+// ---------------------------------------------------------------- part 1 helpers
+// Feed `ms` of samples in one 6D position with a constant gyro; returns the completions.
+static int feed(FlipGesture &g, uint32_t &t, uint32_t ms, uint8_t d6d, double dps)
+{
+    int done = 0;
+    const int16_t w[3] = {q(dps, imu::kGyroDpsPerLsb), 0, 0};
+    for (uint32_t end = t + ms; t < end; t += 19) done += flip_gesture_update(&g, t, d6d, w) ? 1 : 0;
+    return done;
+}
+// A gesture from hand-made positions: holds of hold_ms, turns of turn_ms (gyro 300 dps,
+// passing through a side position), starting in `first`.
+static int gesture(FlipGesture &g, uint32_t &t, unsigned holds, uint32_t hold_ms, uint32_t turn_ms, uint8_t first,
+                   double hold_dps = 3.0)
+{
+    int done = 0;
+    uint8_t face = first;
+    for (unsigned i = 0; i < holds; i++) {
+        done += feed(g, t, hold_ms, face, hold_dps);
+        if (i + 1 == holds) break;
+        done += feed(g, t, turn_ms / 2, face, 300);
+        done += feed(g, t, turn_ms - turn_ms / 2, 0x04, 300);   // YL: on its side, mid-turn
+        face = face == imu::kSixdZh ? imu::kSixdZl : imu::kSixdZh;
+    }
+    return done;
+}
+
+// ---------------------------------------------------------------- part 3 helpers
+struct Sample { double t; double a[3]; double w[3]; };
+using Motion = std::function<void(double t, double *a, double *w)>;
+
+// 6D emulation (see the top): returns the D6D_SRC position bits for each sample.
+struct SixD {
+    double thr;
+    uint8_t pos = 0, cand = 0;
+    int run = 0;
+    explicit SixD(double threshold) : thr(threshold) {}
+    uint8_t update(const double a[3])
+    {
+        static const uint8_t hi[3] = {0x02, 0x08, 0x20}, lo[3] = {0x01, 0x04, 0x10};
+        int over = -1, n = 0;
+        for (int i = 0; i < 3; i++) {
+            if (fabs(a[i]) > thr) { over = i; n++; }
+        }
+        const uint8_t c = n == 1 ? (a[over] > 0 ? hi[over] : lo[over]) : 0;
+        run = (c != 0 && c == cand) ? run + 1 : (c != 0 ? 1 : 0);
+        cand = c;
+        if (c != 0 && run >= 2) pos = c;
+        return pos;
+    }
+};
+
+// The gesture motion: rotation about the forearm (the X axis; mid-turn the watch is on its
+// side, Y down, as in the wrist recordings of 2026-12-08), from face up. Holds of hold_s
+// with a little tremor, turns of turn_s with a smooth speed profile.
+static Motion flip_motion(double t0, unsigned holds, double hold_s, double turn_s, unsigned seed)
+{
+    auto rng = std::make_shared<std::mt19937>(seed);
+    return [=](double t, double *a, double *w) {
+        std::normal_distribution<double> n(0, 1);
+        double u = t - t0, theta = 0, rate = 0;
+        if (u < 0) return;
+        for (unsigned i = 0; i < holds; i++) {
+            if (u < hold_s) break;
+            u -= hold_s;
+            if (i + 1 == holds) { u = 0; break; }
+            if (u < turn_s) {
+                theta += PI * (1 - cos(PI * u / turn_s)) / 2;
+                rate = (PI * PI / (2 * turn_s)) * sin(PI * u / turn_s) * 180 / PI;
+                u = -1;
+                break;
+            }
+            u -= turn_s;
+            theta += PI;
+        }
+        const double sign = fmod(floor(theta / PI + 1e-9), 2.0) == 0 ? 1 : -1;
+        (void)sign;
+        a[0] = 0.01 * n(*rng);
+        a[1] = -sin(theta) + 0.01 * n(*rng);
+        a[2] = cos(theta) + 0.01 * n(*rng);
+        w[0] = rate + 4 * n(*rng);
+        w[1] = 3 * n(*rng);
+        w[2] = 3 * n(*rng);
+    };
+}
+
+// Clonic-like jerking (as host_tests/test_detector_l2.cpp): pulses with growing gaps,
+// random directions; rotate != 0 also turns the wrist by a random angle on each jerk, so
+// the face can end up up, down or on its side: the hardest case for the gesture.
+static Motion jerking(double t0, double t1, double peak, unsigned seed, double rotate)
+{
+    auto times = std::make_shared<std::vector<double>>();
+    auto dirs = std::make_shared<std::vector<std::vector<double>>>();
+    auto angles = std::make_shared<std::vector<double>>();
+    std::mt19937 rng(seed);
+    std::normal_distribution<double> n01(0, 1);
+    double x = t0, gap = 0.2, angle = 0;
+    while (x < t1) {
+        times->push_back(x);
+        std::vector<double> d = {1 + 0.25 * n01(rng), 0.25 * n01(rng), 0.25 * n01(rng)};
+        const double nn = sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        for (auto &c : d) c /= nn;
+        dirs->push_back(d);
+        angle += rotate * n01(rng);
+        angles->push_back(angle);
+        x += gap;
+        gap *= 1.02;
+    }
+    return [=](double t, double *a, double *w) {
+        if (t < t0) return;
+        // orientation: the angle after the last jerk so far
+        double theta = 0;
+        for (size_t k = 0; k < times->size() && (*times)[k] <= t; k++) theta = (*angles)[k];
+        if (rotate != 0) {
+            a[0] = 0;
+            a[1] = -sin(theta);
+            a[2] = cos(theta);
+        }
+        for (size_t k = 0; k < times->size(); k++) {
+            const double u = (t - (*times)[k]) / 0.12;
+            if (u >= 0 && u < 1) {
+                const double p = peak * sin(2 * PI * u) * exp(-2 * u);
+                for (size_t j = 0; j < 3; j++) a[j] += p * (*dirs)[k][j];
+                w[0] += 400 * p / peak * cos(2 * PI * u);
+            }
+        }
+    };
+}
+
+// Steady strong shaking (brushing-like for the Level 1 score; not a seizure for the model).
+static Motion shaking(double t0, double t1, double hz, double g)
+{
+    return [=](double t, double *a, double *w) {
+        if (t < t0 || t >= t1) return;
+        a[0] += g * sin(2 * PI * hz * t);
+        a[1] += 0.3 * g * sin(2 * PI * hz * t + 1);
+        w[2] += 250 * cos(2 * PI * hz * t);
+    };
+}
+
+struct Chain {
+    std::vector<double> prompts, cancels, alerts, gestures;
+    std::vector<bool> afterCancel;
+};
+
+// The board's chain on `seconds` of motion (gravity +Z unless the motion sets it).
+static Chain chain(double seconds, const std::vector<Motion> &parts, double sixd_thr,
+                   TwoStageConfig cfg = TwoStageConfig())
+{
+    const size_t n = static_cast<size_t>(seconds * 52);
+    std::vector<ImuSample> s(n);
+    FlipGesture g;
+    flip_gesture_reset(&g);
+    SixD sixd(sixd_thr);
+    synapsense::DetectorL2 det;
+    TwoStage stage(cfg);
+    Chain c;
+    for (size_t i = 0; i < n; i++) {
+        const double t = static_cast<double>(i) / 52.0;
+        double a[3] = {0, 0, 1}, w[3] = {0, 0, 0};
+        for (auto &p : parts) p(t, a, w);
+        s[i].t_ms = 100000u + static_cast<uint32_t>(static_cast<double>(i) * 1000.0 / 52.0);
+        for (size_t k = 0; k < 3; k++) {
+            s[i].acc[k] = q(a[k], imu::kAccGPerLsb);
+            s[i].gyro[k] = q(w[k], imu::kGyroDpsPerLsb);
+        }
+        double aq[3];
+        for (size_t k = 0; k < 3; k++) aq[k] = s[i].acc[k] * static_cast<double>(imu::kAccGPerLsb);
+        const uint8_t pos = sixd.update(aq);
+        if (flip_gesture_update(&g, s[i].t_ms, pos, s[i].gyro)) {
+            c.gestures.push_back(t);
+            stage.onGesture(s[i].t_ms);
+        }
+        stage.setGestureUnderway(flip_gesture_progress(&g) >= 2, s[i].t_ms);   // as loop() does
+        if (i + 1 >= imu::kWindowLen && (i + 1 - imu::kWindowLen) % 52 == 0) {
+            const Result r = det.update(&s[i + 1 - imu::kWindowLen], imu::kWindowLen, s[i].t_ms);
+            const StageOut o = stage.onRun(r, det.lastHit(), det.probability(), det.alertPath(), s[i].t_ms);
+            if (o.prompt) c.prompts.push_back(t);
+            if (o.cancelled) c.cancels.push_back(t);
+            if (o.alert) { c.alerts.push_back(t); c.afterCancel.push_back(o.afterCancel); }
+        }
+    }
+    return c;
+}
+
+// ---------------------------------------------------------------- part 2 helpers
+static Result res(State s, unsigned score, bool newEvent = false, bool valid = true)
+{
+    return Result{newEvent, s, score, valid};
+}
+
+int main()
+{
+    // ============================================================ part 1: the gesture
+    printf("gesture: down-up-down-up-down with 0.6 s holds, 0.6 s turns: one completion\n");
+    {
+        FlipGesture g; flip_gesture_reset(&g); uint32_t t = 1000;
+        CHECK(gesture(g, t, 5, 600, 600, imu::kSixdZh) == 1);
+    }
+    printf("gesture: the mirror image (starting face down)\n");
+    {
+        FlipGesture g; flip_gesture_reset(&g); uint32_t t = 1000;
+        CHECK(gesture(g, t, 5, 600, 600, imu::kSixdZl) == 1);
+    }
+    printf("gesture: looking at the LED for 5 s first costs nothing\n");
+    {
+        FlipGesture g; flip_gesture_reset(&g); uint32_t t = 1000;
+        CHECK(feed(g, t, 5000, imu::kSixdZh, 2) == 0);
+        CHECK(feed(g, t, 300, imu::kSixdZh, 300) == 0);
+        CHECK(feed(g, t, 300, 0x04, 300) == 0);
+        CHECK(gesture(g, t, 4, 600, 600, imu::kSixdZl) == 1);
+    }
+    printf("gesture: four holds only (three turns): nothing\n");
+    {
+        FlipGesture g; flip_gesture_reset(&g); uint32_t t = 1000;
+        CHECK(gesture(g, t, 4, 600, 600, imu::kSixdZh) == 0);
+    }
+    printf("gesture: holds of 0.3 s: nothing\n");
+    {
+        FlipGesture g; flip_gesture_reset(&g); uint32_t t = 1000;
+        CHECK(gesture(g, t, 5, 300, 600, imu::kSixdZh) == 0);
+    }
+    printf("gesture: too slow (2.5 s holds, 1 s turns: 12 s from the first turn): nothing\n");
+    {
+        FlipGesture g; flip_gesture_reset(&g); uint32_t t = 1000;
+        CHECK(gesture(g, t, 5, 2500, 1000, imu::kSixdZh) == 0);
+    }
+    printf("gesture: as made on the wrist (2 s holds, 0.6 s turns: 8.9 s of the 10 s): one\n");
+    {
+        FlipGesture g; flip_gesture_reset(&g); uint32_t t = 1000;
+        CHECK(gesture(g, t, 5, 2000, 600, imu::kSixdZh) == 1);
+    }
+    printf("gesture: held with a hand tremor of 35 dps: one; not held still (50 dps): nothing\n");
+    {
+        FlipGesture g; flip_gesture_reset(&g); uint32_t t = 1000;
+        CHECK(gesture(g, t, 5, 600, 600, imu::kSixdZh, 35) == 1);
+        FlipGesture h; flip_gesture_reset(&h); uint32_t u = 1000;
+        CHECK(gesture(h, u, 5, 600, 600, imu::kSixdZh, 50) == 0);
+    }
+    printf("gesture: lying still face up for 2 minutes (after a seizure): nothing\n");
+    {
+        FlipGesture g; flip_gesture_reset(&g); uint32_t t = 1000;
+        CHECK(feed(g, t, 120000, imu::kSixdZh, 1) == 0);
+    }
+    printf("gesture: twice in a row counts twice; a too-slow start then a good one counts once\n");
+    {
+        FlipGesture g; flip_gesture_reset(&g); uint32_t t = 1000;
+        CHECK(gesture(g, t, 5, 600, 600, imu::kSixdZh) == 1);
+        CHECK(feed(g, t, 2000, imu::kSixdZh, 300) == 0);   // moving around
+        CHECK(gesture(g, t, 5, 600, 600, imu::kSixdZl) == 1);
+        FlipGesture h; flip_gesture_reset(&h); uint32_t u = 1000;
+        CHECK(gesture(h, u, 3, 3500, 1500, imu::kSixdZh) == 0);
+        CHECK(gesture(h, u, 5, 600, 600, imu::kSixdZh) == 1);
+    }
+    printf("gesture: a hold broken by a wobble in the same position is not a turn\n");
+    {
+        FlipGesture g; flip_gesture_reset(&g); uint32_t t = 1000;
+        unsigned done = 0;
+        uint8_t face = imu::kSixdZh;
+        for (unsigned i = 0; i < 5; i++) {
+            done += static_cast<unsigned>(feed(g, t, 600, face, 2));
+            done += static_cast<unsigned>(feed(g, t, 100, face, 200));   // wobble, same face
+            done += static_cast<unsigned>(feed(g, t, 600, face, 2));
+            if (i == 4) break;
+            done += static_cast<unsigned>(feed(g, t, 300, face, 300));
+            face = face == imu::kSixdZh ? imu::kSixdZl : imu::kSixdZh;
+        }
+        CHECK(done == 1);   // the same position again is not a turn, and does not spoil it
+    }
+
+    // ============================================================ part 2: two-stage rules
+    printf("two-stage: no response: P after 3 hits, the alert held until the window ends\n");
+    {
+        TwoStage st;
+        uint32_t t = 0;
+        int prompt_at = -1, alert_at = -1;
+        unsigned score = 0;
+        for (int i = 0; i < 40; i++, t += 1000) {
+            const bool ev = i == 8;
+            const State s = i < 1 ? State::Monitoring : (i < 8 ? State::Candidate : State::Alert);
+            const StageOut o = st.onRun(res(s, 90, ev), i >= 1, 0.9f, 1, t);
+            if (o.prompt) prompt_at = i;
+            if (o.alert) { alert_at = i; score = o.score; }
+            if (i > 8 && alert_at < 0) CHECK(st.reportedState(State::Alert) == State::Candidate);
+        }
+        CHECK(prompt_at == 3);            // hits at runs 1, 2, 3
+        CHECK(alert_at == 3 + 15);        // the window: 15 s
+        CHECK(score == 90);
+    }
+    printf("two-stage: a detector alert after the window: at once\n");
+    {
+        TwoStage st;
+        int alert_at = -1;
+        for (int i = 0; i < 40; i++) {
+            const bool ev = i == 25;
+            const State s = i < 25 ? State::Candidate : State::Alert;
+            const StageOut o = st.onRun(res(s, 80, ev), true, 0.9f, 2, static_cast<uint32_t>(i) * 1000u);
+            if (o.alert) alert_at = i;
+        }
+        CHECK(alert_at == 25);
+    }
+    printf("two-stage: the gesture in the window, movement stopped: cancelled, no alert, ever\n");
+    {
+        TwoStage st;
+        bool cancelled = false, alerted = false;
+        for (int i = 0; i < 60; i++) {
+            const uint32_t t = static_cast<uint32_t>(i) * 1000u;
+            if (i == 7) st.onGesture(t - 500);
+            const bool ev = i == 9;
+            const State s = i < 9 ? State::Candidate : (i < 14 ? State::Alert : State::Cooldown);
+            const unsigned score = i >= 6 && i <= 8 ? 10 : 80;   // stopped to make the gesture
+            const StageOut o = st.onRun(res(s, score, ev), score >= 70, 0.2f, 2, t);
+            cancelled = cancelled || o.cancelled;
+            alerted = alerted || o.alert;
+            if (o.cancelled) CHECK(i == 7);
+        }
+        CHECK(cancelled);
+        CHECK(!alerted);   // the detector's alert at run 9 is suppressed; the model stays low
+        CHECK(st.reportedState(State::Cooldown) == State::Candidate);
+    }
+    printf("two-stage: a gesture while the movement goes on (score >= 35): not accepted\n");
+    {
+        TwoStage st;
+        bool cancelled = false; int alert_at = -1;
+        for (int i = 0; i < 30; i++) {
+            const uint32_t t = static_cast<uint32_t>(i) * 1000u;
+            if (i == 6) st.onGesture(t - 100);
+            const StageOut o = st.onRun(res(i < 8 ? State::Candidate : State::Alert, 85, i == 8), true, 0.9f, 1, t);
+            cancelled = cancelled || o.cancelled;
+            if (o.alert) alert_at = i;
+        }
+        CHECK(!cancelled);
+        CHECK(alert_at == 17);   // hits from run 0: prompt at run 2, window to 17 s
+    }
+    printf("two-stage: a gesture before the prompt or after the window: ignored\n");
+    {
+        TwoStage st;
+        bool cancelled = false; int alert_at = -1;
+        for (int i = 0; i < 40; i++) {
+            const uint32_t t = static_cast<uint32_t>(i) * 1000u;
+            if (i == 1 || i == 18) st.onGesture(t);
+            const StageOut o = st.onRun(res(i < 8 ? State::Candidate : State::Alert, i == 1 || i >= 19 ? 5 : 85, i == 8),
+                                        true, 0.9f, 1, t);
+            cancelled = cancelled || o.cancelled;
+            if (o.alert) alert_at = i;
+        }
+        CHECK(!cancelled);
+        CHECK(alert_at == 17);
+    }
+    printf("two-stage: a gesture in the last 0.1 s of the window, judged as it closes: still counts\n");
+    {
+        TwoStage st;
+        bool cancelled = false, alerted = false;
+        for (int i = 0; i < 40; i++) {
+            const uint32_t t = static_cast<uint32_t>(i) * 1000u;
+            if (i == 17) st.onGesture(t - 100);   // prompt at run 2: the window closes at 17 s
+            const StageOut o = st.onRun(res(i < 8 ? State::Candidate : State::Alert, i >= 17 ? 5 : 85, i == 8),
+                                        i < 17, i < 17 ? 0.9f : 0.0f, 1, t);
+            cancelled = cancelled || o.cancelled;
+            alerted = alerted || o.alert;
+        }
+        CHECK(cancelled);
+        CHECK(!alerted);
+    }
+    printf("two-stage: a gesture under way as the window closes finishes 5 s later: cancelled\n");
+    {
+        TwoStage st;
+        bool cancelled = false, alerted = false;
+        for (int i = 0; i < 40; i++) {
+            const uint32_t t = static_cast<uint32_t>(i) * 1000u;
+            if (i >= 15 && i <= 21) st.setGestureUnderway(true, t - 500);   // from 14.5 s (window to 17 s)
+            if (i == 22) { st.onGesture(21500); st.setGestureUnderway(false, 21500); }
+            const StageOut o = st.onRun(res(i < 8 ? State::Candidate : State::Alert, i >= 14 ? 10 : 85, i == 8),
+                                        i < 14, i < 14 ? 0.9f : 0.0f, 1, t);
+            cancelled = cancelled || o.cancelled;
+            alerted = alerted || o.alert;
+            if (i >= 17 && i < 22) CHECK(st.promptActive(t));   // the blue LED goes on while it waits
+        }
+        CHECK(cancelled);
+        CHECK(!alerted);
+    }
+    printf("two-stage: the gesture stalls after the window: the alert when it stalls\n");
+    {
+        TwoStage st;
+        int alert_at = -1;
+        for (int i = 0; i < 40; i++) {
+            const uint32_t t = static_cast<uint32_t>(i) * 1000u;
+            if (i >= 15) st.setGestureUnderway(i < 20, t - 500);
+            const StageOut o = st.onRun(res(i < 8 ? State::Candidate : State::Alert, 10, i == 8), i < 8, 0.9f, 1, t);
+            if (o.alert) alert_at = i;
+        }
+        CHECK(alert_at == 20);
+    }
+    printf("two-stage: a gesture begun only after the window closed: no extra time\n");
+    {
+        TwoStage st;
+        int alert_at = -1;
+        for (int i = 0; i < 40; i++) {
+            const uint32_t t = static_cast<uint32_t>(i) * 1000u;
+            if (i >= 18) st.setGestureUnderway(true, t - 500);
+            const StageOut o = st.onRun(res(i < 8 ? State::Candidate : State::Alert, 10, i == 8), i < 8, 0.9f, 1, t);
+            if (o.alert) alert_at = i;
+        }
+        CHECK(alert_at == 17);
+    }
+    printf("two-stage: the extra time has a limit (10 s): still under way at 27 s: the alert\n");
+    {
+        TwoStage st;
+        int alert_at = -1;
+        for (int i = 0; i < 40; i++) {
+            const uint32_t t = static_cast<uint32_t>(i) * 1000u;
+            if (i >= 15) st.setGestureUnderway(true, t - 500);
+            const StageOut o = st.onRun(res(i < 8 ? State::Candidate : State::Alert, 10, i == 8), i < 8, 0.9f, 1, t);
+            if (o.alert) alert_at = i;
+        }
+        CHECK(alert_at == 27);
+    }
+    printf("two-stage: postictal stillness (no gesture) never cancels\n");
+    {
+        TwoStage st;
+        int alert_at = -1;
+        for (int i = 0; i < 60; i++) {
+            const bool ev = i == 25;   // path 4: stillness afterwards
+            const State s = i < 25 ? State::Candidate : State::Alert;
+            const StageOut o = st.onRun(res(s, i < 12 ? 90 : 0, ev), i < 12, i < 12 ? 0.3f : 0.0f, 4,
+                                        static_cast<uint32_t>(i) * 1000u);
+            CHECK(!o.cancelled);
+            if (o.alert) alert_at = i;
+        }
+        CHECK(alert_at == 25);
+    }
+    printf("two-stage: after a cancel, the model says seizure in 18 of 20 runs: alert anyway\n");
+    {
+        TwoStage st;
+        int alert_at = -1; bool after = false;
+        for (int i = 0; i < 80; i++) {
+            const uint32_t t = static_cast<uint32_t>(i) * 1000u;
+            if (i == 6) st.onGesture(t - 300);
+            const bool calm = i >= 5 && i <= 7;
+            const bool spreading = i >= 30;   // the seizure spreads 23 s after the cancel
+            const float p = spreading && i % 10 != 3 ? 0.95f : 0.1f;
+            const StageOut o = st.onRun(res(State::Candidate, calm ? 5 : (spreading ? 95 : 60)), !calm, p, 0, t);
+            if (o.alert && alert_at < 0) { alert_at = i; after = o.afterCancel; }
+        }
+        CHECK(alert_at == 49);   // 20 runs from 30 (18 hits by then)
+        CHECK(after);
+    }
+    printf("two-stage: after a cancel, brushing goes on (Level 1 high, model low): no alert\n");
+    {
+        TwoStage st;
+        bool alerted = false;
+        for (int i = 0; i < 120; i++) {
+            const uint32_t t = static_cast<uint32_t>(i) * 1000u;
+            if (i == 6) st.onGesture(t - 300);
+            const bool calm = i >= 5 && i <= 7;
+            const StageOut o = st.onRun(res(i < 40 ? State::Candidate : State::Alert, calm ? 5 : 85, i == 40),
+                                        !calm, 0.05f, 4, t);
+            alerted = alerted || o.alert;
+        }
+        CHECK(!alerted);
+    }
+    printf("two-stage: Level 1 (no model): the re-alert uses score >= 70\n");
+    {
+        TwoStage st;
+        int alert_at = -1;
+        for (int i = 0; i < 60; i++) {
+            const uint32_t t = static_cast<uint32_t>(i) * 1000u;
+            if (i == 6) st.onGesture(t - 300);
+            const bool calm = i >= 5 && i <= 7;
+            const StageOut o = st.onRun(res(State::Candidate, calm ? 5 : 90), !calm, -1.0f, 0, t);
+            if (o.alert && alert_at < 0) alert_at = i;
+        }
+        CHECK(alert_at == 25);   // runs 6..25 since the cancel: 18 at 90 (6 and 7 were calm)
+    }
+    printf("two-stage: modelAlertsDirect: the model's alert at once, the safety net's waits\n");
+    {
+        TwoStageConfig cfg; cfg.modelAlertsDirect = true;
+        TwoStage a(cfg), b(cfg);
+        int at_a = -1, at_b = -1;
+        for (int i = 0; i < 40; i++) {
+            const uint32_t t = static_cast<uint32_t>(i) * 1000u;
+            const State s = i < 8 ? State::Candidate : State::Alert;
+            if (a.onRun(res(s, 90, i == 8), true, 0.9f, 1, t).alert) at_a = i;
+            if (b.onRun(res(s, 90, i == 8), true, 0.2f, 2, t).alert) at_b = i;
+        }
+        CHECK(at_a == 8);
+        CHECK(at_b == 17);
+    }
+    printf("two-stage: the sensor fails during the window: the held alert still goes out\n");
+    {
+        TwoStage st;
+        int alert_at = -1;
+        for (int i = 0; i < 30; i++) {
+            const bool valid = i < 10;
+            const StageOut o = st.onRun(res(valid ? (i < 8 ? State::Candidate : State::Alert) : State::Monitoring, 90,
+                                            i == 8, valid), valid, 0.9f, 1, static_cast<uint32_t>(i) * 1000u);
+            if (o.alert) alert_at = i;
+        }
+        CHECK(alert_at == 17);
+    }
+    printf("two-stage: a new episode gets a new prompt; one prompt per episode\n");
+    {
+        TwoStage st;
+        int prompts = 0;
+        for (int i = 0; i < 40; i++) {
+            const bool on = (i >= 1 && i <= 6) || (i >= 20 && i <= 26);
+            const State s = on ? State::Candidate : (i == 7 || i == 27 ? State::Candidate : State::Monitoring);
+            if (st.onRun(res(s, on ? 80 : 0), on, 0.1f, 0, static_cast<uint32_t>(i) * 1000u).prompt) prompts++;
+        }
+        CHECK(prompts == 2);
+    }
+    printf("two-stage: a stray hit (Candidate for 5 runs, never 3 hits in a row): no prompt\n");
+    {
+        TwoStage st;
+        int prompts = 0;
+        for (int i = 0; i < 20; i++) {
+            const bool hit = i == 2 || i == 4;
+            const State s = i >= 2 && i <= 8 ? State::Candidate : State::Monitoring;
+            if (st.onRun(res(s, hit ? 75 : 20), hit, 0.1f, 0, static_cast<uint32_t>(i) * 1000u).prompt) prompts++;
+        }
+        CHECK(prompts == 0);
+    }
+    printf("two-stage: the test prompt: no response gives a test event; a gesture cancels it\n");
+    {
+        TwoStage st;
+        st.startTestPrompt(0);
+        int at = -1; bool test = false;
+        for (int i = 1; i < 25; i++) {
+            const StageOut o = st.onRun(res(State::Monitoring, 0), false, 0.0f, 0, static_cast<uint32_t>(i) * 1000u);
+            if (o.alert) { at = i; test = o.test; }
+        }
+        CHECK(at == 15 && test);
+        TwoStage st2;
+        st2.startTestPrompt(0);
+        bool cancelled = false, alerted = false;
+        for (int i = 1; i < 25; i++) {
+            if (i == 5) st2.onGesture(4000);   // made between the runs at 3.5 s and 4.5 s
+            const StageOut o = st2.onRun(res(State::Monitoring, 0), false, 0.0f, 0, static_cast<uint32_t>(i) * 1000u - 500u);
+            cancelled = cancelled || o.cancelled;
+            alerted = alerted || o.alert;
+        }
+        CHECK(cancelled && !alerted);
+    }
+
+    // ============================================================ the real attempt
+    printf("a slow flip sequence recorded on the wrist (2026-12-08), as the board runs it: accepted\n");
+    for (double thr : {0.5, 0.707, 0.866}) {
+        const size_t n = sizeof kRecSamples / sizeof kRecSamples[0];
+        std::vector<ImuSample> s(n);
+        for (size_t i = 0; i < n; i++) {
+            s[i].t_ms = kRecSamples[i].t;
+            for (size_t k = 0; k < 3; k++) { s[i].acc[k] = kRecSamples[i].a[k]; s[i].gyro[k] = kRecSamples[i].g[k]; }
+        }
+        FlipGesture g; flip_gesture_reset(&g);
+        SixD sixd(thr);
+        synapsense::DetectorL2 det;
+        TwoStage st;
+        bool started = false, cancelled = false, alerted = false;
+        double done_at = 0;
+        uint32_t next_run = 0;
+        for (size_t i = 0; i < n; i++) {
+            const uint32_t t = s[i].t_ms;
+            if (!started && t >= kRecPromptMs) { st.startTestPrompt(kRecPromptMs); started = true; next_run = kRecPromptMs + 1000u; }
+            double aq[3];
+            for (size_t k = 0; k < 3; k++) aq[k] = s[i].acc[k] * static_cast<double>(imu::kAccGPerLsb);
+            const bool done = flip_gesture_update(&g, t, sixd.update(aq), s[i].gyro);
+            if (done) { st.onGesture(t); done_at = t / 1000.0; }
+            st.setGestureUnderway(flip_gesture_progress(&g) >= 2, t);
+            if (started && t >= next_run && i + 1 >= imu::kWindowLen) {
+                next_run += 1000u;
+                const Result r = det.update(&s[i + 1 - imu::kWindowLen], imu::kWindowLen, t);
+                const StageOut o = st.onRun(r, det.lastHit(), det.probability(), det.alertPath(), t);
+                cancelled = cancelled || o.cancelled;
+                alerted = alerted || o.alert;
+            }
+        }
+        if (thr == 0.5) printf("    gesture complete at %.2f s (prompt at %.2f s)\n", done_at, kRecPromptMs / 1000.0);
+        CHECK(done_at > 137.0 && done_at < 139.0);
+        CHECK(cancelled);
+        CHECK(!alerted);
+    }
+
+    // ============================================================ part 3: the chain
+    const double thresholds[3] = {0.5, 0.707, 0.866};
+    printf("chain: the gesture motion itself does not look like a seizure (score < 35 after it)\n");
+    for (double thr : thresholds) {
+        const Chain c = chain(40, {flip_motion(10, 5, 0.7, 0.7, 1)}, thr);
+        CHECK(c.gestures.size() == 1);
+        CHECK(c.prompts.empty() && c.alerts.empty());
+    }
+    printf("chain: seizure-like jerking, nobody responds: prompt, then the alert 15 s later\n");
+    for (double thr : thresholds) {
+        const Chain c = chain(80, {jerking(10, 45, 3.0, 1, 0)}, thr);
+        CHECK(c.prompts.size() == 1);
+        CHECK(c.alerts.size() == 1);
+        CHECK(c.gestures.empty());
+        if (c.prompts.size() == 1 && c.alerts.size() == 1) {
+            CHECK(c.alerts[0] - c.prompts[0] >= 14.5 && c.alerts[0] - c.prompts[0] <= 15.5);
+            if (thr == 0.5) printf("    prompt %.1f s and alert %.1f s after the jerking starts\n",
+                                   c.prompts[0] - 10, c.alerts[0] - 10);
+            CHECK(c.alerts[0] - 10 <= 30.0);   // the 30 s budget
+        }
+    }
+    printf("chain: jerking that also turns the wrist (20 seeds, 3 thresholds): never cancelled\n");
+    {
+        int gestures = 0, cancels = 0, missed = 0, prompted = 0;
+        for (unsigned seed = 1; seed <= 20; seed++) {
+            for (double thr : thresholds) {
+                const Chain c = chain(90, {jerking(10, 50, 3.0, seed, 0.6)}, thr);
+                gestures += static_cast<int>(c.gestures.size());
+                cancels += static_cast<int>(c.cancels.size());
+                missed += c.alerts.empty() ? 1 : 0;
+                prompted += c.prompts.empty() ? 0 : 1;
+            }
+        }
+        printf("    prompted in %d of 60 runs; gestures seen %d, cancels %d; no alert in %d runs\n"
+               "    (an observation about this invented motion, not a sensitivity figure)\n",
+               prompted, gestures, cancels, missed);
+        CHECK(prompted >= 30);   // enough prompts for the cancel guard to be exercised
+        CHECK(gestures == 0);
+        CHECK(cancels == 0);
+    }
+    printf("chain: jerking, then lying still: never cancelled, alert\n");
+    for (double thr : thresholds) {
+        const Chain c = chain(120, {jerking(10, 40, 3.0, 3, 0)}, thr);
+        CHECK(c.cancels.empty());
+        CHECK(c.alerts.size() == 1);
+    }
+    printf("chain: strong shaking, the blue LED, the wearer stops and makes the gesture: cancelled\n");
+    for (double thr : thresholds) {
+        // prompt about 3 s into the shaking (13 s); stop at 20 s, gesture 20.5-27 s, inside
+        // the window (to 28 s)
+        const Chain c = chain(120, {shaking(10, 20, 4.3, 2.5), flip_motion(20.5, 5, 0.7, 0.7, 2)}, thr);
+        CHECK(c.prompts.size() == 1);
+        CHECK(c.gestures.size() == 1);
+        CHECK(c.cancels.size() == 1);
+        CHECK(c.alerts.empty());
+        if (c.cancels.size() != 1) {
+            printf("    thr %.3f: prompts", thr);
+            for (double x : c.prompts) printf(" %.1f", x);
+            printf("; gestures");
+            for (double x : c.gestures) printf(" %.1f", x);
+            printf("; cancels %zu, alerts %zu\n", c.cancels.size(), c.alerts.size());
+        }
+        if (c.prompts.size() == 1 && c.cancels.size() == 1 && thr == 0.5) {
+            printf("    prompt %.1f s after the shaking starts; cancelled %.1f s after the prompt\n",
+                   c.prompts[0] - 10, c.cancels[0] - c.prompts[0]);
+        }
+    }
+
+    // ============================================================ part 4: live values
+    printf("live values: the five lines, at most 20 bytes, also at their largest\n");
+    {
+        live::Values v;
+        v.state = 1; v.score = 87; v.prob_pct = 87; v.level1 = 74; v.flags = live::kLiveValid | live::kLivePrompt;
+        v.acc_rms_g = 1.2345f; v.gyro_rms_dps = 321.4f; v.f_dom_hz = 4.26f; v.orientation = 0x20;
+        v.sensor_ok = true; v.missed = 0; v.i2c_errors = 2; v.rate_millihz = 52632;
+        v.free_falls = 1; v.impacts = 3; v.tilts = 18; v.steps = 8; v.gestures = 2; v.orientation_changes = 19;
+        char l[live::kLines][live::kLineMax + 1];
+        CHECK(live::format(v, l) == 5);
+        CHECK(std::string(l[0]) == "D,1,87,87,74,9");
+        CHECK(std::string(l[1]) == "M,1235,321,43,32");
+        CHECK(std::string(l[2]) == "H,1,0,2,5263");
+        CHECK(std::string(l[3]) == "U,1,3,18,8");
+        CHECK(std::string(l[4]) == "G,2,19,0");
+        live::Values big;
+        big.state = 99; big.score = 999; big.prob_pct = 500; big.level1 = 999; big.flags = 0xFFFF;
+        big.acc_rms_g = 1e9f; big.gyro_rms_dps = 1e9f; big.f_dom_hz = 1e9f; big.orientation = 0xFF;
+        big.sensor_ok = true; big.missed = big.i2c_errors = big.rate_millihz = 0xFFFFFFFFu;
+        big.free_falls = big.impacts = big.tilts = big.steps = big.gestures = big.orientation_changes = 0xFFFFFFFFu;
+        CHECK(live::format(big, l) == 5);
+        for (unsigned i = 0; i < live::kLines; i++) CHECK(strlen(l[i]) >= 3 && strlen(l[i]) <= 20);
+        CHECK(std::string(l[0]) == "D,9,100,100,100,63");
+        CHECK(std::string(l[1]) == "M,99999,9999,999,63");
+        CHECK(std::string(l[2]) == "H,1,99999,99999,9999");
+        CHECK(std::string(l[3]) == "U,999,999,9999,65535");
+        live::Values none;   // no model, NaN features
+        none.acc_rms_g = NAN;
+        CHECK(live::format(none, l) == 5);
+        CHECK(std::string(l[0]) == "D,0,0,-1,0,0");
+        CHECK(std::string(l[1]) == "M,0,0,0,0");
+    }
+
+    printf("%d checks, %d failures\n", checks, failures);
+    return failures == 0 ? 0 : 1;
+}

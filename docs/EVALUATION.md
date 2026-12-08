@@ -187,7 +187,7 @@ every recording through the firmware code, runs the same state machine in Python
 | Synthetic activities, false alarms | 9 | 6 (hand shake 3, hair brushing 2, scrubbing 1) | **0** |
 | **Real activity (WISDM, 45 h), false alarms** | 25 (0.55/h) | 6 (0.13/h): jogging 3, dribbling 2, clapping 1 | **1 (0.02/h)**: jogging, from the model |
 | Vigorous activity then rest (WISDM joined, 89 h) | | 13 | **3**: the same jogging twice (model), clapping then sitting (stillness) |
-| Team recordings, false alarms (since 2026-12-08 including the first two on the wrist, 4 min) | 0 | 0 | 0 |
+| Team recordings, false alarms (since 2026-12-08 including four short ones on the wrist, 6 min) | 0 | 0 | 0 |
 | Hand-shake check episodes, alerts | 3 of 3 | 1 of 3 | 1 of 3 (21 s after the shake, once the board lay still on the desk) |
 | Model off: the safety net alone | | 2 of 24 seizures, 12 false alarms | 2 of 24 seizures (by slowing), **0 false alarms** |
 
@@ -229,3 +229,35 @@ fails the host tests or the firmware-vs-Python check, every one.
 for a phone; the IMU power cut at 60 s gave invalid windows and no alert, and the sensor was
 back by 66 s (140 samples counted as missed). The replay with `--hil` reproduces all 85
 decisions.
+
+## Two-stage alert (2026-12-08)
+
+The detector's alert now goes to the phone only if the wearer does not answer on the watch
+(`include/two_stage.h`, docs/ROADMAP.md L2-8). The evaluation above scores the detector's
+own alerts, which are unchanged; what the wearer sees is measured here
+(`host_tests/test_two_stage.cpp`, 174 checks: the gesture on its own, the two-stage rules
+on scripted detector results, and the whole chain on synthetic motion: samples at 52 Hz,
+the 6D position emulated from the accelerometer at three thresholds (0.5, 0.71 and
+0.87 g, since the chip's exact rule is not published), the gesture fed every sample, the
+Level 2 detector every second).
+
+| Case | Result |
+|---|---|
+| Synthetic seizure jerking, nobody answers | prompt 3.0 s and alert 18.0 s after the jerking starts (the window is 15 s), at every threshold; inside the 30 s budget |
+| Strong shaking (the safety net's case), the wearer stops and makes the gesture | prompt 3 s in; cancelled 14 s after the prompt; no alert |
+| The gesture motion itself | completed once; the detector's score stays under 35, so it is accepted |
+| Jerking that also turns the wrist randomly (20 seeds × 3 thresholds) | prompted in 60 of 60 runs; **no gesture seen and no cancel, ever** (no alert in 24 runs: this invented motion is harder for the model; an observation, not a sensitivity figure) |
+| Jerking, then lying still | never cancelled; one alert |
+| Gesture rules | four holds, 0.3 s holds, 50 °/s "holds", 12 s sequences and 2 minutes lying still never count; a 35 °/s hand tremor, 2 s holds (8.9 s in all), a pause or a wobble in one position are fine; looking at the LED first, still or not, costs nothing |
+| A gesture under way when the window closes | finishes within 10 s more: cancelled; one that stalls: the alert when it stalls; one begun after the window: no extra time |
+| A slow flip sequence recorded on the wrist (`2026-12-08_wrist_gesture_attempt`, 2 s holds, 9 s, ending 1 s after the window) | accepted at every 6D threshold (rejected by the first limits: 6 s, 30 °/s, no extra time) |
+
+**On the board (2026-12-08, `xiao_integrated_rec`, serial `P` test prompts):** with no
+answer, the test event came 15.2 and 15.4 s after the prompt and the LED went red; the Mac
+received `P,1` … `T,2` and `P,3` … `T,4` over Bluetooth, and about 4.9 live lines a second
+(flags 27 = prompt showing and alert held, during the window). With the gesture
+(`2026-12-08_wrist_gesture_accepted`): recognised 9.8 s into the window, `C,1`, green, no
+test event; `gestures=1` in the status line.
+
+**Not yet measured:** that the gesture never fires in everyday recordings or acted
+seizures (ROADMAP L2-8 "Done when"), and how reliably other wearers make it.

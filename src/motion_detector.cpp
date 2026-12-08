@@ -239,8 +239,9 @@ Result DetectorL2::update(const ImuSample* samples, unsigned count, uint32_t now
     float rate = 0.0f;     // this run's jerk rate (0: none)
     float fdom = 0.0f;     // this run's rhythm frequency (0: none)
     bool still = false;
+    features_ = WindowFeatures{};
     if (valid) {
-        WindowFeatures f;
+        WindowFeatures& f = features_;
         if (compute_features(samples, count, &f)) {
             probability_ = seizure_probability(f);
             if (f.f_dom > 0.0f) fdom = f.f_dom;
@@ -256,6 +257,7 @@ Result DetectorL2::update(const ImuSample* samples, unsigned count, uint32_t now
     }
     const bool modelHit = useModel_ && valid && probability_ >= kModelHit;
     const bool netHit = valid && level1_ >= kCandidateScore;
+    lastHit_ = modelHit || netHit;
     modelHits_ = (modelHits_ << 1) | (modelHit ? 1u : 0u);
     netHits_ = (netHits_ << 1) | (netHit ? 1u : 0u);
     for (unsigned i = 1; i < kRateHistory; ++i) {

@@ -6,3 +6,5 @@ data/recordings/2026-12-06_fixed_soak_ble_desk.csv,data/recordings/2026-12-06_fi
 data/recordings/2026-12-06_phone_shake_tests.csv,data/recordings/2026-12-06_phone_shake_tests.labels.csv,check,"see data/recordings/NOTES.md"
 data/recordings/2026-12-08_wrist_native_functions_1.csv,data/recordings/2026-12-08_wrist_native_functions_1.labels.csv,negative,"see data/recordings/NOTES.md"
 data/recordings/2026-12-08_wrist_native_functions_2.csv,data/recordings/2026-12-08_wrist_native_functions_2.labels.csv,negative,"see data/recordings/NOTES.md"
+data/recordings/2026-12-08_wrist_gesture_attempt.csv,data/recordings/2026-12-08_wrist_gesture_attempt.labels.csv,negative,"see data/recordings/NOTES.md"
+data/recordings/2026-12-08_wrist_gesture_accepted.csv,data/recordings/2026-12-08_wrist_gesture_accepted.labels.csv,negative,"see data/recordings/NOTES.md"

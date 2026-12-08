@@ -102,9 +102,35 @@ is plain text, at most 20 bytes:
 |---|---|---|
 | `S,<state>` | 0 Monitoring, 1 Candidate, 2 Alert, 3 Cooldown, 4 Fault | on every state change, and every 5 s |
 | `E,<seq>,<ms>,<score>` | suspected event: sequence 0–999, device uptime in ms, score 0–100 | once per detected event |
-| `T,<seq>,<ms>,<score>` | test event (smoke build only) | on request |
+| `T,<seq>,<ms>,<score>` | test event (smoke build; and the end of an unanswered test prompt, `P` command) | on request |
+| `P,<seq>` | Level 2: the stage-1 prompt is showing on the watch (blue LED); a log line, no alarm | when an episode has 3 hits in a row |
+| `C,<seq>` | Level 2: the wearer answered on the watch (flip gesture); no alert | when the answer is accepted |
 
-Longest possible message: `E,999,4294967295,100`, exactly 20 bytes.
+Longest possible message: `E,999,4294967295,100`, exactly 20 bytes. In the Level 2 firmware
+an alert after a prompt carries the prompt's sequence number, so `P,7` … `C,7` … `E,7,…`
+belong together (an `E` after a `C` with the same number is the re-alert rule).
+
+**The two-stage alert on the board (Level 2, 2026-12-08).** In the recording build, typing
+`P` + Enter in the serial monitor starts a **test prompt**: the blue LED for the 15 s window,
+`P,n` to the phone; answer with the flip gesture (`C,n`, green) or wait (`T,n,…`, red).
+Results on the board: with no answer, the test event came 15.2 and 15.4 s after the prompt
+and the Mac received `P` then `T` over Bluetooth; with the gesture, `C,1`, green, no test
+event (`data/recordings/2026-12-08_wrist_gesture_accepted.csv`). The serial log says what
+happened: `two-stage: gesture at t_ms=…`, `Part C: P,…`, `Part C: C,…`.
+
+**Live values (Level 2, 2026-12-08)** go on their own characteristic,
+`c6b1d0e3-3c2a-4b7f-92bc-4a5f35d60a11` (read + notify), so they never overwrite or delay
+an alert: five lines every second (`lib/imu_core/src/live_values.h`), sent one per loop
+pass and only while at least two controller buffers are free; a line waits while the
+link is busy and is replaced by the next second's set.
+
+| Line | Fields |
+|---|---|
+| `D,state,score,prob,level1,flags` | the state sent as `S`, alert score, model probability ×100 (−1: no model), Level 1 (backup rule) score, flags: 1 window usable, 2 wrist still, 4 backup rule waiting, 8 prompt showing, 16 alert held for the window, 32 cancelled by the wearer |
+| `M,acc_mg,gyro_dps,fdom_x10,orient` | movement of the last 4 s (RMS, gravity removed), rhythm frequency ×10, 6D position |
+| `H,ok,missed,errors,rate_x100` | sensor OK, missed samples, I2C read errors, sample rate in 1/100 Hz |
+| `U,falls,impacts,tilts,steps` | the IMU's built-in counters since boot (`docs/SENSOR_NATIVE.md`) |
+| `G,gestures,orient_changes` | flip gestures and 6D orientation changes since boot |
 
 - Notifications go only to a phone that is connected and has subscribed (enabled
   notifications).
@@ -138,6 +164,26 @@ It shows the current state, a pop-up with sound and vibration on an event, the e
 history, and can export events as CSV. `alarm.mp3` is optional: without it, the page
 plays built-in tones.
 
+Level 2 additions (2026-12-08):
+- **Live values**: a card with the score, the model's probability, the backup rule, the
+  movement, the rhythm, the watch prompt, the orientation, the sensor's health and its
+  built-in counters, and a 60 s chart of the score and the probability. It greys out when
+  nothing has come for 3 s, and says so when the firmware has no live characteristic.
+- **Two-stage messages**: `P` and `C` are quiet lines in the history (no pop-up, no
+  sound); an `E` after a `C` with the same number is shown as "Alert after the wearer
+  cancelled".
+- **Family email** (optional, "Family email" panel): when an `E` arrives, the page emails
+  the address entered there through EmailJS. Set-up, done once by the person who will
+  send: create a free EmailJS account, add an email service (e.g. Gmail), and a template
+  whose **To Email** is `{{to_email}}`, **Subject** `{{subject}}` and content
+  `{{message}}`; then enter the service ID, template ID and public key in the panel,
+  save, and press **Send test email**. Restrict the key to the dashboard's address in
+  EmailJS (Account → Security / Domains). The address and keys stay in the browser
+  (`localStorage`), never in this repository. The email only goes out while the page is
+  open, connected and online. Request format: EmailJS REST API, `POST
+  https://api.emailjs.com/api/v1.0/email/send` with `service_id`, `template_id`,
+  `user_id` (the public key) and `template_params`.
+
 ## BLE from a Mac without a phone (`tools/ble_central.swift`)
 
 A small CoreBluetooth program that does what the phone does: finds `SynapSense`,
@@ -151,7 +197,9 @@ swiftc -O tools/ble_central.swift -o /tmp/ble_central \
 /tmp/ble_central 120 "30:unsub,40:read,50:sub"  # also test reading without subscribing
 ```
 
-Lines start with the Mac's time in ms: `READ` is a read of the value, `RX` a notification.
+Lines start with the Mac's time in ms: `READ` is a read of the value, `RX` a notification,
+`LIVE` a live-values line (the tool subscribes to the live characteristic when the
+firmware has it).
 
 Results from a MacBook, 2026-12-06 (the board about 1 m away, RSSI −59 to −76 dBm):
 

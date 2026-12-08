@@ -27,7 +27,9 @@ the project description (`SynapSense_Seizure_Detection_Project_Description.pdf`)
 | L3-2 ML classification | **Started early**, at the team's request: a dataset of 22,000 synthetic occurrences, five model types, ablations, and real-data false alarms | `ablations/` |
 | Use the IMU's built-in functions, don't re-code them | **Done** (`docs/SENSOR_NATIVE.md`): the gyro's own high-pass filter replaces the software bias estimate; free-fall, impacts (wake-up), 6D orientation, tilt and the pedometer are on, read with every sample (a 4-byte status read plus 1 byte for tilt). Short stillness stays in software because the chip's inactivity function drops the data rate to 12.5 Hz. **Checked on the wrist (2026-12-08):** orientation and tilt count correctly after a fix found there (the chip's flags are not latched on this board: one fall had counted about 11 times, most tilts were missed, and the impact threshold was 6 g, not 3 g). Not yet seen on the board: a free-fall, an impact over 3 g, steps while really walking; the pedometer counted taps as steps | `src/lsm6.cpp`, `src/imu_acquisition.cpp` |
 | L2-3 history and episodes (tonic precursor, slowing, stillness afterwards) | **Done for the safety net** (2026-12-07): it no longer alerts on strong rhythm alone but waits for slowing jerks, stillness afterwards or 5 minutes. False alarms: synthetic 6 → 0, real WISDM 6 → 1 in 45 h, with every synthetic seizure still detected as fast. Rest *before* an episode was measured and dropped. **Not yet:** the tonic precursor (native tilt/6D), which needs board recordings with event times | `DetectorL2`, `ablations/explore_sequence.py`, `docs/EVALUATION.md` |
-| L2-5 to L2-12 | Not started | |
+| L2-8 two-stage alert with cancellation | **Built, tested on the host and on the board** (2026-12-08). After 3 hits in a row the watch blinks blue for 15 s and the phone only logs `P,seq`; the flip gesture (palm up and back twice, each position held still, under 40 °/s, for 0.5 s; within 10 s of turning away from the first position; the chip's 6D orientation) cancels (`C,seq`, green LED); a gesture under way when the window closes gets up to 10 s more; otherwise the alert goes out at the end of the window (red, `E`). After a cancel, the model saying "seizure" in 18 of 20 runs alerts anyway. Changes from the design below: the prompt needs 3 hits in a row (Level 2's Candidate lasts 5 runs after one hit); the gesture may take 10 s, "still" is 40 °/s, and a gesture under way may finish after the window (on the wrist a slow sequence took 9 s and finished 1 s late; the team judged the looser limits safe); the re-alert uses the model, not "score ≥ 70" (vigorous brushing reaches 70). Synthetic seizure, nobody answering: prompt 3 s and alert 18 s after the jerking starts. **On the board (2026-12-08):** test prompts (serial `P`) with no answer ended in the test event 15.2 and 15.4 s later (red LED, `P` and `T` received over Bluetooth); with the gesture, `C` and green, no alert. The phone-side cancel (`CANCEL,seq`) is not built | `include/two_stage.h`, `lib/imu_core/src/flip_gesture.h`, `host_tests/test_two_stage.cpp` |
+| L2-10 the phone side | **Partly** (2026-12-08): live values on their own characteristic (`c6b1d0e3`, five lines a second) and a live card on the dashboard; `P`/`C` logged quietly; the family email through EmailJS (settings kept in the browser). Not yet: time sync, battery, "I'm with them" / "False alarm" buttons, escalation emails and the 5-minute message | `lib/imu_core/src/live_values.h`, `web/index.html`, `docs/INTEGRATION.md` |
+| L2-5 to L2-7, L2-9, L2-11, L2-12 | Not started | |
 
 ---
 
@@ -1257,8 +1259,9 @@ All messages are plain text and at most 20 bytes.
 |---|---|---|---|
 | `S,n` | device → phone | State 0–4 | Level 1 |
 | `E,seq,ms,score` | device → phone | Suspected seizure | Level 1 |
-| `P,seq` | device → phone | Stage-1 prompt shown on the watch (silent, log only) | L2-8 |
-| `C,seq` | device → phone | Wearer responded on the watch; no alert (silent, log only) | L2-8 |
+| `P,seq` | device → phone | Stage-1 prompt shown on the watch (silent, log only) | **Built** (L2-8) |
+| `C,seq` | device → phone | Wearer responded on the watch; no alert (silent, log only) | **Built** (L2-8) |
+| `D`, `M`, `H`, `U`, `G` lines | device → phone, on the live characteristic `c6b1d0e3-…` | Live values once a second (docs/INTEGRATION.md) | **Built** (L2-10) |
 | `X,seq,s` | device → phone | Wearer still for s seconds after event seq | L2-3 / L2-10 |
 | `L,seq,s` | device → phone | Episode seq still going after s seconds (every minute; 300 s = 5 minutes) | L2-4 / L2-10 |
 | `B,pct,chg` | device → phone | Battery percentage, charging 0/1 | L2-7 |
@@ -1272,7 +1275,9 @@ All messages are plain text and at most 20 bytes.
 | config text | phone → device | Detector settings (range-checked) | L2-6 |
 
 The writes go to a new writable characteristic, `c6b1d0e2-…`. The existing read/notify
-characteristic `c6b1d0e1-…` is unchanged.
+characteristic `c6b1d0e1-…` is unchanged. The live values (2026-12-08) have their own
+read/notify characteristic, `c6b1d0e3-…`, so a line every second never replaces an alert
+in a phone app that shows only the latest value.
 
 ### B. Main parameters
 

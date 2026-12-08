@@ -23,6 +23,7 @@
 #include <new>
 #include "mbed.h"
 #include "board.h"
+#include "flip_gesture.h"
 #include "imu_acquisition.h"
 #include "lsm6.h"
 #include "sample_checks.h"
@@ -52,6 +53,7 @@ static ImuStatus   s_status;
 // ---- Owned by the acquisition thread ------------------------------------------------
 static mbed::LowPowerTimer s_clock;   // Recitation 5: low-power timer, keeps time in sleep
 static FrozenDetector      s_frozen;
+static FlipGesture         s_gesture;   // the wearer's flip gesture (flip_gesture.h), fed every sample
 
 // Created only once the IMU is powered: placement new into static memory (no heap).
 alignas(mbed::InterruptIn) static unsigned char s_int1_mem[sizeof(mbed::InterruptIn)];
@@ -104,24 +106,31 @@ static void bump(uint32_t *counter)
 // of them, and one event is counted when a flag that was down at the previous read is up.
 enum : uint8_t { kFlagFreeFall = 1u << 0, kFlagImpact = 1u << 1, kFlagOrient = 1u << 2, kFlagTilt = 1u << 3 };
 
+// The 6D position: the newest non-zero position bits of D6D_SRC (kept when a read shows
+// none, e.g. the watch held at 45 degrees), for the status and for the flip gesture. Taken
+// from every read, not only when the orientation flag rises, so it is known from the first
+// sample on and does not depend on whether the chip keeps the bits between changes.
+static uint8_t s_orient_now = 0;
+
 // Returns the flags now up, to pass back as `before` at the next read.
 static uint8_t count_builtin_events(uint8_t wake_up_src, uint8_t d6d_src, uint8_t func_src1, uint8_t before)
 {
+    const uint8_t position = static_cast<uint8_t>(d6d_src & LSM6_D6D_SRC_ORIENT_MASK);
+    const bool moved = position != 0 && position != s_orient_now;
+    if (position != 0) s_orient_now = position;
     uint8_t up = 0;
     if (wake_up_src & LSM6_WAKE_UP_SRC_FF_IA) up |= kFlagFreeFall;
     if (wake_up_src & LSM6_WAKE_UP_SRC_WU_IA) up |= kFlagImpact;
     if (d6d_src & LSM6_D6D_SRC_D6D_IA) up |= kFlagOrient;
     if (func_src1 & LSM6_FUNC_SRC1_TILT_IA) up |= kFlagTilt;
     const uint8_t rose = static_cast<uint8_t>(up & ~before);
-    if (rose != 0) {
+    if (rose != 0 || moved) {
         s_lock.lock();
         if (rose & kFlagFreeFall) s_status.free_falls++;
         if (rose & kFlagImpact) s_status.impacts++;
-        if (rose & kFlagOrient) {
-            s_status.orientation_changes++;
-            s_status.orientation = static_cast<uint8_t>(d6d_src & LSM6_D6D_SRC_ORIENT_MASK);
-        }
+        if (rose & kFlagOrient) s_status.orientation_changes++;
         if (rose & kFlagTilt) s_status.tilts++;
+        s_status.orientation = s_orient_now;
         s_lock.unlock();
     }
     return up;
@@ -225,6 +234,15 @@ static void acquisition_task(void)
                 const bool once_a_second = (s_status.samples_total % imu::kOdrHz) == 0;
                 s_lock.unlock();
                 if (once_a_second) read_pedometer();
+                // The 6D position as of this sample's read, and its gyro.
+                const bool gesture_done = flip_gesture_update(&s_gesture, t, s_orient_now, s.gyro);
+                const uint8_t progress = flip_gesture_progress(&s_gesture);
+                if (gesture_done || progress != s_status.gesture_progress) {
+                    s_lock.lock();
+                    if (gesture_done) s_status.gestures++;
+                    s_status.gesture_progress = progress;
+                    s_lock.unlock();
+                }
 
                 have_last = true;
                 last_t = t;

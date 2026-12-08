@@ -1,0 +1,4 @@
+start_ms,end_ms,label
+9103,16198,rest
+16198,26046,watch_prompt_flip_gesture
+26046,57166,rest_and_handling

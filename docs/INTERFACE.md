@@ -164,6 +164,11 @@ every sample over USB as CSV, which is what B's recordings are made with.
 
 They are printed at the end of every `# status` line.
 
+**Added 2026-12-08:** `gestures`, the completed flip gestures (the wearer's answer in the
+two-stage alert, `lib/imu_core/src/flip_gesture.h`), also at the end of the status line;
+`orientation` is now the current 6D position from every read (0 until the chip has
+reported one), not only the position at the last change.
+
 **Corrected 2026-12-08** (first test on the wrist): each counter now counts events, not
 reads. Before, one fall could add about 11 to `free_falls` and most tilts were missed,
 because the chip's flags are not latched on this board (`docs/SENSOR_NATIVE.md`). The

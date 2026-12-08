@@ -10,8 +10,11 @@
 #define LOW 0x0
 #define INPUT 0x0
 #define OUTPUT 0x1
-// Any pin number works; the XIAO's user LED is active LOW (Seeed's variant files).
+// Any pin numbers work; the XIAO's RGB LED is active LOW (Seeed's variant files: LEDR is
+// LED_BUILTIN, red; LEDG green; LEDB blue).
 #define LED_BUILTIN 11
+#define LEDG 12
+#define LEDB 13
 
 void pinMode(int pin, int mode);
 void digitalWrite(int pin, int value);

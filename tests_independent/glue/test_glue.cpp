@@ -49,6 +49,10 @@ struct ACall { std::string what; int arg; long pass; };
 std::vector<ACall> alerts;
 long updates = 0;
 long loop_kicks = 0;   // board_watchdog_kick_loop() calls
+// recorded apart from `alerts`, so the per-detection call lists above stay as they were
+std::vector<std::vector<std::string>> live;   // each setLive() call's lines
+std::vector<bool> prompt_led;                 // each setPrompt() argument
+int state_now = 0;                            // what Alerts::state() returns
 // board
 std::vector<std::string> board;
 uint32_t wdt_timeout = 0;
@@ -102,10 +106,21 @@ const char *stateName(State s)
 namespace Alerts {
 void begin() { g::alerts.push_back({"begin", 0, g::pass}); g::board.push_back("Alerts::begin"); }
 void update() { g::updates++; g::alerts.push_back({"update", 0, g::pass}); }
-void setState(State s) { g::alerts.push_back({"setState", (int)s, g::pass}); }
-bool sendSuspectedEvent(uint8_t score) { g::alerts.push_back({"sendSuspectedEvent", score, g::pass}); return true; }
+void setState(State s) { g::alerts.push_back({"setState", (int)s, g::pass}); g::state_now = (int)s; }
+bool sendSuspectedEvent(uint8_t score) { g::alerts.push_back({"sendSuspectedEvent", score, g::pass}); g::state_now = 2; return true; }
 bool sendTestEvent(uint8_t score) { g::alerts.push_back({"sendTestEvent", score, g::pass}); return true; }
 bool isConnected() { return true; }
+State state() { return (State)g::state_now; }
+bool sendPrompt() { g::alerts.push_back({"sendPrompt", 0, g::pass}); return true; }
+bool sendCancelled() { g::alerts.push_back({"sendCancelled", 0, g::pass}); return true; }
+void setPrompt(bool on) { g::prompt_led.push_back(on); }
+void endEpisode() { g::alerts.push_back({"endEpisode", 0, g::pass}); }
+void setLive(const char *const lines[], unsigned count)
+{
+    std::vector<std::string> v;
+    for (unsigned i = 0; i < count; i++) v.push_back(lines[i]);
+    g::live.push_back(v);
+}
 }  // namespace Alerts
 
 // ---- fakes: board.h and rtos sleep
@@ -375,16 +390,138 @@ static void sc_json()
     }
 }
 
+using synapsense::State;
+
+// The live values (lib/imu_core/src/live_values.h): five lines after every detection, the
+// state code as reported, the score clamped, no model with the Level 1 detector.
+static void sc_live()
+{
+    boot(0);
+    SECTION("five live lines per detection, after the state report");
+    g::script.push_back({false, State::Candidate, 77, true});
+    next_detection();
+    CHECK_EQ(g::live.size(), (size_t)1);
+    if (!g::live.empty()) {
+        const auto &v = g::live.back();
+        CHECK_EQ(v.size(), (size_t)5);
+        if (v.size() == 5) {
+            CHECK_EQ(v[0], std::string("D,1,77,-1,77,1"));   // Candidate, no model (Level 1), valid
+            CHECK(v[1].compare(0, 2, "M,") == 0 && v[2].compare(0, 4, "H,1,") == 0);
+            CHECK(v[3].compare(0, 2, "U,") == 0 && v[4].compare(0, 2, "G,") == 0);
+            for (auto &l : v) CHECK_MSG(l.size() <= 20, l);
+        }
+    }
+    SECTION("score above 100 clamped; a sensor fault reported as state 4 with ok 0");
+    g::script.push_back({false, State::Alert, 250, true});
+    next_detection();
+    if (!g::live.empty()) CHECK_EQ(g::live.back()[0], std::string("D,2,100,-1,100,1"));
+    g::status.sensor_ok = false;
+    next_detection();
+    if (!g::live.empty() && g::live.back().size() == 5) {
+        CHECK_EQ(g::live.back()[0].substr(0, 4), std::string("D,4,"));
+        CHECK_EQ(g::live.back()[2].substr(0, 4), std::string("H,0,"));
+    }
+    g::status.sensor_ok = true;
+}
+
+#if SYNAPSENSE_TWO_STAGE
+// ---------------------------------------------------------------- two-stage glue
+// Level 1 type here: a hit is a valid run with score >= 70; no model, so the re-alert rule
+// uses the score. The rules themselves are tested in host_tests/test_two_stage.cpp; these
+// scenarios check main_xiao.cpp wires them to Alerts and to the gesture counter.
+static int count(const std::vector<g::ACall> &v, const char *what)
+{
+    int n = 0;
+    for (auto &c : v) n += c.what == what ? 1 : 0;
+    return n;
+}
+static void sc_stage_alert()
+{
+    boot(0);
+    SECTION("nobody responds: P after 3 hits, never 'Alert' on the phone, the alert 15 s later");
+    int prompt_at = -1, alert_at = -1, alert_score = -1;
+    bool alert_state_early = false;
+    for (int i = 0; i < 30; i++) {
+        const bool ev = i == 6;
+        const State s = i < 6 ? State::Candidate : State::Alert;
+        g::script.push_back({ev, s, 85, true});
+        const auto calls = next_detection();
+        if (count(calls, "sendPrompt")) prompt_at = i;
+        for (auto &c : calls) {
+            if (c.what == "sendSuspectedEvent") { alert_at = i; alert_score = c.arg; }
+            if (c.what == "setState" && c.arg == 2 && alert_at < 0) alert_state_early = true;
+        }
+    }
+    CHECK_EQ(prompt_at, 2);
+    CHECK_EQ(alert_at, 17);
+    CHECK_EQ(alert_score, 85);
+    CHECK(!alert_state_early);
+    SECTION("the blue LED: on through the window, off after the alert");
+    CHECK(g::prompt_led.size() >= 20);
+    if (g::prompt_led.size() >= 20) {
+        CHECK(!g::prompt_led[1] && g::prompt_led[2] && g::prompt_led[16] && !g::prompt_led[17]);
+    }
+}
+static void sc_stage_gesture()
+{
+    boot(0);
+    SECTION("the gesture in the window, movement stopped: C, no alert, the phone never sees 'Alert'");
+    bool alerted = false, cancelled = false, alert_state = false;
+    for (int i = 0; i < 40; i++) {
+        const bool calm = i >= 8;   // stopped to make the gesture, and stays calm (else Level 1's
+                                    // re-alert rule, score >= 70 in 18 of 20 runs, would fire)
+        const State s = i < 9 ? State::Candidate : (i < 14 ? State::Alert : State::Cooldown);
+        g::script.push_back({i == 9, s, calm ? 10u : 85u, true});
+        if (i == 9) g::status.gestures++;   // seen by loop() within 10 ms, before this detection
+        const auto calls = next_detection();
+        alerted = alerted || count(calls, "sendSuspectedEvent") > 0;
+        cancelled = cancelled || count(calls, "sendCancelled") > 0;
+        for (auto &c : calls) if (c.what == "setState" && c.arg == 2) alert_state = true;
+    }
+    CHECK(cancelled);
+    CHECK(!alerted);
+    CHECK(!alert_state);
+    bool gesture_logged = false;
+    for (auto &l : fake::console_printf_lines()) gesture_logged = gesture_logged || l.find("gesture at") != std::string::npos;
+    CHECK(gesture_logged);
+}
+static void sc_stage_fault()
+{
+    boot(0);
+    SECTION("the sensor fails during the window: the held alert still goes out, then Fault");
+    int alert_at = -1;
+    for (int i = 0; i < 30; i++) {
+        if (i == 8) g::status.sensor_ok = false;
+        const bool ok = i < 8;
+        g::script.push_back({i == 6, ok ? (i < 6 ? State::Candidate : State::Alert) : State::Monitoring, 85, ok});
+        const auto calls = next_detection();
+        if (count(calls, "sendSuspectedEvent")) alert_at = i;
+    }
+    CHECK_EQ(alert_at, 17);
+    CHECK_EQ(g::state_now, 4);
+}
+#endif
+
 int main(int argc, char **argv)
 {
     const std::string sc = argc > 1 ? argv[1] : "";
+#if SYNAPSENSE_TWO_STAGE
+    if (sc == "stage_alert") sc_stage_alert();
+    else if (sc == "stage_gesture") sc_stage_gesture();
+    else if (sc == "stage_fault") sc_stage_fault();
+    else if (sc == "live") sc_live();
+    else if (sc == "--list") { std::printf("stage_alert stage_gesture stage_fault live\n"); return 0; }
+    else { std::printf("unknown scenario '%s'\n", sc.c_str()); return 2; }
+    return chk::report(("glue two-stage:" + sc).c_str());
+#endif
     if (sc == "setup") sc_setup();
     else if (sc == "cadence") sc_cadence();
     else if (sc == "jump") sc_jump();
     else if (sc == "wrap") sc_wrap();
     else if (sc == "mapping") sc_mapping();
     else if (sc == "json") sc_json();
-    else if (sc == "--list") { std::printf("setup cadence jump wrap mapping json\n"); return 0; }
+    else if (sc == "live") sc_live();
+    else if (sc == "--list") { std::printf("setup cadence jump wrap mapping json live\n"); return 0; }
     else { std::printf("unknown scenario '%s'\n", sc.c_str()); return 2; }
     return chk::report(("glue:" + sc).c_str());
 }

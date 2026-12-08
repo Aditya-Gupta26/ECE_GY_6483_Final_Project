@@ -28,7 +28,9 @@ typedef struct {
     uint32_t free_falls;         // free-fall events (below 312 mg for 115 ms)
     uint32_t impacts;            // wake-up events: a change of more than 3 g between samples
     uint32_t orientation_changes;// 6D orientation changes (60 degree threshold)
-    uint8_t  orientation;        // the last 6D position (D6D_SRC bits XL XH YL YH ZL ZH)
+    uint8_t  orientation;        // the 6D position now (D6D_SRC bits XL XH YL YH ZL ZH), 0 = not yet known
     uint32_t tilts;              // tilt events (about 35 degrees from the previous position)
     uint32_t steps;              // the pedometer's count (16 bits, restarts after a recovery)
+    uint32_t gestures;           // completed "I'm all right" flip gestures (flip_gesture.h)
+    uint8_t  gesture_progress;   // the gesture under way now: holds counted (flip_gesture_progress)
 } ImuStatus;

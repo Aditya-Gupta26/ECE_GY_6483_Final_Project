@@ -33,6 +33,7 @@
 #include "console.h"
 #include "hil_motion.h"
 #include "imu_format.h"
+#include "live_values.h"
 #include "motion_detector.h"
 #if SYNAPSENSE_DETECTOR_LEVEL >= 2
 // Level 2: the seizure-window model with the Level 1 score as a safety net (ROADMAP L2-4)
@@ -41,6 +42,22 @@ static synapsense::DetectorL2 s_detector;
 static synapsense::Detector s_detector;   // Level 1 (Part B as integrated on 2026-12-05)
 #endif
 static ImuSample s_window[imu::kWindowLen];
+
+#if SYNAPSENSE_TWO_STAGE
+// What the two-stage alert asks of the detector; only the Level 2 detector has a model.
+#if SYNAPSENSE_DETECTOR_LEVEL >= 2
+static bool detector_hit(const synapsense::Result &) { return s_detector.lastHit(); }
+static float detector_probability(void) { return s_detector.probability(); }
+static unsigned detector_path(void) { return s_detector.alertPath(); }
+#else
+static bool detector_hit(const synapsense::Result &r) { return r.valid && r.score >= 70u; }   // Level 1's threshold
+static float detector_probability(void) { return -1.0f; }   // no model
+static unsigned detector_path(void) { return 0; }
+#endif
+#include "two_stage.h"
+static synapsense::TwoStage s_stage;
+static uint32_t s_gestures_seen = 0;   // the acquisition's gesture counter at the last look
+#endif
 
 // The brief (section 4, step 6): on a suspected event, "timestamp it, save a short
 // sensor-data window". The 4 s window that triggered the latest event is kept in RAM
@@ -78,6 +95,53 @@ static Alerts::State mapDetectorState(synapsense::State value)
         case synapsense::State::Cooldown: return Alerts::State::Cooldown;
     }
     return Alerts::State::Fault;
+}
+
+// The dashboard's live values, once a second (lib/imu_core/src/live_values.h): what the
+// detector saw, the motion, the sensor's health and its built-in counters. Sent best
+// effort on their own characteristic (Alerts::setLive).
+static void send_live_values(const synapsense::Result &result, const ImuStatus &status)
+{
+    live::Values v;
+    v.state = static_cast<unsigned>(Alerts::state());
+    v.score = result.score > 100u ? 100u : result.score;
+    v.flags = result.valid ? live::kLiveValid : 0u;
+#if SYNAPSENSE_DETECTOR_LEVEL >= 2
+    v.prob_pct = static_cast<int>(100.0f * s_detector.probability() + 0.5f);
+    v.level1 = s_detector.level1Score();
+    const synapsense::WindowFeatures &f = s_detector.features();
+    if (f.ok) {
+        v.acc_rms_g = f.acc_rms;
+        v.gyro_rms_dps = f.gyro_rms;
+        v.f_dom_hz = f.f_dom;
+        if (f.still) v.flags |= live::kLiveStill;
+    }
+    if (s_detector.netWaiting()) v.flags |= live::kLiveNetWaiting;
+#else
+    v.level1 = v.score;   // Level 1: the score is the rule's score; no model
+#endif
+#if SYNAPSENSE_TWO_STAGE
+    if (s_stage.promptActive(imu_now_ms())) v.flags |= live::kLivePrompt;
+    if (s_stage.holding()) v.flags |= live::kLiveHeld;
+    if (s_stage.cancelled()) v.flags |= live::kLiveCancelled;
+#endif
+    v.orientation = status.orientation;
+    v.sensor_ok = status.sensor_ok;
+    v.missed = status.samples_missed;
+    v.i2c_errors = status.i2c_errors;
+    v.rate_millihz = status.rate_millihz;
+    v.free_falls = status.free_falls;
+    v.impacts = status.impacts;
+    v.tilts = status.tilts;
+    v.steps = status.steps;
+    v.gestures = status.gestures;
+    v.gesture_progress = status.gesture_progress;
+    v.orientation_changes = status.orientation_changes;
+    char lines[live::kLines][live::kLineMax + 1];
+    const unsigned n = live::format(v, lines);
+    const char *ptrs[live::kLines];
+    for (unsigned i = 0; i < n; i++) ptrs[i] = lines[i];
+    Alerts::setLive(ptrs, n);
 }
 #endif
 
@@ -278,11 +342,39 @@ void loop()
     static ImuLineReader s_serial_line{};
     for (int i = 0; i < 64 && Serial.available(); i++) {
         const char *cmd = nullptr;
-        if (s_serial_line.push(static_cast<char>(Serial.read()), &cmd) && (cmd[0] == 'M' || cmd[0] == 'm')) {
+        if (!s_serial_line.push(static_cast<char>(Serial.read()), &cmd)) continue;
+        if (cmd[0] == 'M' || cmd[0] == 'm') {
             char mark[96];
             const int n = imu_format_mark(mark, sizeof(mark), imu_now_ms(), cmd + 1);
             if (n > 0) console_write(mark, static_cast<size_t>(n));
         }
+#if SYNAPSENSE_TWO_STAGE
+        // "P" + Enter: a test prompt, to practise or test the gesture with no seizure. The
+        // blue LED shows for the response window; with no response it ends in a test event.
+        if ((cmd[0] == 'P' || cmd[0] == 'p') && cmd[1] == '\0') {
+            s_stage.startTestPrompt(imu_now_ms());
+            Alerts::sendPrompt();
+            console_printf("two-stage: test prompt at t_ms=%lu (make the gesture, or wait for the test event)",
+                           static_cast<unsigned long>(imu_now_ms()));
+        }
+#endif
+    }
+#endif
+#if SYNAPSENSE_TWO_STAGE
+    // The wearer's flip gesture is seen by the acquisition thread (flip_gesture.h), which
+    // counts it; a new count is passed on within 10 ms and judged at the next detector run.
+    {
+        const ImuStatus st = imu_get_status();
+        const uint32_t at = imu_now_ms();
+        if (st.gestures != s_gestures_seen) {   // first: a completed gesture ends "under way"
+            s_gestures_seen = st.gestures;
+            const bool armed = s_stage.promptActive(at);
+            s_stage.onGesture(at);
+            console_printf("two-stage: gesture at t_ms=%lu (%s)", static_cast<unsigned long>(at),
+                           armed ? "prompt showing: judged at the next detector run" : "no prompt: ignored");
+        }
+        // A gesture under way (a turn into a still hold done) when the window closes may finish.
+        s_stage.setGestureUnderway(st.gesture_progress >= 2u, at);
     }
 #endif
     // Run the classifier every 1 s, while polling BLE every 10 ms.
@@ -305,6 +397,34 @@ void loop()
                                                count, windowNow);
         STALL_MARK(11);
 #if defined(SYNAPSENSE_BLE)
+#if SYNAPSENSE_TWO_STAGE
+        // Two stages (include/two_stage.h): the prompt on the watch first; the phone only if
+        // nobody responds. Runs on every detector run, valid or not, so a held alert still
+        // goes out at the end of its window even if the sensor fails meanwhile.
+        const synapsense::StageOut stage =
+            s_stage.onRun(result, detector_hit(result), detector_probability(), detector_path(), windowNow);
+        if (stage.prompt) Alerts::sendPrompt();
+        if (stage.cancelled) Alerts::sendCancelled();
+        if (stage.alert) {
+            const uint8_t score = static_cast<uint8_t>(stage.score > 100 ? 100 : stage.score);
+            if (stage.test) Alerts::sendTestEvent(score);
+            else Alerts::sendSuspectedEvent(score);
+            console_printf("two-stage: %s%s", stage.test ? "no response to the test prompt: test event sent"
+                                                         : "no response on the watch: alert sent",
+                           stage.afterCancel ? " (after a cancel: the model kept saying seizure)" : "");
+        }
+        if (!stage.alert || stage.test) {
+            if (!status.sensor_ok) {
+                Alerts::setState(Alerts::State::Fault);
+            } else if (result.valid) {
+                Alerts::setState(mapDetectorState(s_stage.reportedState(result.state)));
+            } else if (count >= imu::kWindowLen) {
+                Alerts::setState(Alerts::State::Fault);
+            }
+        }
+        Alerts::setPrompt(s_stage.promptActive(windowNow));
+        if (stage.episodeOver) Alerts::endEpisode();
+#else
         if (!status.sensor_ok) {
             Alerts::setState(Alerts::State::Fault);
         } else if (result.valid) {
@@ -319,6 +439,8 @@ void loop()
             // Full but invalid window: quality fault. Initial <4s warm-up not fault.
             Alerts::setState(Alerts::State::Fault);
         }
+#endif
+        send_live_values(result, status);
 #endif
         STALL_MARK(12);
         // The alert (LED, BLE) is out first; then the slower write-out of the window.

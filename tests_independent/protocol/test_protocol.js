@@ -92,6 +92,17 @@ function deliver(bytes) {
 function parseThrows(raw) {
   try { ev('parsePacket')(raw); return false; } catch (e) { return true; }
 }
+// Live values arrive on their own characteristic (onLiveChanged / parseLive).
+function deliverLive(bytes) {
+  const buf = new ArrayBuffer(bytes.length + 5);
+  new Uint8Array(buf).set(bytes, 2);
+  const before = logs.length;
+  ev('onLiveChanged')({ target: { value: new DataView(buf, 2, bytes.length) } });
+  return logs.slice(before).some(l => l.includes('Bad live line'));
+}
+function liveThrows(raw) {
+  try { ev('parseLive')(raw); return false; } catch (e) { return true; }
+}
 
 // ---------------------------------------------------------------- constants parity
 section = 'UUIDs and name: firmware vs dashboard';
@@ -100,6 +111,9 @@ const fwSvc = (alertsSrc.match(/kServiceUuid\[\]\s*=\s*"([^"]+)"/) || [])[1];
 const fwChr = (alertsSrc.match(/kNotifyUuid\[\]\s*=\s*"([^"]+)"/) || [])[1];
 const fwName = (alertsSrc.match(/setLocalName\("([^"]+)"\)/) || [])[1];
 check(fwSvc && fwSvc === ev('SERVICE_UUID'), 'service UUID ' + fwSvc + ' vs ' + ev('SERVICE_UUID'));
+const fwLive = (alertsSrc.match(/kLiveUuid\[\]\s*=\s*"([^"]+)"/) || [])[1];
+check(fwLive && fwLive === ev('LIVE_UUID'), 'live UUID ' + fwLive + ' vs ' + ev('LIVE_UUID'));
+check(fwLive === 'c6b1d0e3-3c2a-4b7f-92bc-4a5f35d60a11', 'live UUID as in docs/ROADMAP.md appendix A: ' + fwLive);
 check(fwChr && fwChr === ev('NOTIFY_UUID'), 'notify UUID ' + fwChr + ' vs ' + ev('NOTIFY_UUID'));
 check(fwSvc === fwSvc.toLowerCase() && fwChr === fwChr.toLowerCase(), 'UUIDs lower case (Web Bluetooth requires it)');
 check(fwName && fwName.startsWith(ev('NAME_PREFIX')), 'advertised name ' + fwName + ' matches namePrefix ' + ev('NAME_PREFIX'));
@@ -117,15 +131,44 @@ section = 'firmware messages (connected session)';
 const lines = fs.readFileSync(dumpPath, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
 check(lines.length > 4000, 'message dump has ' + lines.length + ' lines');
 reset(true);
-let nE = 0, nT = 0, nS = 0;
+let nE = 0, nT = 0, nS = 0, nP = 0, nC = 0, nLive = 0, nAfter = 0;
 const seqSeen = { E: new Set(), T: new Set() };
 for (const msg of lines) {
   const bytes = Buffer.from(msg.raw, 'latin1');
   check(bytes.length >= 1 && bytes.length <= 20, 'length ' + bytes.length + ': ' + msg.raw);
   const len0 = historyLen();
   const st0 = state();
+  if (msg.type === 'live') {
+    nLive++;
+    check(!deliverLive(bytes), 'rejected valid live line ' + msg.raw);
+    const p = msg.raw.split(',');
+    const L = ev('live');
+    const num = i => Number(p[i]);
+    const want = {
+      D: () => L.D && L.D.state === num(1) && L.D.score === num(2) && L.D.prob === num(3) && L.D.level1 === num(4) && L.D.flags === num(5),
+      M: () => L.M && L.M.acc === num(1) && L.M.gyro === num(2) && L.M.fdom === num(3) && L.M.orient === num(4),
+      H: () => L.H && L.H.ok === num(1) && L.H.missed === num(2) && L.H.errors === num(3) && L.H.rate === num(4),
+      U: () => L.U && L.U.falls === num(1) && L.U.impacts === num(2) && L.U.tilts === num(3) && L.U.steps === num(4),
+      G: () => L.G && L.G.gestures === num(1) && L.G.orientChanges === num(2) && L.G.progress === num(3),
+    }[p[0]];
+    check(want && want(), msg.raw + ' read as ' + JSON.stringify(L[p[0]]));
+    check(historyLen() === len0 && state() === st0, msg.raw + ' must not touch history or state');
+    continue;
+  }
+  const toastBefore = elements.alertToast && elements.alertToast.classList.contains('show');
+  if (elements.alertToast) elements.alertToast.classList.remove('show');
   const bad = deliver(bytes);
   check(!bad, 'rejected valid firmware message ' + JSON.stringify(msg.raw));
+  if (msg.type === 'P' || msg.type === 'C') {
+    if (msg.type === 'P') nP++; else nC++;
+    const h = ev('history[0]');
+    check(historyLen() === Math.min(len0 + 1, 100), msg.raw + ' adds one (quiet) history entry');
+    check(h && h.kind === msg.type && h.sequence === msg.seq, msg.raw + ' read as ' + JSON.stringify(h && { kind: h.kind, sequence: h.sequence }));
+    check(!elements.alertToast.classList.contains('show'), msg.raw + ' must not show the toast (no alarm before stage 2)');
+    check(state() === st0, msg.raw + ' keeps the state ' + st0 + ', got ' + state());
+    continue;
+  }
+  void toastBefore;
   if (msg.type === 'S') {
     nS++;
     check(state() === fwStates[msg.state], msg.raw + ' -> state ' + state() + ', expected ' + fwStates[msg.state]);
@@ -141,16 +184,100 @@ for (const msg of lines) {
     else check(state() === st0, msg.raw + ' (test event while connected) keeps state ' + st0 + ', got ' + state());
     check(elements.alertToast.classList.contains('show'), msg.raw + ' shows the toast');
     if (msg.type === 'E') check(elements.toastText.textContent.includes('rule score ' + msg.score + '/100'), 'toast shows score: ' + elements.toastText.textContent);
+    if (msg.type === 'E') {
+      check(h.afterCancel === !!msg.afterCancel, msg.raw + ' after a cancel: ' + !!msg.afterCancel + ', read ' + h.afterCancel);
+      if (msg.afterCancel) {
+        nAfter++;
+        check(elements.toastTitle.textContent.includes('cancelled'), 'toast says the wearer cancelled: ' + elements.toastTitle.textContent);
+      }
+    }
   }
 }
+check(nP >= 3 && nC >= 2 && nAfter >= 1 && nLive >= 15, 'counts P/C/after-cancel/live ' + nP + '/' + nC + '/' + nAfter + '/' + nLive);
 check(nS >= 5 && nE > 1000 && nT > 500, 'counts S/E/T ' + nS + '/' + nE + '/' + nT);
 check(seqSeen.E.size === 1000 && seqSeen.T.size === 1000, 'every sequence number 0..999 seen for E and T: ' + seqSeen.E.size + '/' + seqSeen.T.size);
 
-section = 'firmware messages through parsePacket (fresh state each)';
+section = 'firmware messages through parsePacket / parseLive (fresh state each)';
 for (const msg of lines) {
   reset(true);
-  check(!parseThrows(msg.raw), 'parsePacket threw on ' + msg.raw);
+  if (msg.type === 'live') {
+    check(!liveThrows(msg.raw), 'parseLive threw on ' + msg.raw);
+    check(parseThrows(msg.raw), 'a live line must not be accepted as an alert message: ' + msg.raw);
+  } else {
+    check(!parseThrows(msg.raw), 'parsePacket threw on ' + msg.raw);
+  }
 }
+
+section = 'two-stage messages: malformed P / C rejected; a cancel then an alert with another seq is a plain alert';
+for (const raw of ['P', 'P,', 'P,1000', 'P,-1', 'P,1,2', 'P,a', 'p,1', 'C', 'C,', 'C,1000', 'C,1,2', 'C,1.0', 'C, 1', 'P,1e2']) {
+  reset(true);
+  check(parseThrows(raw), 'accepted malformed ' + JSON.stringify(raw));
+}
+reset(true);
+ev('cancelledSeqs.clear()');
+deliver(Buffer.from('P,12')); deliver(Buffer.from('C,12'));
+deliver(Buffer.from('E,13,5000,90'));
+check(ev('history[0].afterCancel') === false, 'E,13 after C,12: not after a cancel');
+deliver(Buffer.from('E,12,6000,95'));
+check(ev('history[0].afterCancel') === true, 'E,12 after C,12: after a cancel');
+
+section = 'live lines: malformed rejected, nothing changed';
+const goodD = 'D,1,50,50,50,1';
+for (const raw of ['', 'D', 'D,', 'D,1,2,3,4', 'D,1,2,3,4,5,6', 'D,10,0,0,0,0', 'D,1,101,0,0,0', 'D,1,0,-2,0,0',
+                   'D,1,0,101,0,0', 'D,1,0,0,0,64', 'D,1,0,0,0,1.5', 'D, 1,0,0,0,0', 'M,1,2,3', 'M,100000,0,0,0',
+                   'M,0,0,0,64', 'H,2,0,0,0', 'H,1,100000,0,0', 'U,1000,0,0,0', 'U,0,0,0,65536', 'G,1', 'G,1,2', 'G,1,2,3,4', 'G,1,2,10',
+                   'X,1', 'S,1', 'E,1,2,3', 'd,1,0,0,0,0', 'constructor,1', '__proto__,1,2']) {
+  reset(true);
+  ev('parseLive')(goodD);
+  const before = JSON.stringify(ev('live.D'));
+  check(liveThrows(raw), 'parseLive accepted malformed ' + JSON.stringify(raw));
+  check(deliverLive(Buffer.from(raw, 'utf8')), 'onLiveChanged did not flag ' + JSON.stringify(raw));
+  check(JSON.stringify(ev('live.D')) === before, JSON.stringify(raw) + ' changed the live values');
+}
+section = 'live panel text';
+reset(true);
+ev('connected = true; liveChar = {}');
+for (const raw of ['D,1,87,87,74,13', 'M,1235,321,43,32', 'H,1,0,2,5263', 'U,1,3,18,8', 'G,2,19,3']) ev('parseLive')(raw);
+check(elements.lvScore.textContent === '87 / 100', 'score ' + elements.lvScore.textContent);
+check(elements.lvProb.textContent === '87%', 'probability ' + elements.lvProb.textContent);
+check(elements.lvPrompt.textContent === 'Showing (blue)', 'prompt ' + elements.lvPrompt.textContent);
+check(elements.lvPromptSub.textContent === 'Gesture: 3 of 5 positions held', 'gesture progress ' + elements.lvPromptSub.textContent);
+check(elements.lvAcc.textContent === '1.24 g' || elements.lvAcc.textContent === '1.23 g', 'acc ' + elements.lvAcc.textContent);
+check(elements.lvRhythm.textContent === '4.3 Hz', 'rhythm ' + elements.lvRhythm.textContent);
+check(elements.lvOrient.textContent === 'Face up', 'orientation ' + elements.lvOrient.textContent);
+check(elements.lvHealth.textContent.startsWith('52.63 Hz'), 'health ' + elements.lvHealth.textContent);
+check(elements.lvCounters.textContent === '18 tilts · 8 steps', 'counters ' + elements.lvCounters.textContent);
+check(elements.liveAge.textContent === 'Live, every second', 'age ' + elements.liveAge.textContent);
+ev('parseLive')('D,0,0,-1,0,0');
+check(elements.lvProb.textContent === 'No model', 'no model: ' + elements.lvProb.textContent);
+
+section = 'family email: never sent when off; sent with the right fields when on';
+const sent = [];
+ctx.fetch = (url, opts) => { sent.push({ url, body: JSON.parse(opts.body) }); return Promise.resolve({ ok: true, status: 200 }); };
+const store = {};
+ctx.localStorage = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
+reset(true);
+deliver(Buffer.from('E,21,9000,88'));
+check(sent.length === 0, 'no email without settings');
+store['synapsense.familyEmail'] = JSON.stringify({ enabled: false, emailTo: 'a@b.c', emailService: 's', emailTemplate: 't', emailKey: 'k' });
+deliver(Buffer.from('E,22,9100,88'));
+check(sent.length === 0, 'no email when switched off');
+store['synapsense.familyEmail'] = JSON.stringify({ enabled: true, emailTo: 'a@b.c', emailService: 's', emailTemplate: 't', emailKey: 'k' });
+deliver(Buffer.from('T,23,9200,88'));
+deliver(Buffer.from('P,24')); deliver(Buffer.from('C,24'));
+check(sent.length === 0, 'no email for a test event, a prompt or a cancel');
+deliver(Buffer.from('E,25,9300,88'));
+check(sent.length === 1, 'one email for an alert, got ' + sent.length);
+if (sent.length === 1) {
+  const b = sent[0].body;
+  check(sent[0].url === 'https://api.emailjs.com/api/v1.0/email/send', 'EmailJS REST endpoint: ' + sent[0].url);
+  check(b.service_id === 's' && b.template_id === 't' && b.user_id === 'k', 'EmailJS ids: ' + JSON.stringify(b));
+  check(b.template_params.to_email === 'a@b.c', 'recipient from the settings');
+  check(/88\/100/.test(b.template_params.message) && /did not respond/.test(b.template_params.message), 'message: ' + b.template_params.message);
+  check(/not an emergency service/.test(b.template_params.message), 'says it is not an emergency service');
+}
+const addresses = (html.match(/[\w.+-]+@[\w-]+\.[\w.-]+/g) || []).filter(a => a !== 'name@example.com');
+check(addresses.length === 0, 'no email address written into web/index.html: ' + addresses.join(', '));
 
 section = 'test event while not connected -> demo state';
 reset(false);

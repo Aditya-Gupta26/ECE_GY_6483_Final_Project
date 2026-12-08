@@ -66,6 +66,31 @@
     .event-title { font-size: 13px; font-weight: 750; }
     .event-chip { padding: 4px 7px; font-size: 10px; font-weight: 760; border-radius: 5px; white-space: nowrap; color: #ffbdc7; background: #492d38; }
     .event.test .event-chip { color: #ffd49f; background: #45392c; }
+    .event.quiet { border-left-color: #5b7d8a; }
+    .event.quiet .event-chip { color: #b8d6df; background: #22404c; }
+    .event.cancel { border-left-color: var(--mint); }
+    .event.cancel .event-chip { color: #adf4df; background: #1d4a44; }
+    .live { margin-top: 28px; padding: 22px; }
+    .live-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 15px; }
+    .live h2, .settings summary { font-size: 17px; letter-spacing: -.3px; margin: 0; }
+    .live-age { color: var(--muted); font-size: 12px; }
+    .live.stale .live-grid, .live.stale .live-chart { opacity: .42; }
+    .live-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .live-cell { background: #0f2532; border: 1px solid var(--line); border-radius: 13px; padding: 12px 13px; min-width: 0; }
+    .live-label { color: var(--muted); font-size: 11px; margin-bottom: 5px; }
+    .live-value { font-weight: 730; font-size: 16px; letter-spacing: -.3px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .live-sub { color: #a5bac5; font-size: 11px; margin-top: 3px; line-height: 1.45; overflow-wrap: anywhere; }
+    .live-chart { display: block; margin-top: 12px; width: 100%; height: 90px; background: #0d202d; border: 1px solid var(--line); border-radius: 13px; }
+    .live-legend { display: flex; flex-wrap: wrap; gap: 14px; color: var(--muted); font-size: 11px; margin-top: 7px; }
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+    .settings { margin-top: 28px; padding: 20px 22px; }
+    .settings summary { cursor: pointer; font-weight: 750; }
+    .field { display: grid; gap: 5px; margin-top: 12px; font-size: 12px; color: var(--muted); }
+    .field input { font: inherit; font-size: 13px; color: var(--text); background: #0d202d; border: 1px solid #365465; border-radius: 10px; padding: 9px 11px; }
+    .check { display: flex; gap: 8px; align-items: center; margin-top: 13px; font-size: 13px; }
+    .settings-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+    .settings-actions .button { min-height: 36px; padding: 7px 11px; font-size: 11px; }
+    .settings-note { color: var(--muted); font-size: 12px; line-height: 1.55; margin: 10px 0 0; }
     .event-sub { margin-top: 7px; font-size: 12px; color: #a5bac5; line-height: 1.5; }
     .history-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 17px; }
     .history-actions .button { min-height: 36px; padding: 7px 11px; font-size: 11px; }
@@ -89,6 +114,8 @@
       .summary-cell { padding: 14px 15px; }
       .summary-value { font-size: 17px; }
       .history { padding: 18px 16px; }
+      .live, .settings { padding: 18px 16px; }
+      .live-grid { grid-template-columns: 1fr 1fr; }
     }
     @media(max-width:360px) {
       .brand { font-size: 18px; }
@@ -132,6 +159,23 @@
       <div class="summary-cell"><div class="summary-label">Events this session</div><div class="summary-value" id="countMetric">0</div></div>
     </div>
 
+    <section class="card live stale" id="livePanel" aria-labelledby="liveTitle">
+      <div class="live-header"><h2 id="liveTitle">Live values</h2><span class="live-age" id="liveAge">Not connected</span></div>
+      <div class="live-grid">
+        <div class="live-cell"><div class="live-label">Alert score</div><div class="live-value" id="lvScore">–</div><div class="live-sub" id="lvState">–</div></div>
+        <div class="live-cell"><div class="live-label">Model probability</div><div class="live-value" id="lvProb">–</div><div class="live-sub">Seizure-like jerking in the last 4 s</div></div>
+        <div class="live-cell"><div class="live-label">Backup rule score</div><div class="live-value" id="lvLevel1">–</div><div class="live-sub" id="lvNet">–</div></div>
+        <div class="live-cell"><div class="live-label">Movement</div><div class="live-value" id="lvAcc">–</div><div class="live-sub" id="lvGyro">–</div></div>
+        <div class="live-cell"><div class="live-label">Rhythm</div><div class="live-value" id="lvRhythm">–</div><div class="live-sub" id="lvStill">–</div></div>
+        <div class="live-cell"><div class="live-label">Watch prompt</div><div class="live-value" id="lvPrompt">–</div><div class="live-sub" id="lvPromptSub">–</div></div>
+        <div class="live-cell"><div class="live-label">Orientation</div><div class="live-value" id="lvOrient">–</div><div class="live-sub" id="lvOrientSub">–</div></div>
+        <div class="live-cell"><div class="live-label">Sensor</div><div class="live-value" id="lvSensor">–</div><div class="live-sub" id="lvHealth">–</div></div>
+        <div class="live-cell"><div class="live-label">Sensor's own detectors</div><div class="live-value" id="lvCounters">–</div><div class="live-sub" id="lvCounters2">–</div></div>
+      </div>
+      <canvas class="live-chart" id="liveChart" width="700" height="90" aria-label="Alert score and model probability over the last 60 seconds"></canvas>
+      <div class="live-legend"><span><span class="dot" style="background:#ff8c98"></span>Alert score</span><span><span class="dot" style="background:#67e3c6"></span>Model probability</span><span>Last 60 s</span></div>
+    </section>
+
     <section class="card history" aria-labelledby="historyTitle">
       <div class="history-header"><h2 id="historyTitle">Event history</h2><span class="history-count" id="historyCount">0 events</span></div>
       <div class="events" id="eventsList"><div class="empty">No events yet.</div></div>
@@ -140,7 +184,22 @@
         <button class="button secondary" id="clearBtn" type="button" disabled>Clear history</button>
       </div>
     </section>
-    <footer class="footer">ECE-GY-6483 Real Time Embedded System Group Project by GROUP 14 (Hongrui Zhuang, Aditya Gupta, Tianqi Zhen)</footer>
+
+    <details class="card settings" id="emailSettings">
+      <summary>Family email (optional)</summary>
+      <p class="settings-note">When an alert reaches this page, which means the wearer did not respond on the watch, this page can email a family member through EmailJS. The address and keys are kept in this browser only. The email goes out only while this page is open, connected to the watch and online.</p>
+      <label class="field">Family email address<input type="email" id="emailTo" autocomplete="off" placeholder="name@example.com"></label>
+      <label class="field">EmailJS service ID<input type="text" id="emailService" autocomplete="off" spellcheck="false"></label>
+      <label class="field">EmailJS template ID<input type="text" id="emailTemplate" autocomplete="off" spellcheck="false"></label>
+      <label class="field">EmailJS public key<input type="text" id="emailKey" autocomplete="off" spellcheck="false"></label>
+      <label class="check"><input type="checkbox" id="emailEnabled"> Email the family when an alert arrives</label>
+      <div class="settings-actions">
+        <button class="button secondary" type="button" id="emailSave">Save</button>
+        <button class="button secondary" type="button" id="emailTest">Send test email</button>
+      </div>
+      <p class="settings-note" id="emailStatus" role="status"></p>
+    </details>
+    <footer class="footer">ECE-GY-6483 Real Time Embedded System Group Project by GROUP 14 (Hongrui Zhuang, Aditya Gupta, Tianqi Zhen)<br>Student prototype, not a medical device. It does not call emergency services.</footer>
   </main>
 
   <div class="toast" id="alertToast" role="alert" aria-live="assertive">
@@ -154,11 +213,16 @@
 
     const SERVICE_UUID = 'c6b1d0e0-3c2a-4b7f-92bc-4a5f35d60a11';
     const NOTIFY_UUID = 'c6b1d0e1-3c2a-4b7f-92bc-4a5f35d60a11';
+    // Live values (firmware lib/imu_core/src/live_values.h): their own characteristic, optional.
+    const LIVE_UUID = 'c6b1d0e3-3c2a-4b7f-92bc-4a5f35d60a11';
     const NAME_PREFIX = 'SynapSense';
     const $ = id => document.getElementById(id);
-    let device = null, notifyChar = null, connected = false, busy = false;
+    let device = null, notifyChar = null, liveChar = null, connected = false, busy = false;
     let deviceState = 'disconnected', demoSession = false;
     const history = [], seenPackets = new Set(), maxHistory = 100;
+    // Two-stage alert (docs/ROADMAP.md L2-8): sequence numbers the wearer cancelled on the watch,
+    // so an alert that still comes for one of them can say so.
+    const cancelledSeqs = new Set();
     const stateMap = { 0:'monitoring', 1:'candidate', 2:'alert', 3:'cooldown', 4:'fault' };
     const descriptions = {
       disconnected: ['Disconnected','Connect to your wearable to receive live updates'],
@@ -331,11 +395,13 @@
       stopAlertSound();
       if (navigator.vibrate) { try { navigator.vibrate(0); } catch (_) {} }
     }
-    function showToast(test, score) {
-      $('toastTitle').textContent = test ? 'Demo / test alert' : 'Suspected motion event';
+    function showToast(test, score, afterCancel) {
+      $('toastTitle').textContent = test ? 'Demo / test alert' : (afterCancel ? 'Alert after the wearer cancelled' : 'Suspected motion event');
       $('toastText').textContent = test
         ? 'This is test, No real seizure was detected'
-        : 'The wearable reported a matching motion pattern (rule score ' + score + '/100). Not a diagnosis';
+        : afterCancel
+          ? 'The wearer cancelled on the watch, but strong seizure-like movement went on (rule score ' + score + '/100). Not a diagnosis'
+          : 'The wearable reported a matching motion pattern and the wearer did not respond on the watch (rule score ' + score + '/100). Not a diagnosis';
       $('alertToast').classList.add('show');
       if (soundEnabled && audioContext && audioContext.state === 'running') {
         if (test) playTones(true);
@@ -345,10 +411,18 @@
         try { navigator.vibrate([180,100,180]); } catch (_) { /* optional */ }
       }
     }
-    function appendEvent({test, sequence, uptime, score, raw}) {
-      history.unshift({test,sequence,uptime,score,raw,time:new Date()});
+    function appendEvent({test, sequence, uptime, score, raw, afterCancel}) {
+      const entry = {kind: test ? 'T' : 'E', test, sequence, uptime, score, raw, afterCancel: !!afterCancel, email: '', time: new Date()};
+      history.unshift(entry);
       if (history.length > maxHistory) history.pop();
-      renderEvents(); updateUI(); showToast(test,score);
+      renderEvents(); updateUI(); showToast(test, score, !!afterCancel);
+      return entry;
+    }
+    // A stage-1 prompt (P) or a cancel on the watch (C): a quiet line in the history only.
+    function appendQuiet(kind, sequence, raw) {
+      history.unshift({kind, test: false, sequence, uptime: null, score: null, raw, afterCancel: false, email: '', time: new Date()});
+      if (history.length > maxHistory) history.pop();
+      renderEvents(); updateUI();
     }
     function renderEvents() {
       const list = $('eventsList');
@@ -360,15 +434,22 @@
       }
       history.forEach(ev => {
         const card = document.createElement('article');
-        card.className = 'event' + (ev.test ? ' test' : '');
+        const kind = ev.kind || (ev.test ? 'T' : 'E');
+        card.className = 'event' + (kind === 'T' ? ' test' : kind === 'P' ? ' quiet' : kind === 'C' ? ' cancel' : '');
         const head = document.createElement('div'); head.className = 'event-head';
         const title = document.createElement('span'); title.className = 'event-title';
-        title.textContent = ev.test ? 'Simulated alert' : 'Suspected motion event';
+        title.textContent = kind === 'T' ? 'Simulated alert'
+          : kind === 'P' ? 'Prompt shown on the watch'
+          : kind === 'C' ? 'Wearer responded on the watch'
+          : ev.afterCancel ? 'Alert after the wearer cancelled' : 'Suspected motion event';
         const chip = document.createElement('span'); chip.className = 'event-chip';
-        chip.textContent = ev.test ? 'TEST' : 'DEVICE';
+        chip.textContent = kind === 'T' ? 'TEST' : kind === 'P' ? 'WATCH' : kind === 'C' ? 'CANCELLED' : 'DEVICE';
         head.append(title,chip);
         const details = document.createElement('div'); details.className = 'event-sub';
-        details.textContent = ev.time.toLocaleString() + ' · Rule score ' + ev.score + '/100';
+        details.textContent = ev.time.toLocaleString() + ' · ' + (
+          kind === 'P' ? 'No alert yet: the wearer can respond on the watch'
+          : kind === 'C' ? 'No alert sent'
+          : 'Rule score ' + ev.score + '/100' + (ev.email ? ' · ' + ev.email : ''));
         card.append(head,details); list.append(card);
       });
     }
@@ -386,7 +467,18 @@
         if (seenPackets.size > 150) seenPackets.clear();
         if (kind === 'E') setState('alert');
         else if (!connected) setState('demo');
-        appendEvent({test:kind === 'T',sequence,uptime,score,raw});
+        const afterCancel = kind === 'E' && cancelledSeqs.has(sequence);
+        const entry = appendEvent({test:kind === 'T',sequence,uptime,score,raw,afterCancel});
+        if (kind === 'E') emailFamily(entry);
+      } else if (kind === 'P' || kind === 'C') {
+        if (parts.length !== 2 || !/^\d+$/.test(parts[1])) throw Error('Invalid prompt fields');
+        const sequence = Number(parts[1]);
+        if (!Number.isSafeInteger(sequence) || sequence > 999) throw Error('Invalid prompt values');
+        if (kind === 'C') {
+          if (cancelledSeqs.size >= 50) cancelledSeqs.clear();
+          cancelledSeqs.add(sequence);
+        }
+        appendQuiet(kind, sequence, raw);
       } else if (kind === 'S') {
         if (parts.length < 2 || parts.length > 3 || !/^\d+$/.test(parts[1])) throw Error('Invalid status fields');
         const state = Number(parts[1]);
@@ -401,10 +493,174 @@
       log('RX ' + raw);
       try { parsePacket(raw); } catch(err) { log('Bad BLE packet: ' + err.message); }
     }
+    // ---- live values: D, M, H, U, G lines (see LIVE_UUID); every field checked before use
+    const live = { at: 0, D: null, M: null, H: null, U: null, G: null };
+    const liveHistory = [];   // the last 60 D lines: {score, prob}
+    const LIVE_FIELDS = { D: 6, M: 5, H: 5, U: 5, G: 4 };
+    const orientNames = { 32: 'Face up', 16: 'Face down', 8: 'On its side', 4: 'On its side', 2: 'On its end', 1: 'On its end', 0: 'Not flat' };
+    function liveNumber(text, max) {
+      if (!/^\d+$/.test(text)) throw Error('Invalid live number');
+      const value = Number(text);
+      if (!Number.isSafeInteger(value) || value > max) throw Error('Live value out of range');
+      return value;
+    }
+    function parseLive(raw) {
+      const parts = raw.split(',');
+      const kind = parts[0];
+      if (!Object.prototype.hasOwnProperty.call(LIVE_FIELDS, kind) || parts.length !== LIVE_FIELDS[kind]) throw Error('Invalid live line');
+      const n = (i, max) => liveNumber(parts[i], max);
+      if (kind === 'D') {
+        const prob = parts[3] === '-1' ? -1 : n(3, 100);
+        live.D = { state: n(1, 9), score: n(2, 100), prob, level1: n(4, 100), flags: n(5, 63) };
+        liveHistory.push({ score: live.D.score, prob });
+        if (liveHistory.length > 60) liveHistory.shift();
+      } else if (kind === 'M') live.M = { acc: n(1, 99999), gyro: n(2, 9999), fdom: n(3, 999), orient: n(4, 63) };
+      else if (kind === 'H') live.H = { ok: n(1, 1), missed: n(2, 99999), errors: n(3, 99999), rate: n(4, 9999) };
+      else if (kind === 'U') live.U = { falls: n(1, 999), impacts: n(2, 999), tilts: n(3, 9999), steps: n(4, 65535) };
+      else live.G = { gestures: n(1, 99999), orientChanges: n(2, 99999), progress: n(3, 9) };
+      live.at = Date.now();
+      renderLive();
+    }
+    function onLiveChanged(event) {
+      const data = event.target.value;
+      const raw = new TextDecoder('utf-8').decode(data.buffer.slice(data.byteOffset,data.byteOffset + data.byteLength));
+      try { parseLive(raw); } catch(err) { log('Bad live line: ' + err.message); }
+    }
+    function renderLive() {
+      const set = (id, text) => { $(id).textContent = text; };
+      const {D, M, H, U, G} = live;
+      if (D) {
+        set('lvScore', D.score + ' / 100');
+        set('lvState', (descriptions[stateMap[D.state]] || ['Unknown state'])[0]);
+        set('lvProb', D.prob < 0 ? 'No model' : D.prob + '%');
+        set('lvLevel1', D.level1 + ' / 100');
+        set('lvNet', D.flags & 4 ? 'Waiting for the seizure pattern' : 'Not waiting');
+        set('lvStill', D.flags & 2 ? 'Wrist still' : 'Wrist moving');
+        set('lvPrompt', D.flags & 8 ? 'Showing (blue)' : D.flags & 32 ? 'Wearer responded' : 'Off');
+        set('lvPromptSub', G && G.progress > 0 ? 'Gesture: ' + G.progress + ' of 5 positions held'
+          : D.flags & 16 ? 'An alert waits for the response window'
+          : D.flags & 1 ? 'Detector window usable' : 'Detector window not usable');
+      }
+      if (M) {
+        set('lvAcc', (M.acc / 1000).toFixed(2) + ' g');
+        set('lvGyro', M.gyro + ' °/s rotation (RMS, 4 s)');
+        set('lvRhythm', D && (D.flags & 2) ? 'None (wrist still)' : M.fdom ? (M.fdom / 10).toFixed(1) + ' Hz' : 'None');
+        set('lvOrient', orientNames[M.orient] || 'Mixed');
+      }
+      if (G) set('lvOrientSub', G.orientChanges + ' changes, ' + G.gestures + ' flip gestures since start');
+      if (H) {
+        set('lvSensor', H.ok ? 'OK' : 'Fault');
+        set('lvHealth', (H.rate / 100).toFixed(2) + ' Hz · ' + H.missed + ' missed · ' + H.errors + ' read errors');
+      }
+      if (U) {
+        set('lvCounters', U.tilts + ' tilts · ' + U.steps + ' steps');
+        set('lvCounters2', U.falls + ' free-falls · ' + U.impacts + ' impacts since start');
+      }
+      drawLiveChart();
+      updateLiveAge();
+    }
+    function updateLiveAge() {
+      const stale = !live.at || Date.now() - live.at > 3000;
+      $('livePanel').classList.toggle('stale', stale);
+      $('liveAge').textContent = !connected ? 'Not connected'
+        : !liveChar ? 'Not sent by this firmware'
+        : !live.at ? 'Waiting for data'
+        : stale ? 'No update for ' + Math.round((Date.now() - live.at) / 1000) + ' s' : 'Live, every second';
+    }
+    function drawLiveChart() {
+      const canvas = $('liveChart');
+      if (!canvas || typeof canvas.getContext !== 'function') return;
+      const g = canvas.getContext('2d');
+      if (!g) return;
+      const w = canvas.width, h = canvas.height;
+      g.clearRect(0, 0, w, h);
+      g.strokeStyle = '#244250'; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(0, h / 2); g.lineTo(w, h / 2); g.stroke();
+      const plot = (key, color) => {
+        g.strokeStyle = color; g.lineWidth = 2; g.beginPath();
+        let started = false;
+        liveHistory.forEach((p, i) => {
+          if (p[key] < 0) return;
+          const x = w - (liveHistory.length - 1 - i) * (w / 59);
+          const y = h - 4 - (p[key] / 100) * (h - 8);
+          if (started) g.lineTo(x, y); else { g.moveTo(x, y); started = true; }
+        });
+        g.stroke();
+      };
+      plot('score', '#ff8c98');
+      plot('prob', '#67e3c6');
+    }
+
+    // ---- family email (docs/ROADMAP.md L2-10): EmailJS, settings in this browser only
+    const EMAIL_KEY = 'synapsense.familyEmail';
+    const EMAIL_FIELDS = ['emailTo', 'emailService', 'emailTemplate', 'emailKey'];
+    function storage() { try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch (_) { return null; } }
+    function emailSettings() {
+      try { const s = storage(); return JSON.parse((s && s.getItem(EMAIL_KEY)) || '{}') || {}; } catch (_) { return {}; }
+    }
+    function loadEmailSettings() {
+      const c = emailSettings();
+      EMAIL_FIELDS.forEach(id => { $(id).value = c[id] || ''; });
+      $('emailEnabled').checked = !!c.enabled;
+    }
+    function saveEmailSettings() {
+      const c = { enabled: !!$('emailEnabled').checked };
+      EMAIL_FIELDS.forEach(id => { c[id] = String($(id).value || '').trim(); });
+      const s = storage();
+      if (!s) { $('emailStatus').textContent = 'This browser cannot store the settings.'; return c; }
+      s.setItem(EMAIL_KEY, JSON.stringify(c));
+      $('emailStatus').textContent = 'Saved in this browser.';
+      return c;
+    }
+    const FIRST_AID = [
+      'What to do: stay with them and time the seizure. Move hard or sharp objects away and cushion their head.',
+      'When the jerking stops, turn them onto their side. Do not hold them down and put nothing in their mouth.',
+      'Call emergency services if it lasts more than 5 minutes, if they are injured, or as their care plan says.',
+    ];
+    async function sendEmail(subject, lines) {
+      const c = emailSettings();
+      if (!EMAIL_FIELDS.every(id => c[id])) throw Error('family email is not set up');
+      const body = {
+        service_id: c.emailService, template_id: c.emailTemplate, user_id: c.emailKey,
+        template_params: { to_email: c.emailTo, subject, message: lines.join('\n') },
+      };
+      const response = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+      if (!response.ok) throw Error('EmailJS answered ' + response.status);
+    }
+    function emailFamily(entry) {
+      if (!emailSettings().enabled) return;
+      entry.email = 'emailing the family…'; renderEvents();
+      const lines = [
+        entry.afterCancel
+          ? 'SynapSense: the wearer cancelled on the watch, but strong seizure-like movement went on for 20 seconds.'
+          : 'SynapSense detected movement that looks like a seizure, and the wearer did not respond to the prompt on the watch within 15 seconds.',
+        'Time: ' + entry.time.toLocaleString(),
+        'Confidence score: ' + entry.score + '/100',
+        '', ...FIRST_AID, '',
+        'Student prototype (ECE-GY 6483). This is not an emergency service.',
+      ];
+      sendEmail('SynapSense: possible seizure, no response on the watch', lines)
+        .then(() => { entry.email = 'family emailed'; log('Family email sent'); })
+        .catch(err => { entry.email = 'family email failed'; notice('Could not email the family: ' + (err.message || err)); })
+        .finally(renderEvents);
+    }
+    function sendTestEmail() {
+      saveEmailSettings();
+      $('emailStatus').textContent = 'Sending a test email…';
+      sendEmail('SynapSense TEST email', [
+        'This is a TEST from the SynapSense dashboard. No seizure was detected.',
+        'If a real alert reaches the dashboard, an email like this will say so.',
+        '', 'Student prototype (ECE-GY 6483). This is not an emergency service.',
+      ]).then(() => { $('emailStatus').textContent = 'Test email sent. Check the inbox (and spam).'; })
+        .catch(err => { $('emailStatus').textContent = 'Test email failed: ' + (err.message || err); });
+    }
+
     function onDisconnected() {
       log('Wearable disconnected');
-      connected = false; busy = false; notifyChar = null; demoSession = false;
-      setState('disconnected'); updateUI();
+      connected = false; busy = false; notifyChar = null; liveChar = null; demoSession = false;
+      setState('disconnected'); updateUI(); updateLiveAge();
     }
     async function connect() {
       if (busy || connected) return;
@@ -423,6 +679,16 @@
         await notifyChar.startNotifications();
         connected = true; demoSession = false;
         setState('connected'); log('Subscribed to BLE notifications.');
+        try {
+          liveChar = await service.getCharacteristic(LIVE_UUID);
+          liveChar.addEventListener('characteristicvaluechanged', onLiveChanged);
+          await liveChar.startNotifications();
+          log('Subscribed to live values.');
+        } catch (err) {
+          liveChar = null;   // older firmware: no live values
+          log('Live values not available: ' + (err.message || String(err)));
+        }
+        updateLiveAge();
       } catch(err) {
         log('Connection failed: ' + (err.message || String(err)));
         if (device && device.gatt && device.gatt.connected) device.gatt.disconnect();
@@ -446,8 +712,9 @@
     function exportCsv() {
       if (!history.length) return;
       const quote = x => '"' + String(x).replace(/"/g,'""') + '"';
+      const type = ev => ({T: 'TEST', P: 'WATCH_PROMPT', C: 'WATCH_CANCEL'})[ev.kind] || (ev.afterCancel ? 'DEVICE_EVENT_AFTER_CANCEL' : 'DEVICE_EVENT');
       const rows = [['type','local_time','sequence','device_uptime_ms','rule_score','raw_packet'],
-        ...history.map(ev => [ev.test ? 'TEST':'DEVICE_EVENT',ev.time.toISOString(),ev.sequence,ev.uptime,ev.score,ev.raw])];
+        ...history.map(ev => [type(ev),ev.time.toISOString(),ev.sequence,ev.uptime === null ? '' : ev.uptime,ev.score === null ? '' : ev.score,ev.raw])];
       const csv = rows.map(row => row.map(quote).join(',')).join('\r\n');
       const url = URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
       const a = document.createElement('a');
@@ -455,7 +722,7 @@
       document.body.append(a); a.click(); a.remove();
       setTimeout(()=>URL.revokeObjectURL(url),500);
     }
-    function clearHistory() { history.length = 0; seenPackets.clear(); renderEvents(); updateUI(); }
+    function clearHistory() { history.length = 0; seenPackets.clear(); cancelledSeqs.clear(); renderEvents(); updateUI(); }
     $('connectBtn').addEventListener('click',connect);
     $('disconnectBtn').addEventListener('click',disconnect);
     $('demoBtn').addEventListener('click',simulate);
@@ -463,7 +730,10 @@
     $('dismissBtn').addEventListener('click',hideToast);
     $('exportBtn').addEventListener('click',exportCsv);
     $('clearBtn').addEventListener('click',clearHistory);
-    checkBluetoothSupport(); updateUI(); updateSoundButton(); renderEvents();
+    $('emailSave').addEventListener('click',saveEmailSettings);
+    $('emailTest').addEventListener('click',sendTestEmail);
+    checkBluetoothSupport(); updateUI(); updateSoundButton(); renderEvents(); loadEmailSettings(); updateLiveAge();
+    if (typeof setInterval === 'function') setInterval(updateLiveAge, 1000);
     log('Dashboard ready.');
   </script>
 </body>
