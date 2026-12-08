@@ -216,7 +216,7 @@ static Chain chain(double seconds, const std::vector<Motion> &parts, double sixd
             c.gestures.push_back(t);
             stage.onGesture(s[i].t_ms);
         }
-        stage.setGestureUnderway(flip_gesture_progress(&g) >= 2, s[i].t_ms);   // as loop() does
+        stage.setGestureProgress(flip_gesture_progress(&g), s[i].t_ms);   // as loop() does
         if (i + 1 >= imu::kWindowLen && (i + 1 - imu::kWindowLen) % 52 == 0) {
             const Result r = det.update(&s[i + 1 - imu::kWindowLen], imu::kWindowLen, s[i].t_ms);
             const StageOut o = stage.onRun(r, det.lastHit(), det.probability(), det.alertPath(), s[i].t_ms);
@@ -420,8 +420,8 @@ int main()
         bool cancelled = false, alerted = false;
         for (int i = 0; i < 40; i++) {
             const uint32_t t = static_cast<uint32_t>(i) * 1000u;
-            if (i >= 15 && i <= 21) st.setGestureUnderway(true, t - 500);   // from 14.5 s (window to 17 s)
-            if (i == 22) { st.onGesture(21500); st.setGestureUnderway(false, 21500); }
+            if (i >= 15 && i <= 21) st.setGestureProgress(i == 15 ? 3u : 4u, t - 500);   // from 14.5 s (window to 17 s)
+            if (i == 22) { st.onGesture(21500); st.setGestureProgress(0, 21500); }
             const StageOut o = st.onRun(res(i < 8 ? State::Candidate : State::Alert, i >= 14 ? 10 : 85, i == 8),
                                         i < 14, i < 14 ? 0.9f : 0.0f, 1, t);
             cancelled = cancelled || o.cancelled;
@@ -437,7 +437,7 @@ int main()
         int alert_at = -1;
         for (int i = 0; i < 40; i++) {
             const uint32_t t = static_cast<uint32_t>(i) * 1000u;
-            if (i >= 15) st.setGestureUnderway(i < 20, t - 500);
+            if (i >= 15) st.setGestureProgress(i < 20 ? 3u : 1u, t - 500);
             const StageOut o = st.onRun(res(i < 8 ? State::Candidate : State::Alert, 10, i == 8), i < 8, 0.9f, 1, t);
             if (o.alert) alert_at = i;
         }
@@ -449,11 +449,41 @@ int main()
         int alert_at = -1;
         for (int i = 0; i < 40; i++) {
             const uint32_t t = static_cast<uint32_t>(i) * 1000u;
-            if (i >= 18) st.setGestureUnderway(true, t - 500);
+            if (i >= 18) st.setGestureProgress(3, t - 500);
             const StageOut o = st.onRun(res(i < 8 ? State::Candidate : State::Alert, 10, i == 8), i < 8, 0.9f, 1, t);
             if (o.alert) alert_at = i;
         }
         CHECK(alert_at == 17);
+    }
+    printf("two-stage: a half-made gesture from before the question, or one turn only: no extra time\n");
+    {
+        TwoStage st(roadmap());
+        int alert_at = -1;
+        st.setGestureProgress(3, 500);   // left over from handling the watch before the episode
+        for (int i = 0; i < 40; i++) {
+            const uint32_t t = static_cast<uint32_t>(i) * 1000u;
+            st.setGestureProgress(3, t - 500);   // unchanged: nothing new in answer
+            const StageOut o = st.onRun(res(i < 8 ? State::Candidate : State::Alert, 10, i == 8), i < 8, 0.9f, 1, t);
+            if (o.alert) alert_at = i;
+        }
+        CHECK(alert_at == 17);
+        TwoStage st2(roadmap());
+        alert_at = -1;
+        for (int i = 0; i < 40; i++) {
+            const uint32_t t = static_cast<uint32_t>(i) * 1000u;
+            if (i >= 15) st2.setGestureProgress(2, t - 500);   // one turn (an arm rolling over)
+            const StageOut o = st2.onRun(res(i < 8 ? State::Candidate : State::Alert, 10, i == 8), i < 8, 0.9f, 1, t);
+            if (o.alert) alert_at = i;
+        }
+        CHECK(alert_at == 17);
+    }
+    printf("gesture: a half-made gesture expires once it cannot finish in time\n");
+    {
+        FlipGesture g; flip_gesture_reset(&g); uint32_t t = 1000;
+        gesture(g, t, 3, 600, 600, imu::kSixdZh);           // up, down, up: progress 3
+        CHECK(flip_gesture_progress(&g) == 3);
+        feed(g, t, 12000, imu::kSixdZh, 2);                // then still for 12 s
+        CHECK(flip_gesture_progress(&g) == 1);
     }
     printf("two-stage: the extra time has a limit (10 s): still under way at 27 s: the alert\n");
     {
@@ -461,7 +491,7 @@ int main()
         int alert_at = -1;
         for (int i = 0; i < 40; i++) {
             const uint32_t t = static_cast<uint32_t>(i) * 1000u;
-            if (i >= 15) st.setGestureUnderway(true, t - 500);
+            if (i >= 15) st.setGestureProgress(3, t - 500);
             const StageOut o = st.onRun(res(i < 8 ? State::Candidate : State::Alert, 10, i == 8), i < 8, 0.9f, 1, t);
             if (o.alert) alert_at = i;
         }
@@ -644,7 +674,7 @@ int main()
             for (size_t k = 0; k < 3; k++) aq[k] = s[i].acc[k] * static_cast<double>(imu::kAccGPerLsb);
             const bool done = flip_gesture_update(&g, t, sixd.update(aq), s[i].gyro);
             if (done) { st.onGesture(t); done_at = t / 1000.0; }
-            st.setGestureUnderway(flip_gesture_progress(&g) >= 2, t);
+            st.setGestureProgress(flip_gesture_progress(&g), t);
             if (started && t >= next_run && i + 1 >= imu::kWindowLen) {
                 next_run += 1000u;
                 const Result r = det.update(&s[i + 1 - imu::kWindowLen], imu::kWindowLen, t);

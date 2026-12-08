@@ -229,6 +229,13 @@ deliver(Buffer.from('E,13,5000,90'));
 check(ev('history[0].afterCancel') === false, 'E,13 after C,12: not after a cancel');
 deliver(Buffer.from('E,12,6000,95'));
 check(ev('history[0].afterCancel') === true, 'E,12 after C,12: after a cancel');
+deliver(Buffer.from('P,14'));
+deliver(Buffer.from('E,14,7000,70'));
+check(ev('history[0].asked') === true && /asked and the wearer did not respond/.test(elements.toastText.textContent),
+      'E after an unanswered P: ' + elements.toastText.textContent);
+deliver(Buffer.from('E,15,8000,96'));
+check(ev('history[0].asked') === false && /recognised seizure-like jerking/.test(elements.toastText.textContent),
+      'a model alert (no P before it): ' + elements.toastText.textContent);
 
 section = 'live lines: malformed rejected, nothing changed';
 const goodD = 'D,1,50,50,50,1';
@@ -315,7 +322,8 @@ if (sent.length === 1) {
   check(sent[0].url === 'https://api.emailjs.com/api/v1.0/email/send', 'EmailJS REST endpoint: ' + sent[0].url);
   check(b.service_id === 's' && b.template_id === 't' && b.user_id === 'k', 'EmailJS ids: ' + JSON.stringify(b));
   check(b.template_params.to_email === 'a@b.c', 'recipient from the settings');
-  check(/88\/100/.test(b.template_params.message) && /did not respond/.test(b.template_params.message), 'message: ' + b.template_params.message);
+  check(/88\/100/.test(b.template_params.message) && /recognised movement/.test(b.template_params.message), 'model alert message: ' + b.template_params.message);
+  check(b.template_params.subject === 'SynapSense: possible seizure', 'model alert subject: ' + b.template_params.subject);
   check(/not an emergency service/.test(b.template_params.message), 'says it is not an emergency service');
 }
 const addresses = (html.match(/[\w.+-]+@[\w-]+\.[\w.-]+/g) || []).filter(a => a !== 'name@example.com');

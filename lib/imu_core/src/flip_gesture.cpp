@@ -26,6 +26,11 @@ bool flip_gesture_update(FlipGesture *g, uint32_t t_ms, uint8_t d6d_src, const i
     for (int i = 0; i < 3; i++) m2 += static_cast<int64_t>(gyro[i]) * gyro[i];
     const bool still = m2 < limit * limit;
 
+    // A gesture that can no longer finish in time is over: the position held last becomes the
+    // first of a new one. (Without this a half-made gesture from minutes before stayed "under
+    // way" and delayed an alert by the two-stage alert's extra time: found on the board,
+    // 2026-12-08.)
+    if (g->holds >= 2 && static_cast<uint32_t>(t_ms - g->first_ms) > imu::kGestureMaxMs) g->holds = 1;
     // Still in the last counted position, moving or not: the turn has not begun (a hand
     // hovering face up while its owner reads the LED does not use up the time limit).
     if (g->holds > 0 && face == g->last_face) g->left_ms = t_ms;

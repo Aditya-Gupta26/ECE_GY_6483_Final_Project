@@ -79,6 +79,8 @@ static void handle_command(const char *cmd, uint32_t now)
         Alerts::sendText("K,run,15");
         console_printf("calibration: started at t_ms=%lu (keep still for 15 s)", static_cast<unsigned long>(now));
     } else if (std::strcmp(cmd, "K,get") == 0) {
+        console_printf("calibration: %s (%s)", s_cal_stored ? "stored values in use" : "defaults in use",
+                       cal_store_where());
         calibration_reply_now();
     } else if (std::strcmp(cmd, "K,clear") == 0) {
         const bool cleared = cal_store_clear();
@@ -434,8 +436,10 @@ void loop()
             if (n > 0) console_write(mark, static_cast<size_t>(n));
         }
 #if SYNAPSENSE_CALIBRATION
-        // "K" + Enter: the first-wear calibration, as the dashboard's button does.
+        // "K" + Enter: the first-wear calibration, as the dashboard's button does; "K,get" and
+        // "K,clear" as the dashboard sends them.
         if ((cmd[0] == 'K' || cmd[0] == 'k') && cmd[1] == '\0') handle_command("K,start", imu_now_ms());
+        else if (cmd[0] == 'K' && cmd[1] == ',') handle_command(cmd, imu_now_ms());
 #endif
 #if SYNAPSENSE_TWO_STAGE
         // "P" + Enter: a test prompt, to practise or test the gesture with no seizure. The
@@ -462,8 +466,8 @@ void loop()
             console_printf("two-stage: gesture at t_ms=%lu (%s)", static_cast<unsigned long>(at),
                            armed ? "prompt showing: judged at the next detector run" : "no prompt: ignored");
         }
-        // A gesture under way (a turn into a still hold done) when the window closes may finish.
-        s_stage.setGestureUnderway(st.gesture_progress >= 2u, at);
+        // A gesture under way (two turns made in answer) when the window closes may finish.
+        s_stage.setGestureProgress(st.gesture_progress, at);
     }
 #endif
     // Run the classifier every 1 s, while polling BLE every 10 ms.

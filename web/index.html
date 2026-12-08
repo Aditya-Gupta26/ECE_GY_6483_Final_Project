@@ -235,6 +235,9 @@
     // Two-stage alert (docs/ROADMAP.md L2-8): sequence numbers the wearer cancelled on the watch,
     // so an alert that still comes for one of them can say so.
     const cancelledSeqs = new Set();
+    // ... and the ones the watch asked about (P): an alert with one of these numbers came after
+    // an unanswered question; any other alert came from the model at once (no question).
+    const promptedSeqs = new Set();
     const stateMap = { 0:'monitoring', 1:'candidate', 2:'alert', 3:'cooldown', 4:'fault' };
     const descriptions = {
       disconnected: ['Disconnected','Connect to your wearable to receive live updates'],
@@ -407,13 +410,15 @@
       stopAlertSound();
       if (navigator.vibrate) { try { navigator.vibrate(0); } catch (_) {} }
     }
-    function showToast(test, score, afterCancel) {
+    function showToast(test, score, afterCancel, asked) {
       $('toastTitle').textContent = test ? 'Demo / test alert' : (afterCancel ? 'Alert after the wearer cancelled' : 'Suspected motion event');
       $('toastText').textContent = test
         ? 'This is test, No real seizure was detected'
         : afterCancel
           ? 'The wearer cancelled on the watch, but strong seizure-like movement went on (rule score ' + score + '/100). Not a diagnosis'
-          : 'The wearable reported a matching motion pattern and the wearer did not respond on the watch (rule score ' + score + '/100). Not a diagnosis';
+          : asked
+            ? 'The watch asked and the wearer did not respond (rule score ' + score + '/100). Not a diagnosis'
+            : 'The wearable recognised seizure-like jerking (rule score ' + score + '/100). Not a diagnosis';
       $('alertToast').classList.add('show');
       if (soundEnabled && audioContext && audioContext.state === 'running') {
         if (test) playTones(true);
@@ -423,11 +428,11 @@
         try { navigator.vibrate([180,100,180]); } catch (_) { /* optional */ }
       }
     }
-    function appendEvent({test, sequence, uptime, score, raw, afterCancel}) {
-      const entry = {kind: test ? 'T' : 'E', test, sequence, uptime, score, raw, afterCancel: !!afterCancel, email: '', time: new Date()};
+    function appendEvent({test, sequence, uptime, score, raw, afterCancel, asked}) {
+      const entry = {kind: test ? 'T' : 'E', test, sequence, uptime, score, raw, afterCancel: !!afterCancel, asked: !!asked, email: '', time: new Date()};
       history.unshift(entry);
       if (history.length > maxHistory) history.pop();
-      renderEvents(); updateUI(); showToast(test, score, !!afterCancel);
+      renderEvents(); updateUI(); showToast(test, score, !!afterCancel, !!asked);
       return entry;
     }
     // A stage-1 prompt (P) or a cancel on the watch (C): a quiet line in the history only.
@@ -480,7 +485,8 @@
         if (kind === 'E') setState('alert');
         else if (!connected) setState('demo');
         const afterCancel = kind === 'E' && cancelledSeqs.has(sequence);
-        const entry = appendEvent({test:kind === 'T',sequence,uptime,score,raw,afterCancel});
+        const asked = kind === 'E' && !afterCancel && promptedSeqs.has(sequence);
+        const entry = appendEvent({test:kind === 'T',sequence,uptime,score,raw,afterCancel,asked});
         if (kind === 'E') emailFamily(entry);
       } else if (kind === 'P' || kind === 'C') {
         if (parts.length !== 2 || !/^\d+$/.test(parts[1])) throw Error('Invalid prompt fields');
@@ -489,6 +495,9 @@
         if (kind === 'C') {
           if (cancelledSeqs.size >= 50) cancelledSeqs.clear();
           cancelledSeqs.add(sequence);
+        } else {
+          if (promptedSeqs.size >= 50) promptedSeqs.clear();
+          promptedSeqs.add(sequence);
         }
         appendQuiet(kind, sequence, raw);
       } else if (kind === 'K') {
@@ -712,13 +721,15 @@
       const lines = [
         entry.afterCancel
           ? 'SynapSense: the wearer cancelled on the watch, but strong seizure-like movement went on for 20 seconds.'
-          : 'SynapSense detected movement that looks like a seizure, and the wearer did not respond to the prompt on the watch within 15 seconds.',
+          : entry.asked
+            ? 'SynapSense detected movement that may be a seizure, and the wearer did not respond to the question on the watch within 15 seconds.'
+            : 'SynapSense recognised movement that looks like the jerking of a seizure.',
         'Time: ' + entry.time.toLocaleString(),
         'Confidence score: ' + entry.score + '/100',
         '', ...FIRST_AID, '',
         'Student prototype (ECE-GY 6483). This is not an emergency service.',
       ];
-      sendEmail('SynapSense: possible seizure, no response on the watch', lines)
+      sendEmail(entry.asked ? 'SynapSense: possible seizure, no response on the watch' : 'SynapSense: possible seizure', lines)
         .then(() => { entry.email = 'family emailed'; log('Family email sent'); })
         .catch(err => { entry.email = 'family email failed'; notice('Could not email the family: ' + (err.message || err)); })
         .finally(renderEvents);
@@ -808,7 +819,7 @@
       document.body.append(a); a.click(); a.remove();
       setTimeout(()=>URL.revokeObjectURL(url),500);
     }
-    function clearHistory() { history.length = 0; seenPackets.clear(); cancelledSeqs.clear(); renderEvents(); updateUI(); }
+    function clearHistory() { history.length = 0; seenPackets.clear(); cancelledSeqs.clear(); promptedSeqs.clear(); renderEvents(); updateUI(); }
     $('connectBtn').addEventListener('click',connect);
     $('disconnectBtn').addEventListener('click',disconnect);
     $('demoBtn').addEventListener('click',simulate);

@@ -53,6 +53,7 @@ void flip_gesture_reset(FlipGesture *g);
 bool flip_gesture_update(FlipGesture *g, uint32_t t_ms, uint8_t d6d_src, const int16_t gyro[3]);
 
 // How far a gesture has got: the alternating holds counted so far (0 = none, 1 = the first
-// position held, 2-4 = that many minus one turns done). The two-stage alert waits for a
-// gesture that is under way (2 or more) when its window closes.
+// position held, 2-4 = that many minus one turns done; back to 1 once it can no longer
+// finish in time). The two-stage alert gives extra time to a gesture that advanced to 3 or
+// more (two turns) while its window was open.
 inline uint8_t flip_gesture_progress(const FlipGesture *g) { return g->holds; }

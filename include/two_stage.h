@@ -25,11 +25,13 @@
 //     detector's score is below 35 at the first run after it (within 2 s): the rhythmic
 //     movement has stopped. A convulsing arm cannot make the gesture anyway (it needs still
 //     holds), so this is a second guard;
-//   - a gesture already under way when the window closes (at least one turn into a still
-//     hold, made while the window was open) may finish within 10 s more; the alert waits.
-//     An unresponsive person cannot start the gesture, so their alert is not delayed. (On
-//     the wrist, 2026-12-08, a slow flip sequence started 7 s into the window and finished
-//     1 s after it closed);
+//   - a gesture already under way when the window closes (two turns into still holds, at
+//     least one of them made while the window was open) may finish within 10 s more; the
+//     alert waits. An unresponsive person cannot make two deliberate turns, so their alert
+//     is not delayed; a half-made gesture from before the question does not count (it did,
+//     on the board on 2026-12-08, and delayed an unanswered alert by 10 s). (On the wrist,
+//     2026-12-08, a slow flip sequence started 7 s into the window and finished 1 s after
+//     it closed);
 //   - stillness is never a response (after a seizure the person lies still);
 //   - after a cancel, if the model still says "seizure" in 18 of 20 runs (90%), the alert
 //     goes out anyway, without a new prompt: a focal-to-bilateral seizure can start while
@@ -51,6 +53,7 @@ struct TwoStageConfig {
     unsigned promptAfterHits = 3;     // this many detector runs in a row with a hit show the prompt
     uint32_t windowMs = 15000;        // the response window (roadmap: 5-30 s, default 15 s)
     uint32_t graceMs = 10000;         // more time for a gesture under way when the window closes
+    unsigned graceProgress = 3;       // ...under way: this many holds (two turns) counted
     unsigned quietScore = 35;         // a gesture counts only while the score is below this
     uint32_t gestureFreshMs = 2000;   // ...judged at a detector run at most this long after it
     unsigned realertOf = 20;          // after a cancel: alert anyway when the model says
@@ -84,9 +87,9 @@ public:
     StageOut onRun(const Result &r, bool hit, float probability, unsigned path, uint32_t nowMs);
     // The flip gesture was completed at nowMs; judged at the next run.
     void onGesture(uint32_t nowMs);
-    // Whether a gesture is under way now (flip_gesture_progress() >= 2: a turn into a still
-    // hold done). Call it often (every loop pass); it matters only around the window's end.
-    void setGestureUnderway(bool underway, uint32_t nowMs);
+    // How far a gesture has got now (flip_gesture_progress()). Call it often (every loop
+    // pass); it matters only around the window's end.
+    void setGestureProgress(unsigned progress, uint32_t nowMs);
     // A test prompt (serial command "P"): stage 1 as for a real episode; with no response
     // the window ends in a test event "T" instead of an alert.
     void startTestPrompt(uint32_t nowMs);
@@ -114,8 +117,9 @@ private:
     bool cancelled_ = false;
     bool gesturePending_ = false;
     uint32_t gestureAt_ = 0;
-    bool underway_ = false;         // a gesture is under way now
-    bool underwayInWindow_ = false; // ...and it was already under way while the window was open
+    bool underway_ = false;         // a gesture is under way now (graceProgress or more)
+    bool underwayInWindow_ = false; // ...and it advanced while the window was open
+    unsigned lastProgress_ = 0;
     uint32_t realertBits_ = 0;      // after a cancel: one bit per run, newest lowest
     unsigned runsSinceCancel_ = 0;
 };

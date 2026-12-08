@@ -250,7 +250,7 @@ Level 2 detector every second).
 | Jerking that also turns the wrist randomly (20 seeds × 3 thresholds) | prompted in 60 of 60 runs; **no gesture seen and no cancel, ever** (no alert in 24 runs: this invented motion is harder for the model; an observation, not a sensitivity figure) |
 | Jerking, then lying still | never cancelled; one alert |
 | Gesture rules | four holds, 0.3 s holds, 50 °/s "holds", 12 s sequences and 2 minutes lying still never count; a 35 °/s hand tremor, 2 s holds (8.9 s in all), a pause or a wobble in one position are fine; looking at the LED first, still or not, costs nothing |
-| A gesture under way when the window closes | finishes within 10 s more: cancelled; one that stalls: the alert when it stalls; one begun after the window: no extra time |
+| A gesture under way when the window closes | finishes within 10 s more: cancelled; one that stalls: the alert when it stalls; one begun after the window, a single turn (an arm rolling over), or a half-made gesture left from before the question: no extra time; a half-made gesture expires 10 s after it began |
 | A slow flip sequence recorded on the wrist (`2026-12-08_wrist_gesture_attempt`, 2 s holds, 9 s, ending 1 s after the window) | accepted at every 6D threshold (rejected by the first limits: 6 s, 30 °/s, no extra time) |
 
 **On the board (2026-12-08, `xiao_integrated_rec`, serial `P` test prompts):** with no
@@ -278,4 +278,14 @@ evaluation above runs with the defaults (1 g, 8 °/s), so its numbers do not cha
 | Stored record | round trip; erased flash, a flipped bit, another version and out-of-bounds values are refused (defaults used) |
 
 (`host_tests/test_calibration.cpp`, 34 checks; the command flow through `src/main_xiao.cpp`
-in `tests_independent/glue`, `calibration`.) **Not yet on the board.**
+in `tests_independent/glue`, `calibration`.) **On the board (2026-12-08):** started from the
+dashboard; the board reported the bootloader at `0xF4000` (the page `0xED000` is below it),
+measured 1.013 g at rest and kept the 8.0 °/s limit (a steady arm), saved it (4 samples
+missed during the flash write) and reported "stored values in use" afterwards.
+
+**Backup-rule simulation on the wrist (2026-12-08):** 17 seconds of strong smooth shaking
+(backup score ≥ 70), then rest: the net started waiting, stillness lasted 20 s, the net
+decided at 1778.5 s and the watch asked (`P,3`); unanswered, `E,3` followed. The model never
+fired. An acted seizure with sharp slowing jerks, in contrast, gave an alert within about
+15 s of the jerking, too fast for the net, so from the model (its log fell between two
+recordings).

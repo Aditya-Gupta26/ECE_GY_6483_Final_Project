@@ -21,14 +21,16 @@ bool TwoStage::promptWindowOpen(uint32_t nowMs) const
     return (underwayInWindow_ && (underway_ || gesturePending_)) && age < cfg_.windowMs + cfg_.graceMs;
 }
 
-void TwoStage::setGestureUnderway(bool underway, uint32_t nowMs)
+void TwoStage::setGestureProgress(unsigned progress, uint32_t nowMs)
 {
-    underway_ = underway;
-    if (!underway) {
-        underwayInWindow_ = false;   // stalled or finished: the grace ends with it
-    } else if (prompted_ && static_cast<uint32_t>(nowMs - promptSince_) < cfg_.windowMs) {
-        underwayInWindow_ = true;
+    underway_ = progress >= cfg_.graceProgress;
+    if (!underway_) {
+        underwayInWindow_ = false;   // stalled, expired or finished: the grace ends with it
+    } else if (progress > lastProgress_ && prompted_ &&
+               static_cast<uint32_t>(nowMs - promptSince_) < cfg_.windowMs) {
+        underwayInWindow_ = true;    // it advanced in answer to the question
     }
+    lastProgress_ = progress;
 }
 
 bool TwoStage::promptActive(uint32_t nowMs) const { return promptWindowOpen(nowMs); }

@@ -120,7 +120,8 @@ happened: `two-stage: gesture at t_ms=…`, `Part C: P,…`, `Part C: C,…`.
 
 **Commands from the phone (2026-12-08)** go to a writable characteristic,
 `c6b1d0e2-3c2a-4b7f-92bc-4a5f35d60a11`, as plain text: `K,start` starts the first-wear
-calibration (`lib/imu_core/src/rest_calibration.h`; the serial monitor's `K` does the same),
+calibration (`lib/imu_core/src/rest_calibration.h`; the serial monitor's `K` does the same,
+and it also takes `K,get` and `K,clear`, which log the flash page and the bootloader address),
 `K,get` asks for the values in use, `K,clear` goes back to the defaults. The replies come on
 the alert characteristic: `K,run,15`, then `K,ok,<rest mg>,<stillness limit ×10>,<saved>` or
 `K,fail,moved|range|few`; `K,now,<mg>,<limit ×10>,<stored>` for `K,get` and `K,clear`;
