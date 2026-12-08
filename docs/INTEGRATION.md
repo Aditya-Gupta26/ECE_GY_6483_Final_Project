@@ -182,8 +182,10 @@ Level 2 additions (2026-12-08):
   built-in counters, and a 60 s chart of the score and the probability. It greys out when
   nothing has come for 3 s, and says so when the firmware has no live characteristic.
 - **Two-stage messages**: `P` and `C` are quiet lines in the history (no pop-up, no
-  sound); an `E` after a `C` with the same number is shown as "Alert after the wearer
-  cancelled".
+  sound); a `C` also turns the status card green for 30 s ("Wearer answered on the watch",
+  over the ordinary states, never over an alert or a fault); an `E` after a `C` with the
+  same number is shown as "Alert after the wearer cancelled", an `E` after an unanswered
+  `P` as "the watch asked and the wearer did not respond", any other `E` as a model alert.
 - **Family email** (optional, "Family email" panel): when an `E` arrives, the page emails
   the address entered there through EmailJS. Set-up, done once by the person who will
   send: create a free EmailJS account, add an email service (e.g. Gmail), and a template

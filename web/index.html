@@ -37,6 +37,8 @@
     .monitor-card { padding: 30px 30px 25px; border-color: #2c595b; background: radial-gradient(ellipse 80% 80% at 100% 0%, #174f4d66, transparent 75%), var(--panel); transition: border-color .18s, background .18s; }
     .monitor-card.alert, .monitor-card.demo { border-color: #a45563; background: radial-gradient(ellipse 85% 85% at 100% 0%, #6b314066, transparent 75%), var(--panel); }
     .monitor-card.candidate, .monitor-card.fault { border-color: #8a6b49; }
+    .monitor-card.ok { border-color: #3c9c85; background: radial-gradient(ellipse 85% 85% at 100% 0%, #1f6a5a66, transparent 75%), var(--panel); }
+    .monitor-card.ok .status-title { color: var(--mint); }
     .eyebrow { color: #a5bec6; font-size: 11px; letter-spacing: 1.55px; font-weight: 800; text-transform: uppercase; }
     .status { margin: 24px 0 29px; }
     .status-title { font-size: clamp(25px, 4.5vw, 34px); font-weight: 790; letter-spacing: -1px; line-height: 1.12; }
@@ -247,20 +249,34 @@
       alert: ['Motion alert','A suspected seizure-related motion pattern was reported'],
       cooldown: ['Cooldown','The wearable is preventing duplicate alerts'],
       fault: ['Device issue','Check your wearable device'],
-      demo: ['Demo alert','This is test']
+      demo: ['Demo alert','This is test'],
+      responded: ['Wearer answered on the watch', 'The wearer made the "I\'m all right" gesture, so no alert was sent']
     };
+    // A cancel on the watch (C) shows this for 30 s over the ordinary states (not over an
+    // alert or a fault), so it is seen at a glance; deviceState keeps the board's real state.
+    const RESPONDED_MS = 30000;
+    let respondedUntil = 0, respondedTimer = null;
     const timestamp = () => new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'});
     function log(message) { console.info('[SynapSense ' + timestamp() + '] ' + message); }
     function notice(message) { $('notice').textContent = message; $('notice').hidden = !message; }
     function setState(next) {
       deviceState = next;
-      const [label, desc] = descriptions[next] || descriptions.connected;
+      if (next === 'alert' || next === 'fault' || next === 'disconnected') respondedUntil = 0;
+      const shown = Date.now() < respondedUntil ? 'responded' : next;
+      const [label, desc] = descriptions[shown] || descriptions.connected;
       $('statusHeading').textContent = label;
       $('stateDescription').textContent = desc;
-      $('statusPanel').classList.toggle('alert',next === 'alert');
-      $('statusPanel').classList.toggle('demo',next === 'demo');
-      $('statusPanel').classList.toggle('candidate',next === 'candidate');
-      $('statusPanel').classList.toggle('fault',next === 'fault');
+      $('statusPanel').classList.toggle('alert',shown === 'alert');
+      $('statusPanel').classList.toggle('demo',shown === 'demo');
+      $('statusPanel').classList.toggle('candidate',shown === 'candidate');
+      $('statusPanel').classList.toggle('fault',shown === 'fault');
+      $('statusPanel').classList.toggle('ok',shown === 'responded');
+    }
+    function showResponded() {
+      respondedUntil = Date.now() + RESPONDED_MS;
+      setState(deviceState);
+      if (respondedTimer) clearTimeout(respondedTimer);
+      respondedTimer = setTimeout(() => { respondedTimer = null; setState(deviceState); }, RESPONDED_MS + 50);
     }
     function updateUI() {
       const support = !!navigator.bluetooth && window.isSecureContext;
@@ -495,6 +511,7 @@
         if (kind === 'C') {
           if (cancelledSeqs.size >= 50) cancelledSeqs.clear();
           cancelledSeqs.add(sequence);
+          showResponded();
         } else {
           if (promptedSeqs.size >= 50) promptedSeqs.clear();
           promptedSeqs.add(sequence);

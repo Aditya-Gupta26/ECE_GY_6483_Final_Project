@@ -27,9 +27,9 @@ seizure does next (the jerks slowing, or stillness afterwards). Then:
 1. **The watch asks.** Its LED **blinks blue, fast**, for 15 seconds. The phone stays
    silent.
 2. **If you are all right, answer on the watch:** stop moving, then turn your wrist
-   **palm up, palm down, palm up, palm down**, holding each position still for half a
-   second to a second (within about 10 seconds). A **green** light confirms; no alert is
-   sent.
+   **palm up, palm down, palm up, palm down**, holding each position still for about a
+   second (within about 10 seconds). A **green** light confirms, the dashboard shows
+   "Wearer answered on the watch" in green, and no alert is sent.
 3. **If nobody answers,** the LED **blinks red** for 6 seconds and the phone alarms. If the
    dashboard is set up for it, it also emails a family member. Someone having a
    tonic–clonic seizure cannot answer.

@@ -283,6 +283,11 @@ dashboard; the board reported the bootloader at `0xF4000` (the page `0xED000` is
 measured 1.013 g at rest and kept the 8.0 °/s limit (a steady arm), saved it (4 samples
 missed during the flash write) and reported "stored values in use" afterwards.
 
+**Gesture with the dashboard open (2026-12-08):** a quick answer with holds of 0.48-0.49 s
+was not counted (the rule needs 0.5 s) and the test prompt ended in the test event; with
+holds of about a second, the gesture was recognised 12.9 s into the window and `C,3` reached
+the dashboard. The user instructions now say "about a second".
+
 **Backup-rule simulation on the wrist (2026-12-08):** 17 seconds of strong smooth shaking
 (backup score ≥ 70), then rest: the net started waiting, stillness lasted 20 s, the net
 decided at 1778.5 s and the watch asked (`P,3`); unanswered, `E,3` followed. The model never

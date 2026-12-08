@@ -229,6 +229,25 @@ deliver(Buffer.from('E,13,5000,90'));
 check(ev('history[0].afterCancel') === false, 'E,13 after C,12: not after a cancel');
 deliver(Buffer.from('E,12,6000,95'));
 check(ev('history[0].afterCancel') === true, 'E,12 after C,12: after a cancel');
+section = 'a cancel on the watch: the status card shows it in green, then the real state again';
+reset(true);
+ev('respondedUntil = 0; setState("candidate")');
+deliver(Buffer.from('P,40'));
+check(elements.statusHeading.textContent === 'Checking movement', 'prompt: ' + elements.statusHeading.textContent);
+deliver(Buffer.from('C,40'));
+check(elements.statusHeading.textContent === 'Wearer answered on the watch' && elements.statusPanel.classList.contains('ok'),
+      'after C: ' + elements.statusHeading.textContent);
+deliver(Buffer.from('S,1'));
+check(elements.statusHeading.textContent === 'Wearer answered on the watch' && state() === 'candidate',
+      'a status within 30 s keeps the message (real state ' + state() + ')');
+ev('respondedUntil = Date.now() - 1');
+deliver(Buffer.from('S,0'));
+check(elements.statusHeading.textContent === 'Monitoring' && !elements.statusPanel.classList.contains('ok'), 'after 30 s: ' + elements.statusHeading.textContent);
+deliver(Buffer.from('C,41'));
+deliver(Buffer.from('E,41,9900,97'));
+check(elements.statusHeading.textContent === 'Motion alert' && !elements.statusPanel.classList.contains('ok'), 'an alert overrides it: ' + elements.statusHeading.textContent);
+reset(true);
+ev('respondedUntil = 0');
 deliver(Buffer.from('P,14'));
 deliver(Buffer.from('E,14,7000,70'));
 check(ev('history[0].asked') === true && /asked and the wearer did not respond/.test(elements.toastText.textContent),
