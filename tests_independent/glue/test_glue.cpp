@@ -156,6 +156,8 @@ void board_imu_power_set(bool) {}
 size_t board_console_write(const char *, size_t n) { return n; }
 bool board_console_detects_connection(void) { return true; }
 void board_system_reset(void) {}
+void board_battery_init(void) { g::board.push_back("battery_init"); }
+bool board_battery_read(uint32_t *mv, bool *charging) { *mv = 3987; *charging = true; return true; }
 
 namespace rtos { namespace ThisThread {
 void sleep_for(Kernel::Clock::duration_u32 d)
@@ -218,7 +220,8 @@ static void sc_setup()
     std::string order;
     for (auto &b : g::board) order += b + " ";
     // (updated 2026-12-05: every watchdog channel is fed between the slow start-up steps)
-    CHECK_EQ(order, std::string("reset_cause wdt_kick_all console_init imu_start wdt_kick_all Alerts::begin "
+    // (updated 2026-12-08: the battery divider's enable pin is set first, board_xiao.cpp)
+    CHECK_EQ(order, std::string("reset_cause wdt_kick_all battery_init console_init imu_start wdt_kick_all Alerts::begin "
                                 "wdt_kick_all wdt_start "));
     CHECK_EQ(g::wdt_timeout, 2000u);
     CHECK_EQ(g::start_calls, 1L);
@@ -418,17 +421,18 @@ using synapsense::State;
 static void sc_live()
 {
     boot(0);
-    SECTION("five live lines per detection, after the state report");
+    SECTION("six live lines per detection, after the state report");
     g::script.push_back({false, State::Candidate, 77, true});
     next_detection();
     CHECK_EQ(g::live.size(), (size_t)1);
     if (!g::live.empty()) {
         const auto &v = g::live.back();
-        CHECK_EQ(v.size(), (size_t)5);
-        if (v.size() == 5) {
+        CHECK_EQ(v.size(), (size_t)6);
+        if (v.size() == 6) {
             CHECK_EQ(v[0], std::string("D,1,77,-1,77,1"));   // Candidate, no model (Level 1), valid
             CHECK(v[1].compare(0, 2, "M,") == 0 && v[2].compare(0, 4, "H,1,") == 0);
             CHECK(v[3].compare(0, 2, "U,") == 0 && v[4].compare(0, 2, "G,") == 0);
+            CHECK_EQ(v[5], std::string("B,3987,78,1"));   // 3987 mV: 78% (65% at 3.9 V, 80% at 4.0 V)
             for (auto &l : v) CHECK_MSG(l.size() <= 20, l);
         }
     }
@@ -438,7 +442,7 @@ static void sc_live()
     if (!g::live.empty()) CHECK_EQ(g::live.back()[0], std::string("D,2,100,-1,100,1"));
     g::status.sensor_ok = false;
     next_detection();
-    if (!g::live.empty() && g::live.back().size() == 5) {
+    if (!g::live.empty() && g::live.back().size() == 6) {
         CHECK_EQ(g::live.back()[0].substr(0, 4), std::string("D,4,"));
         CHECK_EQ(g::live.back()[2].substr(0, 4), std::string("H,0,"));
     }

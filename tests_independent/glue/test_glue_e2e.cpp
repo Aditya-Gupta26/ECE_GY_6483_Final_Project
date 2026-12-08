@@ -82,6 +82,8 @@ void board_imu_power_set(bool) {}
 size_t board_console_write(const char *, size_t n) { return n; }
 bool board_console_detects_connection(void) { return true; }
 void board_system_reset(void) {}
+void board_battery_init(void) {}
+bool board_battery_read(uint32_t *mv, bool *charging) { *mv = 4000; *charging = false; return true; }
 namespace rtos { namespace ThisThread {
 void sleep_for(Kernel::Clock::duration_u32 d)
 {

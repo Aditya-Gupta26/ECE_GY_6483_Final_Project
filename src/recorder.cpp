@@ -8,13 +8,12 @@
 //   # status t_ms=... ok=1 ... missed=0 saturated=0 ...   <- every 5 s
 //   # skipped=N                        <- only if the recorder fell more than 10 s behind
 //
-// The header is written again whenever a computer (re)connects, and recording then
-// starts from the newest sample. On boards that can't tell whether a computer is
-// listening (course board), the header is also repeated every 60 s without skipping
-// any samples, so a recording started at any time has one.
+// The header is rewritten whenever a computer (re)connects, and recording restarts from
+// the newest sample. Boards that can't tell whether a computer is listening repeat it
+// every 60 s instead.
 //
-// All output goes through console_write(), the same lock other threads' debug
-// messages use (console.h), so nothing can land in the middle of a CSV line.
+// All output goes through console_write() (console.h), so no other message can land
+// in the middle of a CSV line.
 #include <stdio.h>
 #include <string.h>
 #include "mbed.h"
@@ -33,8 +32,7 @@ static bool        s_imu_ok = false;
 MBED_ALIGN(8) static unsigned char s_stack[4096];
 static rtos::Thread s_thread(osPriorityBelowNormal, sizeof(s_stack), s_stack, "recorder");
 
-// Buffers are static (not on the thread's stack) and sized so a whole batch always
-// fits: the line limits are checked by the host unit tests.
+// Static buffers, sized so a whole batch always fits (line limits are host-tested).
 static const uint32_t kBatch = 16;                // samples copied per pass
 static const size_t   kLineMax = 128;             // longest line: Teleplot, 96 chars
 static ImuSample      s_batch[kBatch];
@@ -75,15 +73,14 @@ static void recorder_task(void)
             next_status = now;                        // and print a status line right away
             next_header = now + 60s;
         } else if (repeat_header && now >= next_header) {
-            // Periodic reminder; the cursor stays where it is, so no sample is skipped.
+            // Periodic repeat; the cursor stays, so no sample is skipped.
             if (!emit(s_text, format_header())) { need_header = true; continue; }
             next_header = now + 60s;
         }
 
         if (now >= next_status) {
             ImuStatus st = imu_get_status();
-            // t_ms is the current time (same clock as the samples), so status lines
-            // printed during an outage still show when they were printed.
+            // t_ms is the current time on the samples' clock, so it stays right during an outage.
             int n = imu_format_status(s_text, sizeof s_text, imu_now_ms(), &st, skipped_total);
             if (!emit(s_text, n)) { need_header = true; continue; }
             next_status = now + 5s;

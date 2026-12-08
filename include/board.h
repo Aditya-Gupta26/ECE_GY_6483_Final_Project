@@ -56,3 +56,9 @@ void board_system_reset(void);
 // Why the board last reset: "power-on", "watchdog", "software", "reset-pin",
 // "lockup" or "other". The first call reads the hardware; later calls return the same.
 const char *board_reset_cause(void);
+
+// The LiPo battery (XIAO only; docs/ROADMAP.md L2-7). init drives the divider's enable pin
+// LOW for good (see board_xiao.cpp) and is safe to call more than once; read gives the
+// battery voltage (8 ADC readings averaged, about 0.5 ms) and whether it is charging.
+void board_battery_init(void);
+bool board_battery_read(uint32_t *mv, bool *charging);

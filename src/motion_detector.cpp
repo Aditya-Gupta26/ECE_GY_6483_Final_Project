@@ -7,8 +7,7 @@
 
 namespace synapsense {
 namespace {
-// Tuning (docs/PART_B.md). Revised on the Integrations branch (2026-12-05) after the
-// independent characterisation in tests_independent/detector: see docs/INTEGRATION.md.
+// Level 1 tuning (docs/INTEGRATION.md, "Detector revision").
 constexpr unsigned kCandidateScore = 70;   // a window scoring this much is a candidate match
 constexpr unsigned kQuietScore = 35;       // at or below: the motion has subsided
 constexpr uint32_t kPersistMs = 3000;      // a candidate must hold this long to alert
@@ -22,14 +21,13 @@ float ramp(float value, float low, float high) {
 
 bool usable(const ImuSample* samples, unsigned count, uint32_t nowMs) {
     if (!samples || count != imu::kWindowLen) return false;
-    // Signed age: a sample stored just after nowMs was read (slightly "in the future")
-    // counts as fresh too.
+    // Signed age: a sample stored just after nowMs was read counts as fresh too.
     const int32_t age = static_cast<int32_t>(nowMs - samples[count - 1].t_ms);
     if (age > kMaxAgeMs || age < -kMaxAgeMs) return false;
     for (unsigned i = 1; i < count; ++i) {
         // Clipped samples are kept: clipping only makes strong motion look a little
-        // weaker, while rejecting the window turned the most violent shaking into a
-        // data-quality fault instead of an alert. (Task A still counts them.)
+        // weaker, and rejecting the window would turn the most violent shaking into a
+        // fault instead of an alert. (The acquisition still counts them.)
         if (samples[i].t_ms == samples[i - 1].t_ms ||
             imu_missed_between(samples[i - 1].t_ms, samples[i].t_ms,
                                1000000u / imu::kOdrHz)) return false;
@@ -83,9 +81,9 @@ unsigned matchScore(const ImuSample* samples, unsigned count) {
     const float accEnergy = correlation(samples, count, 0, accMean);
     if (accEnergy <= 0) return 0;
 
-    // Rhythm: the highest autocorrelation PEAK at a lag of 1/6 to 2/3 s, i.e. motion
-    // that repeats at about 1.5-6 Hz. Only local maxima count: slow, smooth motion
-    // correlates strongly at every short lag without repeating, and is not rhythm.
+    // Rhythm: the highest autocorrelation peak at a lag of 1/6 to 2/3 s (motion repeating
+    // at about 1.5-6 Hz). Only local maxima count: slow smooth motion correlates at every
+    // short lag without repeating.
     const unsigned hz = (imu_rate_millihz(count, samples[0].t_ms,
                                           samples[count - 1].t_ms) + 500) / 1000;
     const unsigned low = (hz + 5) / 6;
@@ -100,9 +98,8 @@ unsigned matchScore(const ImuSample* samples, unsigned count) {
         current = next;
     }
 
-    // The whole 4 s AND the newest second must be intense: the score then follows the
-    // current motion, so a short burst stops counting as soon as it ends instead of
-    // staying a "match" while it is still inside the window.
+    // Both the whole 4 s and the newest second must be intense, so a short burst stops
+    // scoring as soon as it ends rather than while it is still in the window.
     const unsigned recentFrom = count > hz ? count - hz : 0;
     const float level = std::min(intensity(samples, 0, count, accMean, gyroMean),
                                  intensity(samples, recentFrom, count, accMean, gyroMean));
@@ -138,8 +135,8 @@ Result Detector::update(const ImuSample* samples, unsigned count, uint32_t nowMs
             if (elapsed >= kAlertMs) next = State::Cooldown;
             break;
         case State::Cooldown:
-            // The episode ends only after the score has stayed low for kRearmQuietMs, so
-            // pauses within one episode don't cause a second alert.
+            // The episode ends only after kRearmQuietMs of low scores, so a pause within an
+            // episode does not cause a second alert.
             if (valid && score <= kQuietScore) {
                 if (!quiet_) {
                     quiet_ = true;
@@ -175,8 +172,8 @@ constexpr float kSlowChange = 0.85f;                   // fitted change over the
 constexpr unsigned kRatedMinOnsets = 4;                // a window's jerk rate needs 4 jerks ...
 constexpr float kRateAgree = 0.25f;                    // ... and to be within 25% of f_dom
 constexpr uint32_t kLongWaitMs = 300000;               // 5 minutes of rhythm: alert regardless
-constexpr uint32_t kWaitMs = 30000;                    // after the last net hit: wait this long for
-                                                       // stillness to start (the slow clonic tail)
+constexpr uint32_t kWaitMs = 30000;                    // stillness may start this long after the
+                                                       // last net hit (the slow clonic tail)
 constexpr uint32_t kStillForMs = 20000;                // stillness that lasts this long: alert
 
 unsigned hits(uint32_t history, unsigned of)
@@ -189,7 +186,7 @@ unsigned hits(uint32_t history, unsigned of)
 }
 
 constexpr unsigned kMaxPairs = DetectorL2::kRateHistory * (DetectorL2::kRateHistory - 1) / 2;
-float g_slopes[kMaxPairs];   // jerk_rate_trend's pairwise slopes (static: not on loop()'s stack)
+float g_slopes[kMaxPairs];   // jerk_rate_trend's pairwise slopes (static, off loop()'s stack)
 }
 
 RateTrend jerk_rate_trend(const float* rates, unsigned count) {
@@ -245,9 +242,9 @@ Result DetectorL2::update(const ImuSample* samples, unsigned count, uint32_t now
         if (compute_features(samples, count, &f)) {
             probability_ = seizure_probability(f);
             if (f.f_dom > 0.0f) fdom = f.f_dom;
-            // The jerk rate counts only when it agrees with the rhythm's own frequency. On
-            // smooth (not jerky) shaking the onset counter can see two peaks per cycle, so a
-            // cadence that speeds up past ~4.5 Hz would read as a rate halving: a fake slowing.
+            // The jerk rate counts only when it agrees with the rhythm frequency: on smooth
+            // shaking the onset counter can see two peaks per cycle, which would make a
+            // speeding-up cadence look like slowing.
             if (f.onsets >= kRatedMinOnsets && f.onset_rate > 0.0f && f.f_dom > 0.0f &&
                 std::fabs(f.onset_rate / f.f_dom - 1.0f) <= kRateAgree) {
                 rate = f.onset_rate;

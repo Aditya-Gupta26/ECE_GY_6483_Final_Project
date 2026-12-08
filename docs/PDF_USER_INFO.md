@@ -30,9 +30,8 @@ seizure does next (the jerks slowing, or stillness afterwards). Then:
    **palm up, palm down, palm up, palm down**, holding each position still for about a
    second (within about 10 seconds). A **green** light confirms, the dashboard shows
    "Wearer answered on the watch" in green, and no alert is sent.
-3. **If nobody answers,** the LED **blinks red** for 6 seconds and the phone alarms. If the
-   dashboard is set up for it, it also emails a family member. Someone having a
-   tonic–clonic seizure cannot answer.
+3. **If nobody answers,** the LED **blinks red** for 6 seconds and the phone alarms. Someone
+   having a tonic–clonic seizure cannot answer.
 
 If strong seizure-like movement goes on for 20 seconds after an answer, the alert goes
 out anyway: a seizure can start while the person is still aware.
@@ -49,4 +48,5 @@ out anyway: a seizure can start while the person is still aware.
 
 Alerts raised while the phone is not connected are kept (up to 8) and sent when it
 reconnects. If the device ever stops responding, it restarts itself within 2 seconds.
-The dashboard also shows live values once a second (score, movement, sensor health).
+The dashboard also shows live values once a second (score, movement, sensor health) and the
+battery level, marked ⚡ while charging (approximate; it reads high while charging).

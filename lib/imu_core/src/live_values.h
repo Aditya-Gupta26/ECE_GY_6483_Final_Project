@@ -1,6 +1,6 @@
 // live_values.h - the dashboard's live values (docs/ROADMAP.md appendix A).
 //
-// Once a second the board sends five short text lines on their own Bluetooth
+// Once a second the board sends six short text lines on their own Bluetooth
 // characteristic (c6b1d0e3-...), separate from the alert characteristic, so they never
 // overwrite or delay an alert. Each line is at most 20 bytes (one notification at the
 // default ATT MTU) and in the same comma style as the alert messages:
@@ -10,6 +10,7 @@
 //   H,ok,missed,i2c_errors,rate_x100     sensor health (rate in 1/100 Hz)
 //   U,falls,impacts,tilts,steps          the IMU's built-in counters since boot
 //   G,gestures,orient_changes,progress   flip gestures, 6D orientation changes, the gesture under way (holds, 0-4)
+//   B,mv,percent,charging                the battery (battery.h); 0,0,0 when not read yet
 //
 // flags: kLiveValid, kLiveStill, kLiveNetWaiting, kLivePrompt, kLiveHeld, kLiveCancelled.
 // A number too large for its place is sent as its largest value.
@@ -20,7 +21,7 @@
 #include <stdint.h>
 
 namespace live {
-constexpr unsigned kLines = 5;
+constexpr unsigned kLines = 6;
 constexpr size_t kLineMax = 20;   // bytes per line, without the terminating NUL
 
 enum : unsigned {
@@ -47,8 +48,11 @@ struct Values {
     uint32_t free_falls = 0, impacts = 0, tilts = 0, steps = 0;
     uint32_t gestures = 0, orientation_changes = 0;
     unsigned gesture_progress = 0;   // holds of the gesture under way (flip_gesture_progress)
+    uint32_t battery_mv = 0;         // 0: not read
+    unsigned battery_percent = 0;
+    bool charging = false;
 };
 
-// Writes the five lines into out (each NUL-terminated). Returns the number of lines.
+// Writes the six lines into out (each NUL-terminated). Returns the number of lines.
 unsigned format(const Values &v, char out[kLines][kLineMax + 1]);
 }  // namespace live

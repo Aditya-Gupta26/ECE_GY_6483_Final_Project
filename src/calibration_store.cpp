@@ -11,10 +11,10 @@
 namespace {
 constexpr uint32_t kPage = 0xED000u;          // first page of the application-data area
 constexpr uint32_t kPageSize = 4096u;
-constexpr uint32_t kFirmwareEnd = 0xED000u;   // the core's linker script: FLASH ends here
+constexpr uint32_t kFirmwareEnd = 0xED000u;   // end of the firmware area (core's linker script)
 char g_where[64];
 
-// The page is used only if it lies above the firmware and below the bootloader.
+// Use the page only if it lies above the firmware and below the bootloader.
 bool page_safe(void)
 {
     const uint32_t boot = NRF_UICR->NRFFW[0];  // bootloader start (0xFFFFFFFF: none recorded)

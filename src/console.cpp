@@ -37,8 +37,7 @@ bool console_printf(const char *fmt, ...)
     if (n > 0) {
         len += ((size_t)n < sizeof(s_line) - 3) ? (size_t)n : sizeof(s_line) - 4;
     }
-    // Exactly one line: line breaks inside the message become spaces, otherwise the
-    // second line would lack the "# " and corrupt a recording.
+    // Keep it one line: a second line would lack the "# " and corrupt a recording.
     for (size_t i = 2; i + 1 < len; i++) {
         if (s_line[i] == '\n' || s_line[i] == '\r') s_line[i] = ' ';
     }

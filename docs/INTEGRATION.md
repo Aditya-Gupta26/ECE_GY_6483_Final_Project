@@ -132,7 +132,7 @@ with the flash page and the bootloader's address read from the chip.
 
 **Live values (Level 2, 2026-12-08)** go on their own characteristic,
 `c6b1d0e3-3c2a-4b7f-92bc-4a5f35d60a11` (read + notify), so they never overwrite or delay
-an alert: five lines every second (`lib/imu_core/src/live_values.h`), sent one per loop
+an alert: six lines every second (`lib/imu_core/src/live_values.h`), sent one per loop
 pass and only while at least two controller buffers are free; a line waits while the
 link is busy and is replaced by the next second's set.
 
@@ -142,7 +142,8 @@ link is busy and is replaced by the next second's set.
 | `M,acc_mg,gyro_dps,fdom_x10,orient` | movement of the last 4 s (RMS, gravity removed), rhythm frequency ×10, 6D position |
 | `H,ok,missed,errors,rate_x100` | sensor OK, missed samples, I2C read errors, sample rate in 1/100 Hz |
 | `U,falls,impacts,tilts,steps` | the IMU's built-in counters since boot (`docs/SENSOR_NATIVE.md`) |
-| `G,gestures,orient_changes` | flip gestures and 6D orientation changes since boot |
+| `G,gestures,orient_changes,progress` | flip gestures and 6D orientation changes since boot, and how far a gesture has got now (holds) |
+| `B,mv,percent,charging` | the battery voltage (mV), an approximate percentage, charging 0/1; `B,0,0,0` until the first reading (every 10 s) |
 
 - Notifications go only to a phone that is connected and has subscribed (enabled
   notifications).
@@ -186,17 +187,7 @@ Level 2 additions (2026-12-08):
   over the ordinary states, never over an alert or a fault); an `E` after a `C` with the
   same number is shown as "Alert after the wearer cancelled", an `E` after an unanswered
   `P` as "the watch asked and the wearer did not respond", any other `E` as a model alert.
-- **Family email** (optional, "Family email" panel): when an `E` arrives, the page emails
-  the address entered there through EmailJS. Set-up, done once by the person who will
-  send: create a free EmailJS account, add an email service (e.g. Gmail), and a template
-  whose **To Email** is `{{to_email}}`, **Subject** `{{subject}}` and content
-  `{{message}}`; then enter the service ID, template ID and public key in the panel,
-  save, and press **Send test email**. Restrict the key to the dashboard's address in
-  EmailJS (Account → Security / Domains). The address and keys stay in the browser
-  (`localStorage`), never in this repository. The email only goes out while the page is
-  open, connected and online. Request format: EmailJS REST API, `POST
-  https://api.emailjs.com/api/v1.0/email/send` with `service_id`, `template_id`,
-  `user_id` (the public key) and `template_params`.
+- **Family email:** dropped for now (2026-12-08); the dashboard does not send email.
 
 ## BLE from a Mac without a phone (`tools/ble_central.swift`)
 

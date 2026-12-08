@@ -72,8 +72,7 @@ const char *board_reset_cause(void)
     if (cause != nullptr) return cause;
     switch (mbed::ResetReason::get()) {
         case RESET_REASON_POWER_ON:  cause = "power-on";  break;
-        // The STM32L4 has no separate power-on flag: a power-on sets the brown-out
-        // flag (BORRSTF), which Mbed reports as BROWN_OUT (targets/TARGET_STM/reset_reason.c).
+        // The STM32L4 has no power-on flag: a power-on sets the brown-out flag (BORRSTF).
         case RESET_REASON_BROWN_OUT: cause = "power-on";  break;
         case RESET_REASON_WATCHDOG:  cause = "watchdog";  break;
         case RESET_REASON_SOFTWARE:  cause = "software";  break;

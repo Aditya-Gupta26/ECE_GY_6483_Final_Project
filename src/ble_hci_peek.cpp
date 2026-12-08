@@ -4,10 +4,9 @@
 #include "utility/HCI.h"
 #include "ble_hci_peek.h"
 
-// HCIClass keeps the count (_pendingPkt) and the buffer total (_maxPkt) private, with
-// no accessor. An explicit template instantiation may name private members
-// (C++14 [temp.explicit]/12), which gives a member pointer to each without editing the
-// downloaded library. Both are uint8_t members of the single HCI object.
+// HCIClass keeps the in-flight count (_pendingPkt) and buffer total (_maxPkt) private.
+// An explicit template instantiation may name private members (C++14 [temp.explicit]/12),
+// which gives member pointers to both without editing the library.
 namespace {
 template <typename Tag, typename Tag::type Member>
 struct Grant {

@@ -5,8 +5,7 @@
 
 using namespace std::chrono_literals;
 
-// The I2C object is created only after the IMU is powered, so it lives in static
-// memory and is constructed with placement new (no heap, no static-init ordering).
+// Created only after the IMU is powered: placement new into static memory, no heap.
 alignas(mbed::I2C) static unsigned char s_i2c_mem[sizeof(mbed::I2C)];
 static mbed::I2C *s_i2c = nullptr;
 static uint8_t s_addr7 = LSM6_ADDR7_SA0_LOW;
@@ -33,8 +32,7 @@ bool lsm6_write_reg(uint8_t reg, uint8_t val)
 bool lsm6_read_burst(uint8_t first_reg, uint8_t *dst, uint32_t len)
 {
     char reg = (char)first_reg;
-    // Register address first, keeping the bus (repeated start), then read len bytes.
-    // Same call pattern as Recitation 6 and as Arduino's Wire on this core.
+    // Register address, repeated start, then read len bytes (as in Recitation 6).
     if (s_i2c->write(s_addr7 << 1, &reg, 1, true) != 0) return false;
     return s_i2c->read(s_addr7 << 1, (char *)dst, (int)len) == 0;
 }
@@ -71,8 +69,8 @@ bool lsm6_configure(uint32_t odr_hz)
     const uint8_t odr = lsm6_odr_code(odr_hz);
     if (odr == 0) return false;
 
-    // 1. Power both sensors down, then software reset and wait for the reset bit to
-    //    clear (ST's example sequence). Harmless at boot, needed when recovering.
+    // 1. Power both sensors down, software reset, wait for the reset bit to clear
+    //    (ST's sequence). Needed when recovering, harmless at boot.
     if (!lsm6_write_reg(LSM6_CTRL1_XL, 0) || !lsm6_write_reg(LSM6_CTRL2_G, 0)) return false;
     if (!lsm6_write_reg(LSM6_CTRL3_C, LSM6_CTRL3_C_SW_RESET)) return false;
     bool reset_done = false;
@@ -83,21 +81,16 @@ bool lsm6_configure(uint32_t odr_hz)
     }
     if (!reset_done) return false;
 
-    // 2. Configure, checking each register by reading it back.
-    //    Data-ready is LATCHED (stays high until the data is read), not Recitation 6's
-    //    short pulse: on the nRF52, Mbed's InterruptIn can miss a pulse that is already
-    //    over when its interrupt code runs (see imu_acquisition.cpp).
-    //    Only the accel data-ready drives INT1: one source, one interrupt per sample.
+    // 2. Configure, reading each register back. Data-ready is latched, not pulsed as in
+    //    Recitation 6 (see imu_acquisition.cpp); only accel data-ready drives INT1.
     return write_and_verify(LSM6_CTRL3_C, LSM6_CTRL3_C_BDU | LSM6_CTRL3_C_IF_INC)    // 0x44
         && write_and_verify(LSM6_CTRL1_XL, lsm6_ctrl1_xl(odr, imu::kFsXl))          // 0x34 at 52 Hz
         && write_and_verify(LSM6_CTRL2_G, lsm6_ctrl2_g(odr, imu::kFsG))             // 0x3C at 52 Hz
         && write_and_verify(LSM6_DRDY_PULSE_CFG_G, LSM6_DRDY_LATCHED)               // 0x00
         && write_and_verify(LSM6_INT1_CTRL, LSM6_INT1_DRDY_XL)                      // 0x01
-        // 3. The chip's built-in functions (docs/SENSOR_NATIVE.md), so we don't code them:
-        //    the gyro's own high-pass filter removes its zero-rate offset (16 mHz);
-        //    free-fall, wake-up (impacts), 6D orientation, the pedometer and tilt.
-        //    Their flags are polled with every sample, so INT1 stays data-ready. Not
-        //    latched: ST's latch (TAP_CFG LIR) only works for events routed to a pin.
+        // 3. The chip's built-in functions (docs/SENSOR_NATIVE.md): the gyro high-pass
+        //    filter (removes its offset), free-fall, wake-up (impacts), 6D, pedometer
+        //    and tilt. Their flags are polled every sample, so INT1 stays data-ready.
         && write_and_verify(LSM6_CTRL7_G, lsm6_ctrl7_g_hpf_16mhz())                 // 0x40
         && write_and_verify(LSM6_TAP_CFG, LSM6_TAP_CFG_INTERRUPTS_EN)               // 0x80
         && write_and_verify(LSM6_TAP_THS_6D, LSM6_SIXD_THS_60DEG << LSM6_SIXD_THS_SHIFT)  // 0x40

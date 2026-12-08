@@ -1,12 +1,9 @@
 // main_xiao.cpp - entry point on the XIAO nRF52840 Sense ("mbed" Arduino core).
 //
-// The core runs setup() once, then calls loop() back-to-back forever at normal
-// priority (checked in the core's main.cpp). All real work happens in threads, so
-// loop() only sleeps; otherwise it would starve lower-priority threads.
-//
-// Note: printf() is deliberately NOT redirected to USB. Mbed prints fatal errors with
-// interrupts disabled, which USB serial cannot do, and other threads' printf output
-// would land inside the recorder's CSV lines. Use console_printf() (console.h).
+// setup() runs once, then loop() is called back-to-back at normal priority, so loop() must
+// sleep or it starves lower-priority threads. printf() is not redirected to USB: Mbed prints
+// fatal errors with interrupts off, which USB serial can't do, and stray output would break
+// the recorder's CSV. Use console_printf() (console.h).
 #include <Arduino.h>
 #include "mbed.h"
 #include "app_config.h"
@@ -33,25 +30,25 @@
 #include "console.h"
 #include "hil_motion.h"
 #include "imu_format.h"
+#include "battery.h"
 #include "live_values.h"
 #include "motion_detector.h"
 #if SYNAPSENSE_DETECTOR_LEVEL >= 2
-// Level 2: the seizure-window model with the Level 1 score as a safety net (ROADMAP L2-4)
+// Level 2: the seizure model, with the Level 1 score as a safety net
 static synapsense::DetectorL2 s_detector;
 #else
-static synapsense::Detector s_detector;   // Level 1 (Part B as integrated on 2026-12-05)
+static synapsense::Detector s_detector;   // Level 1: the rule-based score alone
 #endif
 static ImuSample s_window[imu::kWindowLen];
 
 #if SYNAPSENSE_CALIBRATION
-// The wearer's first-wear calibration (rest_calibration.h): 15 s resting still, started from
-// the dashboard (Bluetooth "K,start") or the serial monitor ("K"); the result only moves the
-// stillness check (features_set_stillness), within fixed bounds, and is kept in flash.
+// First-wear calibration (rest_calibration.h), started from the dashboard or with "K" on the
+// serial monitor. It only adjusts the stillness check, within fixed bounds, and is saved to flash.
 #include "calibration_store.h"
 #include "features.h"
 #include "rest_calibration.h"
 static cal::Calibrator s_cal;
-static bool s_cal_stored = false;   // the values in use came from flash or were just saved
+static bool s_cal_stored = false;   // the values in use are stored in flash
 
 static void apply_calibration(const cal::Values &v)
 {
@@ -101,7 +98,7 @@ static void finish_calibration(cal::Result r, const cal::Values &v)
         s_cal_stored = cal_store_save(v);
         std::snprintf(msg, sizeof msg, "K,ok,%u,%u,%u", static_cast<unsigned>(v.mag_ref_g * 1000.0f + 0.5f),
                       static_cast<unsigned>(v.still_dps * 10.0f + 0.5f), s_cal_stored ? 1u : 0u);
-        // (whole numbers: the core's printf has no floating point)
+        // whole numbers: this core's printf has no floating point
         console_printf("calibration: rest %d mg, stillness limit %d.%d dps, watch gravity x100 (%d %d %d); %s",
                        static_cast<int>(v.mag_ref_g * 1000.0f + 0.5f), static_cast<int>(v.still_dps * 10.0f + 0.5f) / 10,
                        static_cast<int>(v.still_dps * 10.0f + 0.5f) % 10, static_cast<int>(v.gravity[0] * 100.0f),
@@ -116,7 +113,7 @@ static void finish_calibration(cal::Result r, const cal::Values &v)
 #endif
 
 #if SYNAPSENSE_TWO_STAGE
-// What the two-stage alert asks of the detector; only the Level 2 detector has a model.
+// What the two-stage alert needs from the detector; only Level 2 has a model.
 #if SYNAPSENSE_DETECTOR_LEVEL >= 2
 static bool detector_hit(const synapsense::Result &) { return s_detector.lastHit(); }
 static float detector_probability(void) { return s_detector.probability(); }
@@ -128,15 +125,13 @@ static unsigned detector_path(void) { return 0; }
 #endif
 #include "two_stage.h"
 static synapsense::TwoStage s_stage;
-static uint32_t s_gestures_seen = 0;   // the acquisition's gesture counter at the last look
+static uint32_t s_gestures_seen = 0;   // gesture count last seen
 #endif
 
-// The brief (section 4, step 6): on a suspected event, "timestamp it, save a short
-// sensor-data window". The 4 s window that triggered the latest event is kept in RAM
-// and written to the console as comment lines ("# ev,<csv>"), which the recording
-// tools skip; with no computer listening, the writes return at once. Called AFTER the
-// alert is raised: with a computer listening the 208 lines take ~90 ms (measured).
-// detected_ms is the detection time on the IMU clock, the clock of the rows.
+// Project brief section 4, step 6: save the sensor window behind each event. The 4 s window
+// is written to the console as "# ev,<csv>" lines (the recording tools skip them), after the
+// alert has gone out: with a computer listening, 208 lines take about 90 ms.
+// detected_ms is on the IMU clock, like the rows.
 static ImuSample s_event_window[imu::kWindowLen];
 static void save_event_window(const ImuSample *window, uint32_t count, unsigned score,
                               uint32_t detected_ms)
@@ -169,9 +164,32 @@ static Alerts::State mapDetectorState(synapsense::State value)
     return Alerts::State::Fault;
 }
 
-// The dashboard's live values, once a second (lib/imu_core/src/live_values.h): what the
-// detector saw, the motion, the sensor's health and its built-in counters. Sent best
-// effort on their own characteristic (Alerts::setLive).
+// Battery: read every 10 s (it changes slowly), logged every minute and when charging
+// starts or stops.
+static uint32_t s_bat_mv = 0;
+static bool s_bat_charging = false;
+static uint32_t s_bat_read_ms = 0, s_bat_logged_ms = 0;
+static bool s_bat_have = false;
+static void battery_update(uint32_t now)
+{
+    if (s_bat_have && static_cast<uint32_t>(now - s_bat_read_ms) < 10000u) return;
+    uint32_t mv = 0;
+    bool charging = false;
+    if (!board_battery_read(&mv, &charging)) return;
+    const bool changed = !s_bat_have || charging != s_bat_charging;
+    s_bat_mv = mv;
+    s_bat_charging = charging;
+    s_bat_read_ms = now;
+    s_bat_have = true;
+    if (changed || static_cast<uint32_t>(now - s_bat_logged_ms) >= 60000u) {
+        s_bat_logged_ms = now;
+        console_printf("battery: %lu mV, about %u%%, %s", static_cast<unsigned long>(mv),
+                       battery::percent_from_millivolts(mv), charging ? "charging" : "not charging");
+    }
+}
+
+// Live values for the dashboard, once a second (live_values.h), sent best effort on their
+// own characteristic.
 static void send_live_values(const synapsense::Result &result, const ImuStatus &status)
 {
     live::Values v;
@@ -190,7 +208,7 @@ static void send_live_values(const synapsense::Result &result, const ImuStatus &
     }
     if (s_detector.netWaiting()) v.flags |= live::kLiveNetWaiting;
 #else
-    v.level1 = v.score;   // Level 1: the score is the rule's score; no model
+    v.level1 = v.score;   // Level 1: no model, the score is the rule's
 #endif
 #if SYNAPSENSE_TWO_STAGE
     if (s_stage.promptActive(imu_now_ms())) v.flags |= live::kLivePrompt;
@@ -208,6 +226,11 @@ static void send_live_values(const synapsense::Result &result, const ImuStatus &
     v.steps = status.steps;
     v.gestures = status.gestures;
     v.gesture_progress = status.gesture_progress;
+    if (s_bat_have) {
+        v.battery_mv = s_bat_mv;
+        v.battery_percent = battery::percent_from_millivolts(s_bat_mv);
+        v.charging = s_bat_charging;
+    }
     v.orientation_changes = status.orientation_changes;
     char lines[live::kLines][live::kLineMax + 1];
     const unsigned n = live::format(v, lines);
@@ -218,9 +241,8 @@ static void send_live_values(const synapsense::Result &result, const ImuStatus &
 #endif
 
 #if SYNAPSENSE_TEST_POWER_CUT || SYNAPSENSE_TEST_HIL
-// Test 8: cut the IMU's power at 20 s, restore it at 22 s (the self-test: 60 s / 62 s).
-// Timeout callbacks run in interrupt context (Recitation 5); a single GPIO register
-// write is fine there.
+// Bring-up test 8: cut the IMU's power at 20 s, restore it at 22 s (self-test: 60 s / 62 s).
+// Timeout callbacks run in interrupt context (Recitation 5); one GPIO register write is fine.
 static mbed::Timeout s_cut;
 static mbed::Timeout s_restore;
 static void cut_power(void)     { board_imu_power_set(false); }
@@ -258,13 +280,13 @@ static void hil_sample_led(void)
     s_led_passes++;
 }
 
-// Replace the axis values of the samples stamped 20-35 s with a vigorous 3 Hz motion
-// (1.5 g and 300 dps peaks, on top of gravity). The timestamps stay real, so the
-// detector's freshness and gap checks still judge the real acquisition.
+// Self-test motion, written into the detector's copy of the window only. Timestamps stay
+// real, so freshness and gap checks still see the real acquisition.
 #if SYNAPSENSE_DETECTOR_LEVEL >= 2
-// Level 2: 30 s of seizure-like jerking, lib/imu_core/src/hil_motion.h (host-tested).
+// Level 2: 30 s of seizure-like jerking (hil_motion.h).
 static void hil_inject(ImuSample *w, uint32_t n) { hil_motion_inject(w, n); }
 #else
+// Level 1: a vigorous 3 Hz motion from 20 to 35 s (1.5 g and 300 dps peaks).
 static void hil_inject(ImuSample *w, uint32_t n)
 {
     const float kTwoPi = 6.2831853f;
@@ -313,10 +335,10 @@ void setup()
     s_boot_wdt_crv = NRF_WDT->CRV;
 #endif
     const char *cause = board_reset_cause();   // read first, before anything can change it
-    // A watchdog started by a previous firmware keeps running through a soft reset
-    // (nRF52840 PS 5.3.6.8): keep it fed from the very start, and between the slow
-    // start-up steps (IMU power-up and configuration, BLE start-up).
+    // A watchdog left running by the previous firmware survives a soft reset (nRF52840 PS
+    // 5.3.6.8), so feed it from the start and between the slow start-up steps.
     board_watchdog_kick_all();
+    board_battery_init();   // battery divider pin LOW as early as possible (board_xiao.cpp)
     board_console_init();
 #if SYNAPSENSE_TEST_STALL
     stall_monitor_start();
@@ -368,13 +390,13 @@ void setup()
 
 void loop()
 {
-    // The main loop's own watchdog channel (board.h): if this loop hangs (detector,
-    // BLE), the board resets even though the acquisition thread is still running.
+    // The loop's own watchdog channel: if the loop hangs, the board resets even while the
+    // acquisition thread keeps running.
     board_watchdog_kick_loop();
     STALL_MARK(1);
 #if SYNAPSENSE_TEST_STALL
-    // 'W' from the computer: stop feeding the watchdog on purpose (a watchdog reset).
-    // 'B': 300 test notifications back to back, to have packets in flight on purpose.
+    // 'W': stop feeding the watchdog (forces a watchdog reset).
+    // 'B': 300 test notifications back to back, to fill the BLE buffers.
     if (Serial.available()) {
         const int cmd = Serial.read();
         if (cmd == 'W') {
@@ -387,8 +409,8 @@ void loop()
             for (int i = 0; i < 300; i++) Alerts::sendTestEvent(1);
             console_printf("stall: burst done");
         }
-        // 'F': mark every controller buffer as in flight (what a few disconnects at the
-        // wrong moment leave behind); 'E': a suspected event, as if the detector fired.
+        // 'F': mark every controller buffer as in flight, as a badly timed disconnect can.
+        // 'E': a suspected event, as if the detector fired.
         if (cmd == 'F') {
             ble_hci_set_in_flight(ble_hci_buffers());
             console_printf("stall: %u of %u BLE buffers marked in flight", ble_hci_in_flight(),
@@ -412,7 +434,7 @@ void loop()
 #if defined(SYNAPSENSE_C_SMOKE)
     // A stand-alone smoke test of the new Mbed / ArduinoBLE adapter.
     // A/B processing is deliberately disabled in this build.
-    board_watchdog_kick_all(); // no acquisition thread here; a previous firmware's watchdog may still run
+    board_watchdog_kick_all(); // no acquisition thread here; an old watchdog may still run
     if (Serial.available()) {
         const char cmd = Serial.read();
         if (cmd == 't' || cmd == 'T') Alerts::sendTestEvent(82);
@@ -423,9 +445,8 @@ void loop()
     }
 #elif defined(SYNAPSENSE_DETECTION)
 #if SYNAPSENSE_RECORDER && !SYNAPSENSE_TEST_STALL
-    // "M<text>" + Enter in the serial monitor writes "# mark t_ms=... text=..." into the
-    // recording, to label activities afterwards (docs/ROADMAP.md section 3.1). Reads at
-    // most 64 characters per pass, never waits.
+    // Serial commands, one per line, at most 64 characters per pass (never waits).
+    // "M<text>" writes a "# mark" line into the recording, to label activities.
     static ImuLineReader s_serial_line{};
     for (int i = 0; i < 64 && Serial.available(); i++) {
         const char *cmd = nullptr;
@@ -436,14 +457,12 @@ void loop()
             if (n > 0) console_write(mark, static_cast<size_t>(n));
         }
 #if SYNAPSENSE_CALIBRATION
-        // "K" + Enter: the first-wear calibration, as the dashboard's button does; "K,get" and
-        // "K,clear" as the dashboard sends them.
+        // "K": start the calibration; "K,get" and "K,clear" as the dashboard sends them.
         if ((cmd[0] == 'K' || cmd[0] == 'k') && cmd[1] == '\0') handle_command("K,start", imu_now_ms());
         else if (cmd[0] == 'K' && cmd[1] == ',') handle_command(cmd, imu_now_ms());
 #endif
 #if SYNAPSENSE_TWO_STAGE
-        // "P" + Enter: a test prompt, to practise or test the gesture with no seizure. The
-        // blue LED shows for the response window; with no response it ends in a test event.
+        // "P": a test prompt, to practise the gesture; unanswered, it ends in a test event.
         if ((cmd[0] == 'P' || cmd[0] == 'p') && cmd[1] == '\0') {
             s_stage.startTestPrompt(imu_now_ms());
             Alerts::sendPrompt();
@@ -454,19 +473,19 @@ void loop()
     }
 #endif
 #if SYNAPSENSE_TWO_STAGE
-    // The wearer's flip gesture is seen by the acquisition thread (flip_gesture.h), which
-    // counts it; a new count is passed on within 10 ms and judged at the next detector run.
+    // The acquisition thread counts flip gestures (flip_gesture.h); a new one is passed on
+    // here and judged at the next detector run.
     {
         const ImuStatus st = imu_get_status();
         const uint32_t at = imu_now_ms();
-        if (st.gestures != s_gestures_seen) {   // first: a completed gesture ends "under way"
+        if (st.gestures != s_gestures_seen) {   // before the progress update below
             s_gestures_seen = st.gestures;
             const bool armed = s_stage.promptActive(at);
             s_stage.onGesture(at);
             console_printf("two-stage: gesture at t_ms=%lu (%s)", static_cast<unsigned long>(at),
                            armed ? "prompt showing: judged at the next detector run" : "no prompt: ignored");
         }
-        // A gesture under way (two turns made in answer) when the window closes may finish.
+        // A gesture already under way may finish after the window closes.
         s_stage.setGestureProgress(st.gesture_progress, at);
     }
 #endif
@@ -482,9 +501,8 @@ void loop()
         hil_inject(s_window, count);
         hil_report();
 #endif
-        // Read the clock again AFTER the copy: a sample stored between the read above
-        // and the copy would otherwise look newer than "now", and the window would be
-        // judged stale (a false Fault on the phone). B's xiao_detect does the same.
+        // Read the clock after the copy: a sample stored in between would otherwise look
+        // newer than "now" and the window would be judged stale (a false Fault).
         const uint32_t windowNow = imu_now_ms();
         const auto result = s_detector.update(status.sensor_ok ? s_window : nullptr,
                                                count, windowNow);
@@ -499,9 +517,8 @@ void loop()
 #endif
 #if defined(SYNAPSENSE_BLE)
 #if SYNAPSENSE_TWO_STAGE
-        // Two stages (include/two_stage.h): the prompt on the watch first; the phone only if
-        // nobody responds. Runs on every detector run, valid or not, so a held alert still
-        // goes out at the end of its window even if the sensor fails meanwhile.
+        // Two-stage alert (two_stage.h). Runs on every detector run, valid or not, so a held
+        // alert still goes out if the sensor fails during the window.
         const synapsense::StageOut stage =
             s_stage.onRun(result, detector_hit(result), detector_probability(), detector_path(), windowNow);
         if (stage.prompt) Alerts::sendPrompt();
@@ -541,14 +558,14 @@ void loop()
             Alerts::setState(Alerts::State::Fault);
         }
 #endif
+        battery_update(windowNow);
         send_live_values(result, status);
 #endif
         STALL_MARK(12);
         // The alert (LED, BLE) is out first; then the slower write-out of the window.
         if (result.newEvent) save_event_window(s_window, count, result.score, windowNow);
         STALL_MARK(13);
-        // "t" is the IMU time the detector ran at, so a recording can be replayed with the
-        // exact same windows (tools/replay/replay_detector --times-from-board).
+        // "t" is the IMU time of this run, so the replay tool can use the same windows.
         char line[96];
         const int length = std::snprintf(
             line, sizeof(line),

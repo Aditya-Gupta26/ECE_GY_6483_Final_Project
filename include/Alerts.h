@@ -17,7 +17,7 @@ namespace Alerts {
   bool sendCancelled();
   void setPrompt(bool on);
   void endEpisode();
-  // The dashboard's live values (live_values.h): up to 5 lines of at most 20 bytes, sent
+  // The dashboard's live values (live_values.h): up to 6 lines of at most 20 bytes, sent
   // on their own characteristic, one per update(), best effort.
   void setLive(const char *const lines[], unsigned count);
   // Phone -> watch commands (characteristic c6b1d0e2): the newest one written, once.

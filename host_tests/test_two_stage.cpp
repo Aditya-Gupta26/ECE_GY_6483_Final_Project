@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "battery.h"
 #include "flip_gesture.h"
 #include "gesture_recording.h"
 #include "imu_config.h"
@@ -777,29 +778,54 @@ int main()
         v.acc_rms_g = 1.2345f; v.gyro_rms_dps = 321.4f; v.f_dom_hz = 4.26f; v.orientation = 0x20;
         v.sensor_ok = true; v.missed = 0; v.i2c_errors = 2; v.rate_millihz = 52632;
         v.free_falls = 1; v.impacts = 3; v.tilts = 18; v.steps = 8; v.gestures = 2; v.orientation_changes = 19;
+        v.battery_mv = 3987; v.battery_percent = 77; v.charging = true;
         char l[live::kLines][live::kLineMax + 1];
-        CHECK(live::format(v, l) == 5);
+        CHECK(live::format(v, l) == 6);
         CHECK(std::string(l[0]) == "D,1,87,87,74,9");
         CHECK(std::string(l[1]) == "M,1235,321,43,32");
         CHECK(std::string(l[2]) == "H,1,0,2,5263");
         CHECK(std::string(l[3]) == "U,1,3,18,8");
         CHECK(std::string(l[4]) == "G,2,19,0");
+        CHECK(std::string(l[5]) == "B,3987,77,1");
         live::Values big;
         big.state = 99; big.score = 999; big.prob_pct = 500; big.level1 = 999; big.flags = 0xFFFF;
         big.acc_rms_g = 1e9f; big.gyro_rms_dps = 1e9f; big.f_dom_hz = 1e9f; big.orientation = 0xFF;
         big.sensor_ok = true; big.missed = big.i2c_errors = big.rate_millihz = 0xFFFFFFFFu;
         big.free_falls = big.impacts = big.tilts = big.steps = big.gestures = big.orientation_changes = 0xFFFFFFFFu;
-        CHECK(live::format(big, l) == 5);
+        big.battery_mv = 0xFFFFFFFFu; big.battery_percent = 999; big.charging = true;
+        CHECK(live::format(big, l) == 6);
         for (unsigned i = 0; i < live::kLines; i++) CHECK(strlen(l[i]) >= 3 && strlen(l[i]) <= 20);
         CHECK(std::string(l[0]) == "D,9,100,100,100,63");
         CHECK(std::string(l[1]) == "M,99999,9999,999,63");
         CHECK(std::string(l[2]) == "H,1,99999,99999,9999");
         CHECK(std::string(l[3]) == "U,999,999,9999,65535");
+        CHECK(std::string(l[5]) == "B,9999,100,1");
         live::Values none;   // no model, NaN features
         none.acc_rms_g = NAN;
-        CHECK(live::format(none, l) == 5);
+        CHECK(live::format(none, l) == 6);
         CHECK(std::string(l[0]) == "D,0,0,-1,0,0");
         CHECK(std::string(l[1]) == "M,0,0,0,0");
+        CHECK(std::string(l[5]) == "B,0,0,0");
+    }
+    printf("battery: ADC to millivolts (1 MOhm / 510 kOhm, 2.4 V reference), millivolts to percent\n");
+    {
+        // 4.20 V at the battery is 1.4185 V at the pin: 2420 counts of 4095 at 2.4 V
+        CHECK(battery::millivolts_from_adc(2420) >= 4195 && battery::millivolts_from_adc(2420) <= 4205);
+        CHECK(battery::millivolts_from_adc(0) == 0);
+        CHECK(battery::millivolts_from_adc(4095) == 7106);   // full scale: 2.4 V x 1510 / 510
+        CHECK(battery::millivolts_from_adc(99999) == 7106);  // clamped
+        CHECK(battery::percent_from_millivolts(4250) == 100 && battery::percent_from_millivolts(4200) == 100);
+        CHECK(battery::percent_from_millivolts(3300) == 0 && battery::percent_from_millivolts(2900) == 0);
+        CHECK(battery::percent_from_millivolts(3800) == 50);
+        CHECK(battery::percent_from_millivolts(3850) == 58);   // halfway between 50 and 65
+        unsigned prev = 0;
+        bool monotonic = true;
+        for (uint32_t mv = 3000; mv <= 4300; mv += 5) {
+            const unsigned pc = battery::percent_from_millivolts(mv);
+            monotonic = monotonic && pc >= prev && pc <= 100;
+            prev = pc;
+        }
+        CHECK(monotonic);
     }
 
     printf("%d checks, %d failures\n", checks, failures);

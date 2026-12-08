@@ -37,6 +37,8 @@ unsigned format(const Values &v, char out[kLines][kLineMax + 1])
     snprintf(out[4], kLineMax + 1, "G,%lu,%lu,%u", static_cast<unsigned long>(cap(v.gestures, 99999)),
              static_cast<unsigned long>(cap(v.orientation_changes, 99999)),
              static_cast<unsigned>(cap(v.gesture_progress, 9)));
+    snprintf(out[5], kLineMax + 1, "B,%lu,%u,%u", static_cast<unsigned long>(cap(v.battery_mv, 9999)),
+             static_cast<unsigned>(cap(v.battery_percent, 100)), v.charging ? 1u : 0u);
     return kLines;
 }
 }  // namespace live

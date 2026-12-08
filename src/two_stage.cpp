@@ -17,7 +17,7 @@ bool TwoStage::promptWindowOpen(uint32_t nowMs) const
     if (!prompted_ || cancelled_ || alerted_) return false;
     const uint32_t age = static_cast<uint32_t>(nowMs - promptSince_);
     if (age < cfg_.windowMs) return true;
-    // closed, unless a gesture started in time is still under way (or just finished)
+    // closed, unless a gesture begun in time is still under way or has just finished
     return (underwayInWindow_ && (underway_ || gesturePending_)) && age < cfg_.windowMs + cfg_.graceMs;
 }
 
@@ -25,10 +25,10 @@ void TwoStage::setGestureProgress(unsigned progress, uint32_t nowMs)
 {
     underway_ = progress >= cfg_.graceProgress;
     if (!underway_) {
-        underwayInWindow_ = false;   // stalled, expired or finished: the grace ends with it
+        underwayInWindow_ = false;   // stalled, expired or finished: no more extra time
     } else if (progress > lastProgress_ && prompted_ &&
                static_cast<uint32_t>(nowMs - promptSince_) < cfg_.windowMs) {
-        underwayInWindow_ = true;    // it advanced in answer to the question
+        underwayInWindow_ = true;    // it moved on while the prompt was showing
     }
     lastProgress_ = progress;
 }
@@ -50,7 +50,7 @@ void TwoStage::startTestPrompt(uint32_t nowMs)
     prompted_ = true;
     promptSince_ = nowMs;
     test_ = true;
-    holding_ = true;     // a test event waits for the end of the window, like an alert
+    holding_ = true;     // the test event waits for the window to end, like an alert
     heldScore_ = 0;
 }
 
@@ -78,25 +78,25 @@ StageOut TwoStage::onRun(const Result &r, bool hit, float probability, unsigned 
     const bool direct = r.newEvent && cfg_.modelAlertsDirect && path == 1u;
     const bool earlyPrompt = !cfg_.modelAlertsDirect && hitRun_ >= cfg_.promptAfterHits;
 
-    // Stage 1: the prompt, once per episode: early (the roadmap's design) or when an alert
-    // that asks first comes.
+    // Stage 1: the prompt, once per episode - early (roadmap design) or when an alert that
+    // asks first arrives.
     if (inEpisode_ && !prompted_ && !alerted_ && !direct && (earlyPrompt || r.newEvent)) {
         prompted_ = true;
         promptSince_ = nowMs;
         out.prompt = true;
     }
 
-    // The detector's alert: held while the wearer can still respond.
+    // The detector's alert: held while the wearer can still answer.
     if (r.newEvent) {
         test_ = false;   // a real alert during a test prompt is a real alert
         if (direct) {
-            // the model's alert: at once, whatever was answered before
+            // a model alert goes out at once, whatever was answered before
             holding_ = false;
             alerted_ = true;
             out.alert = true;
             out.score = r.score;
         } else if (cancelled_) {
-            // the wearer responded: no alert (the re-alert rule below still watches)
+            // the wearer answered: no alert (the re-alert rule below still applies)
         } else if (promptWindowOpen(nowMs)) {
             holding_ = true;
             heldScore_ = r.score;
@@ -108,7 +108,7 @@ StageOut TwoStage::onRun(const Result &r, bool hit, float probability, unsigned 
         }
     }
 
-    // A gesture made while the prompt showed, accepted once the rhythmic movement stopped.
+    // A gesture made during the prompt counts once the rhythmic movement has stopped.
     if (gesturePending_) {
         if (static_cast<uint32_t>(nowMs - gestureAt_) > cfg_.gestureFreshMs) {
             gesturePending_ = false;
@@ -122,7 +122,7 @@ StageOut TwoStage::onRun(const Result &r, bool hit, float probability, unsigned 
         }
     }
 
-    // The end of the window (and of any grace for a gesture under way) with no response: stage 2.
+    // Window over (including any extra time for a gesture under way) with no answer: stage 2.
     if (holding_ && !gesturePending_ && !promptWindowOpen(nowMs) &&
         static_cast<uint32_t>(nowMs - promptSince_) >= cfg_.windowMs) {
         holding_ = false;
@@ -147,7 +147,7 @@ StageOut TwoStage::onRun(const Result &r, bool hit, float probability, unsigned 
         }
     }
 
-    // The episode ends when the detector is back to Monitoring and nothing waits.
+    // The episode ends when the detector is back to Monitoring and nothing is pending.
     if (inEpisode_ && r.state == State::Monitoring && !holding_ && !gesturePending_) {
         endEpisode();
         out.episodeOver = true;

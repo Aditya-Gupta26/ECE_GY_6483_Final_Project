@@ -153,6 +153,7 @@ for (const msg of lines) {
       H: () => L.H && L.H.ok === num(1) && L.H.missed === num(2) && L.H.errors === num(3) && L.H.rate === num(4),
       U: () => L.U && L.U.falls === num(1) && L.U.impacts === num(2) && L.U.tilts === num(3) && L.U.steps === num(4),
       G: () => L.G && L.G.gestures === num(1) && L.G.orientChanges === num(2) && L.G.progress === num(3),
+      B: () => L.B && L.B.mv === num(1) && L.B.pct === num(2) && L.B.charging === num(3),
     }[p[0]];
     check(want && want(), msg.raw + ' read as ' + JSON.stringify(L[p[0]]));
     check(historyLen() === len0 && state() === st0, msg.raw + ' must not touch history or state');
@@ -261,7 +262,8 @@ const goodD = 'D,1,50,50,50,1';
 for (const raw of ['', 'D', 'D,', 'D,1,2,3,4', 'D,1,2,3,4,5,6', 'D,10,0,0,0,0', 'D,1,101,0,0,0', 'D,1,0,-2,0,0',
                    'D,1,0,101,0,0', 'D,1,0,0,0,64', 'D,1,0,0,0,1.5', 'D, 1,0,0,0,0', 'M,1,2,3', 'M,100000,0,0,0',
                    'M,0,0,0,64', 'H,2,0,0,0', 'H,1,100000,0,0', 'U,1000,0,0,0', 'U,0,0,0,65536', 'G,1', 'G,1,2', 'G,1,2,3,4', 'G,1,2,10',
-                   'X,1', 'S,1', 'E,1,2,3', 'd,1,0,0,0,0', 'constructor,1', '__proto__,1,2']) {
+                   'X,1', 'S,1', 'E,1,2,3', 'd,1,0,0,0,0', 'constructor,1', '__proto__,1,2',
+                   'B', 'B,4000,80', 'B,4000,80,1,0', 'B,10000,80,1', 'B,4000,101,1', 'B,4000,80,2', 'B,-1,0,0']) {
   reset(true);
   ev('parseLive')(goodD);
   const before = JSON.stringify(ev('live.D'));
@@ -285,6 +287,14 @@ check(elements.lvCounters.textContent === '18 tilts · 8 steps', 'counters ' + e
 check(elements.liveAge.textContent === 'Live, every second', 'age ' + elements.liveAge.textContent);
 ev('parseLive')('D,0,0,-1,0,0');
 check(elements.lvProb.textContent === 'No model', 'no model: ' + elements.lvProb.textContent);
+ev('parseLive')('B,3987,77,1');
+check(elements.batteryMetric.textContent === '77% ⚡' && elements.batterySub.textContent === '3.99 V · charging',
+      'battery charging: ' + elements.batteryMetric.textContent + ' / ' + elements.batterySub.textContent);
+ev('parseLive')('B,3550,9,0');
+check(elements.batteryMetric.textContent === '9%' && elements.batteryMetric.classList.contains('low') &&
+      /low: charge soon/.test(elements.batterySub.textContent), 'battery low: ' + elements.batterySub.textContent);
+ev('parseLive')('B,0,0,0');
+check(elements.batteryMetric.textContent === '–', 'battery not read yet: ' + elements.batteryMetric.textContent);
 
 section = 'calibration: replies shown, malformed rejected, the button sends K,start';
 reset(true);
@@ -319,34 +329,10 @@ for (const raw of ['K', 'K,', 'K,run', 'K,run,0', 'K,run,61', 'K,ok,1024,120', '
 ev('commandChar = null; connected = false; updateCalUI()');
 check(elements.calStart.disabled === true && elements.calState.textContent === 'Not connected', 'disconnected: disabled');
 
-section = 'family email: never sent when off; sent with the right fields when on';
-const sent = [];
-ctx.fetch = (url, opts) => { sent.push({ url, body: JSON.parse(opts.body) }); return Promise.resolve({ ok: true, status: 200 }); };
-const store = {};
-ctx.localStorage = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
-reset(true);
-deliver(Buffer.from('E,21,9000,88'));
-check(sent.length === 0, 'no email without settings');
-store['synapsense.familyEmail'] = JSON.stringify({ enabled: false, emailTo: 'a@b.c', emailService: 's', emailTemplate: 't', emailKey: 'k' });
-deliver(Buffer.from('E,22,9100,88'));
-check(sent.length === 0, 'no email when switched off');
-store['synapsense.familyEmail'] = JSON.stringify({ enabled: true, emailTo: 'a@b.c', emailService: 's', emailTemplate: 't', emailKey: 'k' });
-deliver(Buffer.from('T,23,9200,88'));
-deliver(Buffer.from('P,24')); deliver(Buffer.from('C,24'));
-check(sent.length === 0, 'no email for a test event, a prompt or a cancel');
-deliver(Buffer.from('E,25,9300,88'));
-check(sent.length === 1, 'one email for an alert, got ' + sent.length);
-if (sent.length === 1) {
-  const b = sent[0].body;
-  check(sent[0].url === 'https://api.emailjs.com/api/v1.0/email/send', 'EmailJS REST endpoint: ' + sent[0].url);
-  check(b.service_id === 's' && b.template_id === 't' && b.user_id === 'k', 'EmailJS ids: ' + JSON.stringify(b));
-  check(b.template_params.to_email === 'a@b.c', 'recipient from the settings');
-  check(/88\/100/.test(b.template_params.message) && /recognised movement/.test(b.template_params.message), 'model alert message: ' + b.template_params.message);
-  check(b.template_params.subject === 'SynapSense: possible seizure', 'model alert subject: ' + b.template_params.subject);
-  check(/not an emergency service/.test(b.template_params.message), 'says it is not an emergency service');
-}
-const addresses = (html.match(/[\w.+-]+@[\w-]+\.[\w.-]+/g) || []).filter(a => a !== 'name@example.com');
+section = 'privacy';
+const addresses = (html.match(/[\w.+-]+@[\w-]+\.[\w.-]+/g) || []);
 check(addresses.length === 0, 'no email address written into web/index.html: ' + addresses.join(', '));
+check(!/emailjs|familyEmail/i.test(html), 'the family email was dropped (2026-12-08): no trace left in web/index.html');
 
 section = 'test event while not connected -> demo state';
 reset(false);

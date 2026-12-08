@@ -299,16 +299,16 @@ static void sc_sequence(const char *dump_path)
 
     SECTION("live values (own characteristic), as the dashboard must read them");
     ble().live_subscribed = true;
-    const char *lines[][5] = {
-        {"D,1,87,87,74,9", "M,1235,321,43,32", "H,1,0,2,5263", "U,1,3,18,8", "G,2,19,1"},
-        {"D,9,100,100,100,63", "M,99999,9999,999,63", "H,1,99999,99999,9999", "U,999,999,9999,65535", "G,99999,99999,9"},
-        {"D,0,0,-1,0,0", "M,0,0,0,0", "H,0,0,0,0", "U,0,0,0,0", "G,0,0,0"},
+    const char *lines[][6] = {
+        {"D,1,87,87,74,9", "M,1235,321,43,32", "H,1,0,2,5263", "U,1,3,18,8", "G,2,19,1", "B,3987,77,1"},
+        {"D,9,100,100,100,63", "M,99999,9999,999,63", "H,1,99999,99999,9999", "U,999,999,9999,65535", "G,99999,99999,9", "B,9999,100,1"},
+        {"D,0,0,-1,0,0", "M,0,0,0,0", "H,0,0,0,0", "U,0,0,0,0", "G,0,0,0", "B,0,0,0"},
     };
     for (auto &set : lines) {
         const size_t l0 = ble().live_writes.size();
-        Alerts::setLive(set, 5);
-        step_until(millis_now + 60, 10);
-        CHECK_EQ(ble().live_writes.size() - l0, (size_t)5);
+        Alerts::setLive(set, 6);
+        step_until(millis_now + 70, 10);
+        CHECK_EQ(ble().live_writes.size() - l0, (size_t)6);
         for (size_t i = l0; i < ble().live_writes.size(); i++) {
             CHECK(ble().live_writes[i].delivered);
             dump_line(ble().live_writes[i].value, "\"type\":\"live\"");
