@@ -176,6 +176,16 @@
       <div class="live-legend"><span><span class="dot" style="background:#ff8c98"></span>Alert score</span><span><span class="dot" style="background:#67e3c6"></span>Model probability</span><span>Last 60 s</span></div>
     </section>
 
+    <section class="card settings" id="calPanel" aria-labelledby="calTitle">
+      <div class="live-header"><h2 id="calTitle">Calibration</h2><span class="live-age" id="calState">Not connected</span></div>
+      <p class="settings-note">The first time you wear it: rest your forearm on a table, palm down, press Calibrate and keep still for 15 seconds. The watch learns how still your arm is at rest, so it can tell when someone is lying still after a seizure. It never makes the watch less sensitive to seizures.</p>
+      <div class="settings-actions">
+        <button class="button primary" type="button" id="calStart" disabled>Calibrate (15 s)</button>
+        <button class="button subtle" type="button" id="calClear" disabled>Back to defaults</button>
+      </div>
+      <p class="settings-note" id="calStatus" role="status"></p>
+    </section>
+
     <section class="card history" aria-labelledby="historyTitle">
       <div class="history-header"><h2 id="historyTitle">Event history</h2><span class="history-count" id="historyCount">0 events</span></div>
       <div class="events" id="eventsList"><div class="empty">No events yet.</div></div>
@@ -215,9 +225,11 @@
     const NOTIFY_UUID = 'c6b1d0e1-3c2a-4b7f-92bc-4a5f35d60a11';
     // Live values (firmware lib/imu_core/src/live_values.h): their own characteristic, optional.
     const LIVE_UUID = 'c6b1d0e3-3c2a-4b7f-92bc-4a5f35d60a11';
+    // Phone -> watch commands (firmware: Alerts::takeCommand), e.g. "K,start": optional.
+    const COMMAND_UUID = 'c6b1d0e2-3c2a-4b7f-92bc-4a5f35d60a11';
     const NAME_PREFIX = 'SynapSense';
     const $ = id => document.getElementById(id);
-    let device = null, notifyChar = null, liveChar = null, connected = false, busy = false;
+    let device = null, notifyChar = null, liveChar = null, commandChar = null, connected = false, busy = false;
     let deviceState = 'disconnected', demoSession = false;
     const history = [], seenPackets = new Set(), maxHistory = 100;
     // Two-stage alert (docs/ROADMAP.md L2-8): sequence numbers the wearer cancelled on the watch,
@@ -479,6 +491,8 @@
           cancelledSeqs.add(sequence);
         }
         appendQuiet(kind, sequence, raw);
+      } else if (kind === 'K') {
+        handleCalibration(parts);
       } else if (kind === 'S') {
         if (parts.length < 2 || parts.length > 3 || !/^\d+$/.test(parts[1])) throw Error('Invalid status fields');
         const state = Number(parts[1]);
@@ -591,6 +605,69 @@
       plot('prob', '#67e3c6');
     }
 
+    // ---- calibration (firmware lib/imu_core/src/rest_calibration.h): K messages
+    let calRunning = false, calEndsAt = 0;
+    const CAL_FAILS = {
+      moved: 'You moved, so nothing changed. Rest your forearm on the table and try again.',
+      range: 'The resting reading was outside the accepted range, so nothing changed.',
+      few: 'Too few readings arrived, so nothing changed. Try again.',
+    };
+    function calNumber(text, min, max) {
+      if (!/^\d+$/.test(text)) throw Error('Invalid calibration number');
+      const v = Number(text);
+      if (!Number.isSafeInteger(v) || v < min || v > max) throw Error('Calibration value out of range');
+      return v;
+    }
+    function calText(mg, dps10) { return (mg / 1000).toFixed(3) + ' g at rest, stillness limit ' + (dps10 / 10).toFixed(1) + ' °/s'; }
+    function handleCalibration(parts) {
+      const what = parts[1];
+      if (what === 'run' && parts.length === 3) {
+        const seconds = calNumber(parts[2], 1, 60);
+        calRunning = true; calEndsAt = Date.now() + seconds * 1000;
+        $('calStatus').textContent = 'Keep still: ' + seconds + ' s…';
+      } else if ((what === 'ok' || what === 'now') && parts.length === 5) {
+        const mg = calNumber(parts[2], 950, 1050), dps10 = calNumber(parts[3], 80, 200), stored = calNumber(parts[4], 0, 1);
+        if (what === 'ok') {
+          calRunning = false;
+          $('calStatus').textContent = 'Done: ' + calText(mg, dps10) + (stored ? ' (saved on the watch).' : ' (not saved: in use until the watch is switched off).');
+        }
+        $('calState').textContent = what === 'now' && !stored && mg === 1000 && dps10 === 80 ? 'Not calibrated (defaults)' : 'Calibrated: ' + calText(mg, dps10);
+      } else if (what === 'fail' && parts.length === 3 && Object.prototype.hasOwnProperty.call(CAL_FAILS, parts[2])) {
+        calRunning = false;
+        $('calStatus').textContent = CAL_FAILS[parts[2]];
+      } else if (what === 'busy' && parts.length === 2) {
+        $('calStatus').textContent = 'Already calibrating: keep still.';
+      } else {
+        throw Error('Invalid calibration message');
+      }
+      updateCalUI();
+    }
+    function updateCalUI() {
+      const can = connected && !!commandChar && !calRunning;
+      $('calStart').disabled = !can;
+      $('calClear').disabled = !can;
+      if (!connected) $('calState').textContent = 'Not connected';
+      else if (!commandChar) $('calState').textContent = 'Not supported by this firmware';
+      if (calRunning) {
+        const left = Math.max(0, Math.ceil((calEndsAt - Date.now()) / 1000));
+        $('calStatus').textContent = left > 0 ? 'Keep still: ' + left + ' s…' : 'Finishing…';
+      }
+    }
+    async function sendCommand(text) {
+      if (!commandChar) throw Error('this firmware takes no commands');
+      const bytes = new TextEncoder().encode(text);
+      if (typeof commandChar.writeValueWithResponse === 'function') await commandChar.writeValueWithResponse(bytes);
+      else await commandChar.writeValue(bytes);
+    }
+    function startCalibration() {
+      $('calStatus').textContent = 'Starting…';
+      sendCommand('K,start').catch(err => { $('calStatus').textContent = 'Could not start: ' + (err.message || err); });
+    }
+    function clearCalibration() {
+      sendCommand('K,clear').then(() => { $('calStatus').textContent = 'Back to the defaults.'; })
+        .catch(err => { $('calStatus').textContent = 'Could not reset: ' + (err.message || err); });
+    }
+
     // ---- family email (docs/ROADMAP.md L2-10): EmailJS, settings in this browser only
     const EMAIL_KEY = 'synapsense.familyEmail';
     const EMAIL_FIELDS = ['emailTo', 'emailService', 'emailTemplate', 'emailKey'];
@@ -659,8 +736,9 @@
 
     function onDisconnected() {
       log('Wearable disconnected');
-      connected = false; busy = false; notifyChar = null; liveChar = null; demoSession = false;
-      setState('disconnected'); updateUI(); updateLiveAge();
+      connected = false; busy = false; notifyChar = null; liveChar = null; commandChar = null; demoSession = false;
+      calRunning = false;
+      setState('disconnected'); updateUI(); updateLiveAge(); updateCalUI();
     }
     async function connect() {
       if (busy || connected) return;
@@ -689,6 +767,14 @@
           log('Live values not available: ' + (err.message || String(err)));
         }
         updateLiveAge();
+        try {
+          commandChar = await service.getCharacteristic(COMMAND_UUID);
+          await sendCommand('K,get');   // the watch answers with its calibration
+        } catch (err) {
+          commandChar = null;   // older firmware: no commands
+          log('Commands not available: ' + (err.message || String(err)));
+        }
+        updateCalUI();
       } catch(err) {
         log('Connection failed: ' + (err.message || String(err)));
         if (device && device.gatt && device.gatt.connected) device.gatt.disconnect();
@@ -731,9 +817,12 @@
     $('exportBtn').addEventListener('click',exportCsv);
     $('clearBtn').addEventListener('click',clearHistory);
     $('emailSave').addEventListener('click',saveEmailSettings);
+    $('calStart').addEventListener('click',startCalibration);
+    $('calClear').addEventListener('click',clearCalibration);
     $('emailTest').addEventListener('click',sendTestEmail);
     checkBluetoothSupport(); updateUI(); updateSoundButton(); renderEvents(); loadEmailSettings(); updateLiveAge();
-    if (typeof setInterval === 'function') setInterval(updateLiveAge, 1000);
+    updateCalUI();
+    if (typeof setInterval === 'function') setInterval(() => { updateLiveAge(); if (calRunning) updateCalUI(); }, 1000);
     log('Dashboard ready.');
   </script>
 </body>

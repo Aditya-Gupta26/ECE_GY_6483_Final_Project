@@ -55,6 +55,12 @@ struct Ble {
     bool live_subscribed = false;
     std::vector<BleWrite> live_writes;
     std::string live_value;
+    // The command characteristic (phone -> watch, docs/ROADMAP.md appendix A): a test sets
+    // command_value and command_written as if the phone had written it.
+    std::string command_uuid = "c6b1d0e2-3c2a-4b7f-92bc-4a5f35d60a11";
+    std::string command_value;
+    bool command_written = false;
+    long command_reads = 0;
 };
 Ble &ble();
 

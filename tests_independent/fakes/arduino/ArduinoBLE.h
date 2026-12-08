@@ -19,6 +19,9 @@ public:
     BLECharacteristic(const char *uuid, uint16_t permissions, int valueSize, bool fixedLength = false);
     int writeValue(const uint8_t value[], int length, bool withResponse = true);
     bool subscribed();
+    bool written();                  // a central wrote a value since the last call
+    const uint8_t *value() const;
+    int valueLength() const;
     const char *uuid_;
     uint16_t props_;
     int valueSize_;

@@ -43,6 +43,76 @@ static synapsense::Detector s_detector;   // Level 1 (Part B as integrated on 20
 #endif
 static ImuSample s_window[imu::kWindowLen];
 
+#if SYNAPSENSE_CALIBRATION
+// The wearer's first-wear calibration (rest_calibration.h): 15 s resting still, started from
+// the dashboard (Bluetooth "K,start") or the serial monitor ("K"); the result only moves the
+// stillness check (features_set_stillness), within fixed bounds, and is kept in flash.
+#include "calibration_store.h"
+#include "features.h"
+#include "rest_calibration.h"
+static cal::Calibrator s_cal;
+static bool s_cal_stored = false;   // the values in use came from flash or were just saved
+
+static void apply_calibration(const cal::Values &v)
+{
+    synapsense::features_set_stillness(v.mag_ref_g, v.still_dps);
+}
+
+static void calibration_reply_now(void)
+{
+    float ref = 1.0f, dps = 8.0f;
+    synapsense::features_stillness(&ref, &dps);
+    char msg[21];
+    std::snprintf(msg, sizeof msg, "K,now,%u,%u,%u", static_cast<unsigned>(ref * 1000.0f + 0.5f),
+                  static_cast<unsigned>(dps * 10.0f + 0.5f), s_cal_stored ? 1u : 0u);
+    Alerts::sendText(msg);
+}
+
+static void handle_command(const char *cmd, uint32_t now)
+{
+    if (std::strcmp(cmd, "K,start") == 0) {
+        if (s_cal.running()) {
+            Alerts::sendText("K,busy");
+            return;
+        }
+        s_cal.start(now);
+        Alerts::sendText("K,run,15");
+        console_printf("calibration: started at t_ms=%lu (keep still for 15 s)", static_cast<unsigned long>(now));
+    } else if (std::strcmp(cmd, "K,get") == 0) {
+        calibration_reply_now();
+    } else if (std::strcmp(cmd, "K,clear") == 0) {
+        const bool cleared = cal_store_clear();
+        apply_calibration(cal::Values());
+        s_cal_stored = false;
+        console_printf("calibration: cleared (%s), defaults in use", cleared ? "flash erased" : "flash not touched");
+        calibration_reply_now();
+    } else {
+        console_printf("command ignored: %s", cmd);
+    }
+}
+
+static void finish_calibration(cal::Result r, const cal::Values &v)
+{
+    char msg[21];
+    if (r == cal::Result::Ok) {
+        apply_calibration(v);
+        s_cal_stored = cal_store_save(v);
+        std::snprintf(msg, sizeof msg, "K,ok,%u,%u,%u", static_cast<unsigned>(v.mag_ref_g * 1000.0f + 0.5f),
+                      static_cast<unsigned>(v.still_dps * 10.0f + 0.5f), s_cal_stored ? 1u : 0u);
+        // (whole numbers: the core's printf has no floating point)
+        console_printf("calibration: rest %d mg, stillness limit %d.%d dps, watch gravity x100 (%d %d %d); %s",
+                       static_cast<int>(v.mag_ref_g * 1000.0f + 0.5f), static_cast<int>(v.still_dps * 10.0f + 0.5f) / 10,
+                       static_cast<int>(v.still_dps * 10.0f + 0.5f) % 10, static_cast<int>(v.gravity[0] * 100.0f),
+                       static_cast<int>(v.gravity[1] * 100.0f), static_cast<int>(v.gravity[2] * 100.0f),
+                       s_cal_stored ? "saved" : "NOT saved (in use until power-off)");
+    } else {
+        std::snprintf(msg, sizeof msg, "K,fail,%s", cal::result_name(r));
+        console_printf("calibration: failed (%s); nothing changed", cal::result_name(r));
+    }
+    Alerts::sendText(msg);
+}
+#endif
+
 #if SYNAPSENSE_TWO_STAGE
 // What the two-stage alert asks of the detector; only the Level 2 detector has a model.
 #if SYNAPSENSE_DETECTOR_LEVEL >= 2
@@ -258,6 +328,15 @@ void setup()
     Alerts::begin();
     board_watchdog_kick_all();
 #endif
+#if SYNAPSENSE_CALIBRATION
+    {
+        cal::Values v;
+        s_cal_stored = cal_store_load(&v);
+        if (s_cal_stored) apply_calibration(v);
+        console_printf("calibration: %s (%s)",
+                       s_cal_stored ? "loaded" : "none stored, defaults (1 g, 8 dps)", cal_store_where());
+    }
+#endif
 #if SYNAPSENSE_TEST_HIL
     s_boot_ble_ms = millis();
 #endif
@@ -321,6 +400,12 @@ void loop()
 #if defined(SYNAPSENSE_BLE)
     Alerts::update();
 #endif
+#if SYNAPSENSE_CALIBRATION
+    {
+        char cmd[21];
+        if (Alerts::takeCommand(cmd, sizeof cmd)) handle_command(cmd, imu_now_ms());
+    }
+#endif
     STALL_MARK(2);
 #if defined(SYNAPSENSE_C_SMOKE)
     // A stand-alone smoke test of the new Mbed / ArduinoBLE adapter.
@@ -348,6 +433,10 @@ void loop()
             const int n = imu_format_mark(mark, sizeof(mark), imu_now_ms(), cmd + 1);
             if (n > 0) console_write(mark, static_cast<size_t>(n));
         }
+#if SYNAPSENSE_CALIBRATION
+        // "K" + Enter: the first-wear calibration, as the dashboard's button does.
+        if ((cmd[0] == 'K' || cmd[0] == 'k') && cmd[1] == '\0') handle_command("K,start", imu_now_ms());
+#endif
 #if SYNAPSENSE_TWO_STAGE
         // "P" + Enter: a test prompt, to practise or test the gesture with no seizure. The
         // blue LED shows for the response window; with no response it ends in a test event.
@@ -396,6 +485,14 @@ void loop()
         const auto result = s_detector.update(status.sensor_ok ? s_window : nullptr,
                                                count, windowNow);
         STALL_MARK(11);
+#if SYNAPSENSE_CALIBRATION
+        if (s_cal.running()) {
+            for (uint32_t i = 0; i < count; i++) s_cal.add(s_window[i]);   // repeats are skipped
+            cal::Values v;
+            const cal::Result r = s_cal.poll(windowNow, &v);
+            if (r != cal::Result::Running) finish_calibration(r, v);
+        }
+#endif
 #if defined(SYNAPSENSE_BLE)
 #if SYNAPSENSE_TWO_STAGE
         // Two stages (include/two_stage.h): the prompt on the watch first; the phone only if

@@ -53,6 +53,10 @@ long loop_kicks = 0;   // board_watchdog_kick_loop() calls
 std::vector<std::vector<std::string>> live;   // each setLive() call's lines
 std::vector<bool> prompt_led;                 // each setPrompt() argument
 int state_now = 0;                            // what Alerts::state() returns
+int16_t gyro_fake = 1;                        // every gyro axis of the fake samples
+std::string command;                          // a command "written by the phone", taken once
+std::vector<std::string> texts;               // Alerts::sendText() replies
+bool cal_saved = false, cal_save_ok = true;   // the fake flash store
 // board
 std::vector<std::string> board;
 uint32_t wdt_timeout = 0;
@@ -67,7 +71,7 @@ uint32_t imu_get_latest(ImuSample *dst, uint32_t n)
     const uint32_t c = g::avail < n ? g::avail : n;
     for (uint32_t i = 0; i < c; i++) {
         dst[i].t_ms = g::imu_ms - 19u * (c - 1 - i);
-        for (int k = 0; k < 3; k++) { dst[i].acc[k] = (int16_t)(k == 2 ? 2048 : 3); dst[i].gyro[k] = 1; }
+        for (int k = 0; k < 3; k++) { dst[i].acc[k] = (int16_t)(k == 2 ? 2048 : 3); dst[i].gyro[k] = g::gyro_fake; }
     }
     return c;
 }
@@ -115,6 +119,14 @@ bool sendPrompt() { g::alerts.push_back({"sendPrompt", 0, g::pass}); return true
 bool sendCancelled() { g::alerts.push_back({"sendCancelled", 0, g::pass}); return true; }
 void setPrompt(bool on) { g::prompt_led.push_back(on); }
 void endEpisode() { g::alerts.push_back({"endEpisode", 0, g::pass}); }
+bool takeCommand(char *out, size_t cap)
+{
+    if (g::command.empty() || cap == 0) return false;
+    std::snprintf(out, cap, "%s", g::command.c_str());
+    g::command.clear();
+    return true;
+}
+bool sendText(const char *msg) { g::texts.push_back(msg); return true; }
 void setLive(const char *const lines[], unsigned count)
 {
     std::vector<std::string> v;
@@ -122,6 +134,15 @@ void setLive(const char *const lines[], unsigned count)
     g::live.push_back(v);
 }
 }  // namespace Alerts
+
+#if SYNAPSENSE_CALIBRATION
+// ---- fakes: calibration_store.h (the real one writes the XIAO's flash)
+#include "calibration_store.h"
+bool cal_store_load(cal::Values *) { return false; }
+bool cal_store_save(const cal::Values &) { g::cal_saved = g::cal_save_ok; return g::cal_save_ok; }
+bool cal_store_clear(void) { g::cal_saved = false; return true; }
+const char *cal_store_where(void) { return "fake store"; }
+#endif
 
 // ---- fakes: board.h and rtos sleep
 const char *board_reset_cause(void) { g::board.push_back("reset_cause"); return "power-on"; }
@@ -424,6 +445,64 @@ static void sc_live()
     g::status.sensor_ok = true;
 }
 
+#if SYNAPSENSE_CALIBRATION
+#include "features.h"
+// The first-wear calibration started by a phone command (rest_calibration.h has its own
+// tests in host_tests/test_calibration.cpp; this checks main_xiao.cpp's wiring).
+static void sc_calibration()
+{
+    boot(0);
+    auto last_text = [] { return g::texts.empty() ? std::string() : g::texts.back(); };
+    SECTION("K,get before any calibration: the defaults, not stored");
+    g::command = "K,get";
+    run_passes(2);
+    CHECK_EQ(last_text(), std::string("K,now,1000,80,0"));
+    SECTION("K,start: K,run,15, then after 15 s of still samples K,ok with the values, saved");
+    g::command = "K,start";
+    run_passes(2);
+    CHECK_EQ(last_text(), std::string("K,run,15"));
+    g::command = "K,start";
+    run_passes(2);
+    CHECK_EQ(last_text(), std::string("K,busy"));
+    for (int i = 0; i < 18; i++) next_detection();
+    CHECK_EQ(last_text(), std::string("K,ok,999,80,1"));   // |a| of (3, 3, 2048) counts: 0.9994 g
+    CHECK(g::cal_saved);
+    float ref = 0, dps = 0;
+    synapsense::features_stillness(&ref, &dps);
+    CHECK(fabsf(ref - 0.9994f) < 0.0005f && dps == 8.0f);
+    g::command = "K,get";
+    run_passes(2);
+    CHECK_EQ(last_text(), std::string("K,now,999,80,1"));
+    SECTION("moving during the calibration: K,fail,moved, nothing changed");
+    g::command = "K,start";
+    run_passes(2);
+    g::gyro_fake = 600;   // 42 dps
+    for (int i = 0; i < 3; i++) next_detection();
+    CHECK_EQ(last_text(), std::string("K,fail,moved"));
+    synapsense::features_stillness(&ref, &dps);
+    CHECK(fabsf(ref - 0.9994f) < 0.0005f);
+    g::gyro_fake = 1;
+    SECTION("the flash write fails: in use anyway, reported as not saved");
+    g::cal_save_ok = false;
+    g::command = "K,start";
+    run_passes(2);
+    for (int i = 0; i < 18; i++) next_detection();
+    CHECK_EQ(last_text(), std::string("K,ok,999,80,0"));
+    g::cal_save_ok = true;
+    SECTION("K,clear: back to the defaults");
+    g::command = "K,clear";
+    run_passes(2);
+    CHECK_EQ(last_text(), std::string("K,now,1000,80,0"));
+    synapsense::features_stillness(&ref, &dps);
+    CHECK(ref == 1.0f && dps == 8.0f);
+    SECTION("an unknown command: ignored, no reply");
+    const size_t n = g::texts.size();
+    g::command = "X,1";
+    run_passes(2);
+    CHECK_EQ(g::texts.size(), n);
+}
+#endif
+
 #if SYNAPSENSE_TWO_STAGE
 // ---------------------------------------------------------------- two-stage glue
 // Level 1 type here: a hit is a valid run with score >= 70; no model, so every alert is a
@@ -511,7 +590,12 @@ int main(int argc, char **argv)
     else if (sc == "stage_gesture") sc_stage_gesture();
     else if (sc == "stage_fault") sc_stage_fault();
     else if (sc == "live") sc_live();
+#if SYNAPSENSE_CALIBRATION
+    else if (sc == "calibration") sc_calibration();
+    else if (sc == "--list") { std::printf("stage_alert stage_gesture stage_fault live calibration\n"); return 0; }
+#else
     else if (sc == "--list") { std::printf("stage_alert stage_gesture stage_fault live\n"); return 0; }
+#endif
     else { std::printf("unknown scenario '%s'\n", sc.c_str()); return 2; }
     return chk::report(("glue two-stage:" + sc).c_str());
 #endif

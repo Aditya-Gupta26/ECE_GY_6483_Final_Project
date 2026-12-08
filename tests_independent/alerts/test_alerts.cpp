@@ -25,6 +25,7 @@ using fake::millis_now;
 static const char *kServiceUuid = "c6b1d0e0-3c2a-4b7f-92bc-4a5f35d60a11";
 static const char *kNotifyUuid = "c6b1d0e1-3c2a-4b7f-92bc-4a5f35d60a11";
 static const char *kLiveUuid = "c6b1d0e3-3c2a-4b7f-92bc-4a5f35d60a11";   // ROADMAP appendix A
+static const char *kCommandUuid = "c6b1d0e2-3c2a-4b7f-92bc-4a5f35d60a11";   // phone -> watch
 
 static std::vector<std::string> delivered_from(size_t first_write)
 {
@@ -114,20 +115,26 @@ static void sc_formats()
     CHECK_EQ(ble().local_name, std::string("SynapSense"));    // dashboard filters namePrefix 'SynapSense'
     CHECK_EQ(ble().device_name, std::string("SynapSense"));
     CHECK_EQ(ble().service_uuids.size(), (size_t)1);
-    // two characteristics: the alerts (c6b1d0e1) and, since 2026-12-08, the live values (e3)
-    CHECK_EQ(ble().characteristics.size(), (size_t)2);
+    // three characteristics: the alerts (c6b1d0e1) and, since 2026-12-08, the live values (e3)
+    // and the phone's commands (e2, writable)
+    CHECK_EQ(ble().characteristics.size(), (size_t)3);
     if (ble().service_uuids.size() == 1) CHECK_EQ(ble().service_uuids[0], std::string(kServiceUuid));
-    const char *want_uuids[2] = {kNotifyUuid, kLiveUuid};
-    for (size_t i = 0; i < 2 && i < ble().characteristics.size(); i++) {
+    const char *want_uuids[3] = {kNotifyUuid, kLiveUuid, kCommandUuid};
+    for (size_t i = 0; i < 3 && i < ble().characteristics.size(); i++) {
         BLECharacteristic *c = ble().characteristics[i];
         CHECK_EQ(std::string(c->uuid_), std::string(want_uuids[i]));
-        CHECK(c->props_ & BLENotify);
-        CHECK(c->props_ & BLERead);
+        if (i < 2) {
+            CHECK(c->props_ & BLENotify);
+            CHECK(c->props_ & BLERead);
+        } else {
+            CHECK((c->props_ & BLEWrite) && (c->props_ & BLEWriteWithoutResponse));
+            CHECK(!(c->props_ & BLENotify));
+        }
         CHECK(c->valueSize_ >= 20);
         CHECK(!c->fixedLength_);                        // fixed length would pad short messages
     }
-    CHECK_EQ(ble().attached.size(), (size_t)2);
-    for (size_t i = 0; i < 2 && i < ble().attached.size(); i++) {
+    CHECK_EQ(ble().attached.size(), (size_t)3);
+    for (size_t i = 0; i < 3 && i < ble().attached.size(); i++) {
         CHECK_EQ(ble().attached[i].first, std::string(kServiceUuid));
         CHECK_EQ(ble().attached[i].second, std::string(want_uuids[i]));
     }
@@ -279,6 +286,16 @@ static void sc_sequence(const char *dump_path)
         }
     }
     Alerts::endEpisode();
+
+    SECTION("calibration replies (K), as the dashboard must read them");
+    for (const char *k : {"K,run,15", "K,ok,1024,120,1", "K,ok,950,200,0", "K,now,1000,80,0", "K,now,1050,80,1",
+                          "K,fail,moved", "K,fail,range", "K,fail,few", "K,busy"}) {
+        const size_t w0 = ble().writes.size();
+        CHECK(Alerts::sendText(k));
+        auto d = delivered_from(w0);
+        CHECK_MSG(d.size() == 1 && d[0] == k, join(d));
+        if (d.size() == 1) dump_line(d[0], "\"type\":\"K\"");
+    }
 
     SECTION("live values (own characteristic), as the dashboard must read them");
     ble().live_subscribed = true;
@@ -904,6 +921,58 @@ static void sc_live()
     if (ble().live_writes.size() == l4 + 1) CHECK_EQ(ble().live_writes.back().length, 20);
 }
 
+// Commands from the phone (characteristic c6b1d0e2): held until taken, once; the newest wins.
+static void sc_command()
+{
+    ble().connected = true;
+    ble().subscribed = true;
+    millis_now = 0;
+    Alerts::begin();
+    char out[21];
+    SECTION("nothing written: nothing to take");
+    step_until(100, 10);
+    CHECK(!Alerts::takeCommand(out, sizeof out));
+    SECTION("a written command is taken once");
+    ble().command_value = "K,start";
+    ble().command_written = true;
+    step_until(200, 10);
+    CHECK(Alerts::takeCommand(out, sizeof out));
+    CHECK_EQ(std::string(out), std::string("K,start"));
+    CHECK(!Alerts::takeCommand(out, sizeof out));
+    SECTION("two writes before loop() takes one: the newest wins");
+    ble().command_value = "K,get";
+    ble().command_written = true;
+    step_until(300, 10);
+    ble().command_value = "K,clear";
+    ble().command_written = true;
+    step_until(400, 10);
+    CHECK(Alerts::takeCommand(out, sizeof out));
+    CHECK_EQ(std::string(out), std::string("K,clear"));
+    SECTION("longer than 20 bytes: cut to 20; a small buffer: cut to fit");
+    ble().command_value = "K,start,0123456789abcdef";
+    ble().command_written = true;
+    step_until(500, 10);
+    CHECK(Alerts::takeCommand(out, sizeof out));
+    CHECK_EQ(std::string(out), std::string("K,start,0123456789ab"));
+    ble().command_value = "K,start";
+    ble().command_written = true;
+    step_until(600, 10);
+    char small[4];
+    CHECK(Alerts::takeCommand(small, sizeof small));
+    CHECK_EQ(std::string(small), std::string("K,s"));
+    SECTION("an empty write: no command");
+    ble().command_value = "";
+    ble().command_written = true;
+    step_until(700, 10);
+    CHECK(!Alerts::takeCommand(out, sizeof out));
+    SECTION("a reply goes out as text on the alert characteristic");
+    const size_t w0 = ble().writes.size();
+    CHECK(Alerts::sendText("K,run,15"));
+    auto d = delivered_from(w0);
+    CHECK_MSG(d.size() == 1 && d[0] == "K,run,15", join(d));
+    check_all_writes_well_formed();
+}
+
 // The two-stage alert's messages and LED patterns (include/two_stage.h decides when).
 static void sc_two_stage()
 {
@@ -1019,8 +1088,9 @@ int main(int argc, char **argv)
     else if (sc == "hci") sc_hci();
     else if (sc == "live") sc_live();
     else if (sc == "two_stage") sc_two_stage();
+    else if (sc == "command") sc_command();
     else if (sc == "--list") {
-        std::printf("formats sequence status gating led init_fail adv_fail clamp pending hci live two_stage\n");
+        std::printf("formats sequence status gating led init_fail adv_fail clamp pending hci live two_stage command\n");
         return 0;
     } else {
         std::printf("unknown scenario '%s'\n", sc.c_str());

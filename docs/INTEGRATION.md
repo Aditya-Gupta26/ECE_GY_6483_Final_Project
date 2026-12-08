@@ -118,6 +118,17 @@ and the Mac received `P` then `T` over Bluetooth; with the gesture, `C,1`, green
 event (`data/recordings/2026-12-08_wrist_gesture_accepted.csv`). The serial log says what
 happened: `two-stage: gesture at t_ms=…`, `Part C: P,…`, `Part C: C,…`.
 
+**Commands from the phone (2026-12-08)** go to a writable characteristic,
+`c6b1d0e2-3c2a-4b7f-92bc-4a5f35d60a11`, as plain text: `K,start` starts the first-wear
+calibration (`lib/imu_core/src/rest_calibration.h`; the serial monitor's `K` does the same),
+`K,get` asks for the values in use, `K,clear` goes back to the defaults. The replies come on
+the alert characteristic: `K,run,15`, then `K,ok,<rest mg>,<stillness limit ×10>,<saved>` or
+`K,fail,moved|range|few`; `K,now,<mg>,<limit ×10>,<stored>` for `K,get` and `K,clear`;
+`K,busy` while one is running. The dashboard's Calibration card sends them and shows the
+result. The values are kept in flash (`include/calibration_store.h`) and loaded at boot:
+the serial log says `calibration: loaded (...)` or `calibration: none stored, defaults ...`,
+with the flash page and the bootloader's address read from the chip.
+
 **Live values (Level 2, 2026-12-08)** go on their own characteristic,
 `c6b1d0e3-3c2a-4b7f-92bc-4a5f35d60a11` (read + notify), so they never overwrite or delay
 an alert: five lines every second (`lib/imu_core/src/live_values.h`), sent one per loop

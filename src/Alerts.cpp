@@ -13,9 +13,15 @@ const char kNotifyUuid[]  = "c6b1d0e1-3c2a-4b7f-92bc-4a5f35d60a11";
 // so a line every second never overwrites an alert (nRF Connect shows only the latest
 // value) and is never kept or retried. UUID next to the planned write characteristic (e2).
 const char kLiveUuid[]    = "c6b1d0e3-3c2a-4b7f-92bc-4a5f35d60a11";
+// Phone -> watch commands (docs/ROADMAP.md appendix A), plain text of at most 20 bytes, e.g.
+// "K,start" for the calibration. One command is held until loop() takes it.
+const char kCommandUuid[] = "c6b1d0e2-3c2a-4b7f-92bc-4a5f35d60a11";
 BLEService eventService(kServiceUuid);
 BLECharacteristic eventNotify(kNotifyUuid, BLERead | BLENotify, 20);
 BLECharacteristic liveNotify(kLiveUuid, BLERead | BLENotify, 20);
+BLECharacteristic commandWrite(kCommandUuid, BLEWrite | BLEWriteWithoutResponse, 20);
+char commandText[21];
+bool commandPending = false;
 Alerts::State currentState = Alerts::State::Monitoring;
 bool bleUp = false;     // BLE.begin() succeeded and the service is added (done once)
 bool bleReady = false;  // advertising (or connected)
@@ -156,6 +162,7 @@ void startBle() {
         // The custom service remains discoverable after connecting.
         eventService.addCharacteristic(eventNotify);
         eventService.addCharacteristic(liveNotify);
+        eventService.addCharacteristic(commandWrite);
         BLE.addService(eventService);
         char initStatus[21];
         std::snprintf(initStatus, sizeof(initStatus), "S,%u", static_cast<unsigned>(currentState));
@@ -223,6 +230,18 @@ void endEpisode() {
     episodeOpen = false;
     promptOn = false;
 }
+bool takeCommand(char *out, size_t cap) {
+    if (!commandPending || cap == 0) return false;
+    std::strncpy(out, commandText, cap - 1);
+    out[cap - 1] = '\0';
+    commandPending = false;
+    return true;
+}
+bool sendText(const char *msg) {
+    const bool sent = notifyText(msg);   // a reply for the phone: not kept if nobody listens
+    console_printf("Part C: %s -> %s", msg, sent ? "BLE queued" : "not sent");
+    return sent;
+}
 void setLive(const char *const lines[], unsigned count) {
     if (count > kLiveMax) count = kLiveMax;
     for (unsigned i = 0; i < count; i++) {
@@ -239,6 +258,15 @@ void update() {
         now = millis();
     }
     if (bleReady) BLE.poll(); // must run much more frequently than once per second
+    // A command written by the phone: kept (the newest wins) until loop() takes it.
+    if (bleReady && commandWrite.written()) {
+        int n = commandWrite.valueLength();
+        if (n > 20) n = 20;
+        if (n < 0) n = 0;
+        std::memcpy(commandText, commandWrite.value(), static_cast<size_t>(n));
+        commandText[n] = '\0';
+        commandPending = n > 0;
+    }
     if (bleReady) {
         if (!BLE.connected()) {
             // The controller has dropped the old link's packets and won't report them:

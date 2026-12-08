@@ -13,7 +13,9 @@ seizures without strong wrist movement (for example absence or most focal seizur
 is a student prototype, not a medical device: do not rely on it in place of supervision
 or emergency care.
 
-**Wearing it.** Wear it snugly on the wrist.
+**Wearing it.** Wear it snugly on the wrist. The first time, open the dashboard, rest your
+forearm on a table, palm down, press **Calibrate** and keep still for 15 seconds: the watch
+learns how still your arm is at rest.
 
 **When it is sure, it alerts at once.** When its seizure model recognises the jerking of a
 seizure, the LED **blinks red** and the phone alarms straight away (about 8 seconds after

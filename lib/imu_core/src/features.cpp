@@ -134,7 +134,24 @@ float autocorr(const ImuSample *s, unsigned n, unsigned lag, const float m[3], f
     return cross / energy;
 }
 
+// The stillness check (features.h `still`): | |a| - ref | < 0.05 g and every gyro sample
+// under the limit. The defaults are what the model was trained with; the wearer's
+// calibration (rest_calibration.h) may move them, within its bounds.
+float g_still_ref_g = 1.0f;
+float g_still_gyro2 = 64.0f;   // (8 deg/s)^2
 }  // namespace
+
+void features_set_stillness(float ref_g, float gyro_dps)
+{
+    g_still_ref_g = ref_g;
+    g_still_gyro2 = gyro_dps * gyro_dps;
+}
+
+void features_stillness(float *ref_g, float *gyro_dps)
+{
+    if (ref_g) *ref_g = g_still_ref_g;
+    if (gyro_dps) *gyro_dps = sqrtf(g_still_gyro2);
+}
 
 bool compute_features(const ImuSample *s, unsigned n, WindowFeatures *out)
 {
@@ -279,7 +296,7 @@ bool compute_features(const ImuSample *s, unsigned n, WindowFeatures *out)
         }
         const float mag = sqrtf(a2);
         mag_sum += mag;
-        if (fabsf(mag - 1.0f) >= 0.05f || w2 >= 64.0f) still = false;
+        if (fabsf(mag - g_still_ref_g) >= 0.05f || w2 >= g_still_gyro2) still = false;
     }
     const float gn = sqrtf(gsum[0] * gsum[0] + gsum[1] * gsum[1] + gsum[2] * gsum[2]);
     if (gn > 1e-9f)

@@ -262,3 +262,20 @@ test event; `gestures=1` in the status line.
 
 **Not yet measured:** that the gesture never fires in everyday recordings or acted
 seizures (ROADMAP L2-8 "Done when"), and how reliably other wearers make it.
+
+## First-wear calibration (2026-12-08)
+
+The calibration (`lib/imu_core/src/rest_calibration.h`) changes only the stillness check
+(the model's `still` input and the safety net's "lying still afterwards" path); the
+evaluation above runs with the defaults (1 g, 8 °/s), so its numbers do not change.
+
+| Case | Result |
+|---|---|
+| Stillness check on a resting wrist, default (wrist recordings of 2026-12-08) | held in 20 of 43, 6 of 8 and 9 of 13 seconds: the board reads 1.02-1.025 g at rest (1.020 g on the desk too) and the tremor passes 8 °/s |
+| The same with the calibration measured from 15 s of that recording | 1.024 g, tremor 95th percentile 8.25 °/s, limit 12.4 °/s: still in 28 of 43 seconds (the others had real hand movement, up to 47 °/s); 1.025 g, limit 13.1 °/s: 12 of 13 |
+| Synthetic resting wrist, 1.024 g and 4 °/s tremor | still in 0% of seconds before, 100% after; jerking never still, calibrated or not |
+| Refusals | a 60 °/s sample (moved), a reading outside 0.95-1.05 g, fewer than 600 samples: nothing changes |
+| Stored record | round trip; erased flash, a flipped bit, another version and out-of-bounds values are refused (defaults used) |
+
+(`host_tests/test_calibration.cpp`, 34 checks; the command flow through `src/main_xiao.cpp`
+in `tests_independent/glue`, `calibration`.) **Not yet on the board.**

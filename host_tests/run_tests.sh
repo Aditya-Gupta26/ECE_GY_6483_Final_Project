@@ -25,3 +25,5 @@ FLAGS="-std=c++14 -g -O1 -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-c
 "${OUT}_l2"
 "$CXX" $FLAGS -I include host_tests/test_two_stage.cpp src/two_stage.cpp src/motion_detector.cpp lib/imu_core/src/*.cpp -o "${OUT}_two_stage"
 "${OUT}_two_stage"
+"$CXX" $FLAGS host_tests/test_calibration.cpp lib/imu_core/src/*.cpp -o "${OUT}_calibration"
+"${OUT}_calibration"

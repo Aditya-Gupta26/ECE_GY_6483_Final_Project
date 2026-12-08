@@ -58,13 +58,19 @@ struct WindowFeatures {
     // Orientation and stillness
     float gravity[3] = {0, 0, 0};  // unit vector: mean acceleration of the newest second
     float acc_mag_mean = 0;        // mean |acc| of the newest second (g); about 1 at rest
-    bool still = false;            // newest second: | |a| - 1 | < 0.05 g and |gyro| < 8 dps
+    bool still = false;            // newest second: | |a| - 1 g | < 0.05 g and |gyro| < 8 dps
+                                   // (1 g and 8 dps: or the wearer's calibration)
     unsigned clipped = 0;          // samples at the +/-32767 rails
 };
 
 // Computes the features of the n samples in s (oldest first). Returns out->ok. Needs at
 // least 2 seconds of samples for the rhythm range to fit.
 bool compute_features(const ImuSample *s, unsigned n, WindowFeatures *out);
+// The stillness check's reference and gyro limit (defaults 1 g and 8 deg/s, what the model was
+// trained with); set from the wearer's calibration (rest_calibration.h). Not thread-safe: set
+// it from the thread that computes the features.
+void features_set_stillness(float ref_g, float gyro_dps);
+void features_stillness(float *ref_g, float *gyro_dps);
 // (n may be at most imu::kRingLen, the 10 s ring. Not re-entrant: one caller at a time.)
 
 }  // namespace synapsense

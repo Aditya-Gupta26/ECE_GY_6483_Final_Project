@@ -79,6 +79,25 @@ int BLECharacteristic::writeValue(const uint8_t value[], int length, bool)
     return stored;
 }
 
+bool BLECharacteristic::written()
+{
+    fake::Ble &b = fake::ble();
+    if (b.command_uuid != uuid_ || !b.command_written) return false;
+    b.command_written = false;
+    b.command_reads++;
+    return true;
+}
+const uint8_t *BLECharacteristic::value() const
+{
+    fake::Ble &b = fake::ble();
+    return reinterpret_cast<const uint8_t *>(b.command_uuid == uuid_ ? b.command_value.data() : b.value.data());
+}
+int BLECharacteristic::valueLength() const
+{
+    fake::Ble &b = fake::ble();
+    return (int)(b.command_uuid == uuid_ ? b.command_value.size() : b.value.size());
+}
+
 bool BLECharacteristic::subscribed()
 {
     return fake::ble().live_uuid == uuid_ ? fake::ble().live_subscribed : fake::ble().subscribed;

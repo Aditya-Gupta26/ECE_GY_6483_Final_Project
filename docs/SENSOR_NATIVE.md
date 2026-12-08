@@ -25,7 +25,7 @@ Rule: if the LSM6DS3TR-C does something in hardware, we use it and don't code it
 | Wrist tilt ("raised to look at the watch") | Yes (`A_WRIST_TILT_*`, embedded register bank) | Not yet. A candidate for the "forearm raised" brushing cue (L2-4); to be measured before use |
 | Double tap | Yes | Not used: a clonic jerk could look like a tap and cancel a real seizure (ROADMAP L2-8) |
 | FIFO and the sensor's own timestamp | Yes | To use with the power work (ROADMAP L2-11) |
-| Accelerometer offset calibration | Yes: user offset registers `X/Y/Z_OFS_USR` | To use with calibration (ROADMAP L2-1 item 2) instead of a software correction |
+| Accelerometer offset calibration | Yes: user offset registers `X/Y/Z_OFS_USR` | Not used yet: the first-wear calibration (2026-12-08) is one still pose, which cannot separate a per-axis offset from a slight tilt; it corrects only the magnitude reference of the stillness check. The registers need a several-pose calibration (ROADMAP L2-1 item 2) |
 | Significant motion | Yes | Not needed yet; a candidate for power saving |
 | Energy, rhythm, jerk timing, the seizure model | **No**: this chip has no machine-learning core or finite-state machine (newer ST chips such as the LSM6DSOX do) | Software, necessarily (`features.cpp`, `seizure_model.cpp`) |
 | Clipping, frozen sensor, stalls, gaps | No | Software (Level 1) |

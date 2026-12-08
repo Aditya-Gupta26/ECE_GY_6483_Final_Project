@@ -57,7 +57,7 @@ const sandbox = {
   navigator: {},                       // no Web Bluetooth, no vibrate
   window: { isSecureContext: true },
   console: { info: m => logs.push(String(m)), log: m => logs.push(String(m)), warn() {}, error() {} },
-  TextDecoder, setTimeout, clearTimeout, URL, Blob: function () {},
+  TextDecoder, TextEncoder, setTimeout, clearTimeout, URL, Blob: function () {},
   fetch: () => Promise.reject(new Error('no fetch in test')),
 };
 const ctx = vm.createContext(sandbox);
@@ -114,6 +114,9 @@ check(fwSvc && fwSvc === ev('SERVICE_UUID'), 'service UUID ' + fwSvc + ' vs ' + 
 const fwLive = (alertsSrc.match(/kLiveUuid\[\]\s*=\s*"([^"]+)"/) || [])[1];
 check(fwLive && fwLive === ev('LIVE_UUID'), 'live UUID ' + fwLive + ' vs ' + ev('LIVE_UUID'));
 check(fwLive === 'c6b1d0e3-3c2a-4b7f-92bc-4a5f35d60a11', 'live UUID as in docs/ROADMAP.md appendix A: ' + fwLive);
+const fwCmd = (alertsSrc.match(/kCommandUuid\[\]\s*=\s*"([^"]+)"/) || [])[1];
+check(fwCmd && fwCmd === ev('COMMAND_UUID'), 'command UUID ' + fwCmd + ' vs ' + ev('COMMAND_UUID'));
+check(fwCmd === 'c6b1d0e2-3c2a-4b7f-92bc-4a5f35d60a11', 'command UUID as in docs/ROADMAP.md appendix A: ' + fwCmd);
 check(fwChr && fwChr === ev('NOTIFY_UUID'), 'notify UUID ' + fwChr + ' vs ' + ev('NOTIFY_UUID'));
 check(fwSvc === fwSvc.toLowerCase() && fwChr === fwChr.toLowerCase(), 'UUIDs lower case (Web Bluetooth requires it)');
 check(fwName && fwName.startsWith(ev('NAME_PREFIX')), 'advertised name ' + fwName + ' matches namePrefix ' + ev('NAME_PREFIX'));
@@ -131,7 +134,7 @@ section = 'firmware messages (connected session)';
 const lines = fs.readFileSync(dumpPath, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
 check(lines.length > 4000, 'message dump has ' + lines.length + ' lines');
 reset(true);
-let nE = 0, nT = 0, nS = 0, nP = 0, nC = 0, nLive = 0, nAfter = 0;
+let nE = 0, nT = 0, nS = 0, nP = 0, nC = 0, nLive = 0, nAfter = 0, nK = 0;
 const seqSeen = { E: new Set(), T: new Set() };
 for (const msg of lines) {
   const bytes = Buffer.from(msg.raw, 'latin1');
@@ -159,6 +162,12 @@ for (const msg of lines) {
   if (elements.alertToast) elements.alertToast.classList.remove('show');
   const bad = deliver(bytes);
   check(!bad, 'rejected valid firmware message ' + JSON.stringify(msg.raw));
+  if (msg.type === 'K') {
+    nK++;
+    check(historyLen() === len0 && state() === st0, msg.raw + ' must not touch history or state');
+    check(!elements.alertToast.classList.contains('show'), msg.raw + ' must not show the toast');
+    continue;
+  }
   if (msg.type === 'P' || msg.type === 'C') {
     if (msg.type === 'P') nP++; else nC++;
     const h = ev('history[0]');
@@ -193,7 +202,7 @@ for (const msg of lines) {
     }
   }
 }
-check(nP >= 3 && nC >= 2 && nAfter >= 1 && nLive >= 15, 'counts P/C/after-cancel/live ' + nP + '/' + nC + '/' + nAfter + '/' + nLive);
+check(nP >= 3 && nC >= 2 && nAfter >= 1 && nLive >= 15 && nK >= 9, 'counts P/C/after-cancel/live/K ' + nP + '/' + nC + '/' + nAfter + '/' + nLive + '/' + nK);
 check(nS >= 5 && nE > 1000 && nT > 500, 'counts S/E/T ' + nS + '/' + nE + '/' + nT);
 check(seqSeen.E.size === 1000 && seqSeen.T.size === 1000, 'every sequence number 0..999 seen for E and T: ' + seqSeen.E.size + '/' + seqSeen.T.size);
 
@@ -250,6 +259,39 @@ check(elements.lvCounters.textContent === '18 tilts · 8 steps', 'counters ' + e
 check(elements.liveAge.textContent === 'Live, every second', 'age ' + elements.liveAge.textContent);
 ev('parseLive')('D,0,0,-1,0,0');
 check(elements.lvProb.textContent === 'No model', 'no model: ' + elements.lvProb.textContent);
+
+section = 'calibration: replies shown, malformed rejected, the button sends K,start';
+reset(true);
+const written = [];
+ev('connected = true');
+ctx.__cmd = { writeValueWithResponse: b => { written.push(Buffer.from(b).toString('latin1')); return Promise.resolve(); } };
+ev('commandChar = __cmd; calRunning = false; updateCalUI()');
+check(elements.calStart.disabled === false, 'Calibrate enabled when connected with a command characteristic');
+ev('startCalibration()');
+deliver(Buffer.from('K,run,15'));
+check(ev('calRunning') === true && elements.calStart.disabled === true, 'running: the button is disabled');
+check(/Keep still: 1[45] s/.test(elements.calStatus.textContent), 'countdown ' + elements.calStatus.textContent);
+deliver(Buffer.from('K,ok,1024,120,1'));
+check(ev('calRunning') === false, 'done');
+check(elements.calStatus.textContent === 'Done: 1.024 g at rest, stillness limit 12.0 °/s (saved on the watch).', 'result ' + elements.calStatus.textContent);
+check(elements.calState.textContent === 'Calibrated: 1.024 g at rest, stillness limit 12.0 °/s', 'state ' + elements.calState.textContent);
+deliver(Buffer.from('K,now,1000,80,0'));
+check(elements.calState.textContent === 'Not calibrated (defaults)', 'defaults ' + elements.calState.textContent);
+deliver(Buffer.from('K,fail,moved'));
+check(/You moved/.test(elements.calStatus.textContent), 'moved ' + elements.calStatus.textContent);
+ev('clearCalibration()');
+Promise.resolve().then(() => {});
+check(written[0] === 'K,start' && written[1] === 'K,clear', 'commands written: ' + JSON.stringify(written));
+check(historyLen() === 0, 'calibration messages never enter the history');
+for (const raw of ['K', 'K,', 'K,run', 'K,run,0', 'K,run,61', 'K,ok,1024,120', 'K,ok,1024,120,2', 'K,ok,949,120,1',
+                   'K,ok,1051,120,1', 'K,ok,1000,79,1', 'K,ok,1000,201,1', 'K,ok,1000,120,1,0', 'K,now,1000,80',
+                   'K,fail', 'K,fail,other', 'K,fail,moved,1', 'K,busy,1', 'K,start', 'K,ok,1e3,120,1', 'k,ok,1000,80,0',
+                   'K,fail,constructor', 'K,fail,__proto__']) {
+  reset(true);
+  check(parseThrows(raw), 'accepted malformed calibration message ' + JSON.stringify(raw));
+}
+ev('commandChar = null; connected = false; updateCalUI()');
+check(elements.calStart.disabled === true && elements.calState.textContent === 'Not connected', 'disconnected: disabled');
 
 section = 'family email: never sent when off; sent with the right fields when on';
 const sent = [];
