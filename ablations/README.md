@@ -11,6 +11,11 @@ python3 ablations/build_dataset.py                    # 1000 training + 100 test
 .venv/bin/python -I ablations/eval_external.py        # false alarms on the real recordings
 python3 ablations/train.py                            # the same without numpy (small models only)
 # -> ablations/results/<dataset tag>/*.md
+.venv/bin/python ablations/export_model.py            # the chosen model -> C (seizure_model_params.h)
+python3 ablations/explore_persistence.py              # how long to confirm (results/persistence_ablation.md)
+python3 ablations/explore_rhythm.py                   # which rhythm measure (results/rhythm_ablation.md)
+python3 ablations/explore_sequence.py                 # the safety net's sequence evidence (DetectorL2 paths 2-4;
+                                                      #   docs/EVALUATION.md "Sequence evidence")
 ```
 
 `.venv` is a project-only Python 3.13 environment with numpy and scikit-learn

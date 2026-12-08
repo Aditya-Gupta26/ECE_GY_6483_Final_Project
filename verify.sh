@@ -6,7 +6,10 @@
 #   4. The independent test suite in tests_independent/ (if present)
 #   5. The evaluation: the detector replayed on the synthetic set and the labelled
 #      recordings, compared with data/eval/baseline.json (tools/run_eval.py)
-#   6. Build every PlatformIO environment and make sure none of OUR files has a warning
+#   6. Level 2's safety net: the firmware's DetectorL2 gives exactly the alerts of the
+#      Python prototype of its rule, with the model on and off
+#      (ablations/explore_sequence.py --check)
+#   7. Build every PlatformIO environment and make sure none of OUR files has a warning
 #      (warnings inside the framework or downloaded libraries such as ArduinoBLE are
 #      not ours and are ignored)
 #
@@ -64,6 +67,13 @@ for level in 1 2; do
         cat "$LOGDIR/eval_$level.log"; fail=1
     fi
 done
+
+step "Level 2 safety net: firmware vs Python prototype (ablations/explore_sequence.py --check)"
+if python3 ablations/explore_sequence.py --check > "$LOGDIR/sequence.log" 2>&1; then
+    cat "$LOGDIR/sequence.log"
+else
+    cat "$LOGDIR/sequence.log"; fail=1
+fi
 
 ENVS=$(sed -n 's/^\[env:\(.*\)\]$/\1/p' platformio.ini)
 for env in $ENVS; do

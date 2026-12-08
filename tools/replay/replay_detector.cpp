@@ -11,10 +11,14 @@
 //
 //   replay_detector REC.csv [--labels REC.labels.csv] [--per-second OUT.csv]
 //                   [--loop-ms 10] [--times-from-board] [--compare-board] [--quiet]
-//                   [--features OUT.csv] [--level 1|2]
+//                   [--features OUT.csv] [--level 1|2] [--no-model] [--hil]
 //
 // --level picks the detector: 1 = Level 1 (synapsense::Detector), 2 = Level 2
-// (synapsense::DetectorL2, the default on this branch).
+// (synapsense::DetectorL2, the default on this branch). --no-model runs Level 2 with its
+// model switched off (the safety net alone; ablations/explore_sequence.py checks it).
+// --hil injects the hardware self-test's motion (lib/imu_core/src/hil_motion.h) into each
+// window copy, as the xiao_hil firmware does: with --times-from-board --compare-board on a
+// xiao_hil recording it checks the board's self-test decisions one by one.
 //
 // --features writes, for every detector run, the run time, the detector's state and score,
 // the label at that time, and every feature of lib/imu_core/src/features.h computed on the
@@ -29,14 +33,18 @@
 // a seizure (start_ms == end_ms is fine); latency is measured from it when present,
 // otherwise from the seizure label's start ("clonic_end", where the jerking stops, is a
 // point label too, used by the ablation tools). A label whose name starts with "check" (for
-// example the team's hand-shake tests) is neither: alerts inside it are counted as
-// check_alerts, not as detections or false alarms, and its time is not negative time.
+// example the team's hand-shake tests) is neither: alerts inside it, or up to 40 s after it
+// (Level 2's safety net can alert once the wrist has lain still for 20 s after the motion),
+// are counted as check_alerts, not as detections or false alarms, and its time is not
+// negative time.
 #include "features.h"
+#include "hil_motion.h"
 #include "imu_config.h"
 #include "motion_detector.h"
 
 #include <cmath>
 #include <cstdint>
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -64,7 +72,24 @@ struct Update {             // one replayed detector run
     uint32_t now;
     synapsense::Result r;
     synapsense::WindowFeatures f;
+    float prob;             // Level 2: the model's probability (Level 1: 0)
+    unsigned l1;            // Level 2: the Level 1 score it computed (Level 1: the score)
+    unsigned path;          // Level 2: which evidence raised the last alert (Level 1: 0)
 };
+
+// What a Level 2 detector exposes beyond Result; Level 1 has none of it.
+void extras(const synapsense::Detector &, const synapsense::Result &r, float *prob, unsigned *l1, unsigned *path)
+{
+    *prob = 0;
+    *l1 = r.score;
+    *path = 0;
+}
+void extras(const synapsense::DetectorL2 &d, const synapsense::Result &, float *prob, unsigned *l1, unsigned *path)
+{
+    *prob = d.probability();
+    *l1 = d.level1Score();
+    *path = d.alertPath();
+}
 
 bool starts_with_digit(const char *s) { return *s >= '0' && *s <= '9'; }
 
@@ -147,6 +172,7 @@ bool load_labels(const char *path, std::vector<Label> *labels)
 
 bool is_seizure(const Label &l) { return l.name.find("seizure") != std::string::npos; }
 bool is_check(const Label &l) { return l.name.compare(0, 5, "check") == 0; }
+constexpr uint32_t kCheckGraceMs = 40000;   // an alert this soon after a check episode is its result
 
 const Label *label_at(const std::vector<Label> &labels, uint32_t t, bool seizure_only)
 {
@@ -165,19 +191,29 @@ const Label *label_at(const std::vector<Label> &labels, uint32_t t, bool seizure
 // last run. Samples become visible at their own timestamps (t_ms is taken right after the
 // data-ready interrupt). Optionally the run times come from the board's "t" fields.
 template <class DetectorT>
-std::vector<Update> replay(const std::vector<ImuSample> &s, unsigned loop_ms, const std::vector<uint32_t> *times)
+std::vector<Update> replay(DetectorT detector, const std::vector<ImuSample> &s, unsigned loop_ms,
+                           const std::vector<uint32_t> *times, bool hil = false)
 {
     std::vector<Update> out;
-    DetectorT detector;
     if (s.empty()) return out;
+    std::vector<ImuSample> copy(imu::kWindowLen);   // --hil: the window copy loop() injects into
     size_t visible = 0;   // samples with t_ms <= now
     auto run = [&](uint32_t now) {
         while (visible < s.size() && static_cast<int32_t>(s[visible].t_ms - now) <= 0) visible++;
         const unsigned count = static_cast<unsigned>(visible < imu::kWindowLen ? visible : imu::kWindowLen);
         const ImuSample *window = count ? &s[visible - count] : nullptr;
+        if (hil && count) {
+            std::copy(window, window + count, copy.begin());
+            hil_motion_inject(copy.data(), count);
+            window = copy.data();
+        }
         synapsense::WindowFeatures f;
         if (count == imu::kWindowLen) synapsense::compute_features(window, count, &f);
-        out.push_back({now, detector.update(window, count, now), f});
+        const synapsense::Result r = detector.update(window, count, now);
+        float prob;
+        unsigned l1, path;
+        extras(detector, r, &prob, &l1, &path);
+        out.push_back({now, r, f, prob, l1, path});
     };
     if (times) {
         for (uint32_t t : *times) run(t);
@@ -207,7 +243,7 @@ int main(int argc, char **argv)
 {
     const char *rec = nullptr, *labels_path = nullptr, *per_second = nullptr, *features_path = nullptr;
     unsigned loop_ms = 10, level = 2;
-    bool from_board = false, compare = false, quiet = false;
+    bool from_board = false, compare = false, quiet = false, use_model = true, hil = false;
     for (int i = 1; i < argc; i++) {
         if (!std::strcmp(argv[i], "--labels") && i + 1 < argc) labels_path = argv[++i];
         else if (!std::strcmp(argv[i], "--per-second") && i + 1 < argc) per_second = argv[++i];
@@ -216,6 +252,8 @@ int main(int argc, char **argv)
         else if (!std::strcmp(argv[i], "--times-from-board")) from_board = true;
         else if (!std::strcmp(argv[i], "--compare-board")) compare = true;
         else if (!std::strcmp(argv[i], "--quiet")) quiet = true;
+        else if (!std::strcmp(argv[i], "--no-model")) use_model = false;
+        else if (!std::strcmp(argv[i], "--hil")) hil = true;
         else if (!std::strcmp(argv[i], "--level") && i + 1 < argc) level = static_cast<unsigned>(std::atoi(argv[++i]));
         else if (argv[i][0] != '-' && !rec) rec = argv[i];
         else { std::fprintf(stderr, "unknown argument: %s\n", argv[i]); return 2; }
@@ -237,8 +275,9 @@ int main(int argc, char **argv)
         if (times.empty()) { std::fprintf(stderr, "--times-from-board: no \"t\" fields in %s\n", rec); return 2; }
     }
     if (level != 1 && level != 2) { std::fprintf(stderr, "--level must be 1 or 2\n"); return 2; }
-    const auto updates = level == 1 ? replay<synapsense::Detector>(samples, loop_ms, from_board ? &times : nullptr)
-                                    : replay<synapsense::DetectorL2>(samples, loop_ms, from_board ? &times : nullptr);
+    const auto updates = level == 1 ? replay(synapsense::Detector(), samples, loop_ms, from_board ? &times : nullptr, hil)
+                                    : replay(synapsense::DetectorL2(use_model), samples, loop_ms,
+                                             from_board ? &times : nullptr, hil);
 
     if (per_second) {
         FILE *f = std::fopen(per_second, "w");
@@ -258,12 +297,12 @@ int main(int argc, char **argv)
         std::fprintf(f, "t_ms,label,state,score,valid,ok,hz,acc_rms,gyro_rms,acc_rms_1s,gyro_rms_1s,"
                         "acc_p2p,gyro_p2p,acc_var_x,acc_var_y,acc_var_z,rhythm,f_dom,jerk_rms,jerk_peak,"
                         "axis_share,axis_x,axis_y,axis_z,coupling,grav_x,grav_y,grav_z,acc_mag_mean,"
-                        "still,clipped,rhythm_mag,f_mag,onsets,onset_rate,onset_regularity,onset_slope\n");
+                        "still,clipped,rhythm_mag,f_mag,onsets,onset_rate,onset_regularity,onset_slope,prob,l1,new_event,path\n");
         for (const auto &u : updates) {
             const Label *l = label_at(labels, u.now, false);
             const auto &x = u.f;
             std::fprintf(f, "%u,%s,%s,%u,%d,%d,%.3f,%.5f,%.3f,%.5f,%.3f,%.5f,%.3f,%.6f,%.6f,%.6f,%.4f,%.4f,"
-                            "%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%u,%.4f,%.4f,%u,%.4f,%.4f,%.4f\n",
+                            "%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%u,%.4f,%.4f,%u,%.4f,%.4f,%.4f,%.4f,%u,%d,%u\n",
                          u.now, l ? l->name.c_str() : "", synapsense::stateName(u.r.state), u.r.score,
                          u.r.valid ? 1 : 0, x.ok ? 1 : 0, static_cast<double>(x.hz),
                          static_cast<double>(x.acc_rms), static_cast<double>(x.gyro_rms),
@@ -279,7 +318,8 @@ int main(int argc, char **argv)
                          static_cast<double>(x.gravity[2]), static_cast<double>(x.acc_mag_mean),
                          x.still ? 1 : 0, x.clipped, static_cast<double>(x.rhythm_mag),
                          static_cast<double>(x.f_mag), x.onsets, static_cast<double>(x.onset_rate),
-                         static_cast<double>(x.onset_regularity), static_cast<double>(x.onset_slope));
+                         static_cast<double>(x.onset_regularity), static_cast<double>(x.onset_slope),
+                         static_cast<double>(u.prob), u.l1, u.r.newEvent ? 1 : 0, u.path);
         }
         std::fclose(f);
     }
@@ -309,13 +349,14 @@ int main(int argc, char **argv)
         }
         bool in_check = false;
         for (const auto &l : labels)
-            if (is_check(l) && u.now >= l.start && u.now <= l.end) in_check = true;
+            if (is_check(l) && u.now >= l.start && u.now <= l.end + kCheckGraceMs) in_check = true;
         if (!inside && in_check) check_alerts++;
         if (!inside && !in_check) {
             false_alarms++;
             const Label *l = label_at(labels, u.now, false);
             if (!fa_where.empty()) fa_where += ";";
-            fa_where += std::to_string(u.now) + ":" + (l ? l->name : std::string("unlabelled"));
+            fa_where += std::to_string(u.now) + ":" + (l ? l->name : std::string("unlabelled")) +
+                        ":path" + std::to_string(u.path);
         }
     }
     double seconds = samples.empty() ? 0.0 : (samples.back().t_ms - samples.front().t_ms) / 1000.0;

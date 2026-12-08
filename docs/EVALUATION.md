@@ -24,7 +24,8 @@ python3 tools/run_eval.py --update-baseline  # accept the current results as the
   afterwards.
 - `clonic_start` marks when the jerking starts; latency is measured from it.
 - A label starting with `check` (our hand-shake tests) is neither a positive nor a negative:
-  alerts inside it are reported separately.
+  alerts inside it, or up to 40 s after it, are reported separately. The 40 s exist because
+  Level 2's safety net can alert once the wrist has lain still for 20 s after the motion.
 - Everything else is negative time.
 
 **Regression rules.** The run fails if:
@@ -41,8 +42,18 @@ board), the replay gives:
 - a score within 5 points in 97.5–98.3%.
 
 What the replay doesn't know is exactly when the board ran each check, and that is enough to
-move one alert by 3 s. Recordings made with the next firmware will carry the run time in
-every status line (`"t"`), and `--times-from-board` then replays those exact times.
+move one alert by 3 s. Since the Level 2 firmware every status line carries the run time
+(`"t"`), and `--times-from-board` replays those exact times. **On the board (2026-12-07):**
+
+| Recording | Board decisions compared | Same state | Same alert | Largest score difference |
+|---|---|---|---|---|
+| 150 s at rest (`xiao_integrated_rec`) | 149 | 100% | 100% | 0 |
+| The self-test (`xiao_hil`), replayed with `--hil` (the same injected motion) | 85 | 100% | 100% | 1 |
+
+The board and the replay agree decision by decision, including the self-test's alert at
+31.2 s by the model. (The host test predicts 28 s for the same motion: it runs the detector
+at other moments relative to the motion. The board's own run times give 31.2 s on the host
+too.)
 
 ## Synthetic data is not clinical data
 
@@ -101,11 +112,11 @@ and two pieces of evidence:
 
 | Evidence | What it is | Alert rule |
 |---|---|---|
-| **Seizure-window model** | Logistic regression over 21 features (`seizure_model.h`), trained on the synthetic set by `ablations/export_model.py`. On the board it matches scikit-learn to within 1.4e-6 | 8 of the last 10 runs with probability ≥ 0.5 |
-| **Safety net** | The Level 1 score | 16 of the last 20 runs ≥ 70. Strong, sustained rhythm alerts even if the model has never seen anything like it |
+| **Seizure-window model** | Logistic regression over 21 features (`seizure_model.h`), trained on the synthetic set by `ablations/export_model.py`. On the board it matches scikit-learn to within 1.4e-6 | 8 of the last 10 runs with probability ≥ 0.5 (path 1) |
+| **Safety net** | The Level 1 score: 16 of the last 20 runs ≥ 70 means strong, sustained rhythm | Then it **waits for what a convulsive seizure does next** (below): slowing jerks (path 2), 5 minutes of rhythm (path 3) or stillness afterwards (path 4) |
 
 Behaviour around those rules:
-- A Candidate gives up after 5 runs with no hit of either kind.
+- A Candidate gives up after 5 runs with no hit of either kind (unless the net is waiting).
 - One alert per episode. It re-arms after 10 s with no hits and a Level 1 score of 35 or less.
 - The reported score is the larger of 100 × the probability and the Level 1 score.
 
@@ -119,36 +130,100 @@ Behaviour around those rules:
   models learned the generator and did worse before those features existed
   (`real_false_alarms_wisdm.md`).
 
-**Results**, from `python3 tools/run_eval.py --level 1|2`, the exact firmware code:
+### Sequence evidence for the safety net (ROADMAP L2-3)
 
-| | Level 1 | Level 2 |
+Before this, **every** remaining false alarm came from the safety net, which alerted as soon as
+16 of 20 runs were strong: hand shakes, hair brushing, scrubbing, jogging, dribbling,
+clapping. The model raised none of its own (one was hidden behind a safety-net alert). The
+net now waits for the sequence of a convulsive seizure (research report:
+`reports/Strengthening tonic clonic detection.md`):
+
+| Path | Evidence | Rule |
 |---|---|---|
-| Synthetic seizure sequences | 6 of 24 | **24 of 24**, latency median 7.6 s, max 9.1 s |
-| Synthetic activities, false alarms | 9 | 6 (hand shake 3, hair brushing 2, scrubbing 1) |
-| **Real activity (WISDM, 45 h), false alarms** | 25 (0.55/h) | **6 (0.13/h)**: jogging 3, dribbling 2, clapping 1 |
-| Team recordings, false alarms | 0 | 0 |
-| Hand-shake check episodes, alerts | 3 of 3 | 1 of 3 |
+| 2 | **The jerks slow down** (clonic slowing; healthy people could not fake it, Conradsen 2013) | Over the last 20 runs the jerk rate falls steadily (Kendall's tau ≤ −0.6) and by at least 15% (Theil-Sen fit), and the rhythm frequency `f_dom` falls too. A run's jerk rate counts only within 25% of its `f_dom` |
+| 3 | **The rhythm goes on** | 5 minutes after the net started waiting (the emergency threshold), with no break over 30 s |
+| 4 | **Stillness afterwards** (immobility after about 9 in 10 convulsive seizures) | The wrist becomes still within 30 s of the last strong run and stays still for 20 s |
 
-**Host tests** (`host_tests/test_detector_l2.cpp`, 17 checks):
+The net gives up 30 s after the last strong run unless the wrist is lying still. Rest *before*
+an episode was measured and dropped: the hand-shake tests start from a desk as often as
+seizures start from rest (`explore_sequence.py`).
+
+**How the rule was found** (`python3 ablations/explore_sequence.py`, about 4 minutes). It replays
+every recording through the firmware code, runs the same state machine in Python, and:
+- **Firmware vs Python:** identical alert times and paths on all 993 recordings, model on and
+  model off (`--check`, in `verify.sh`, does this on the synthetic set and the team's
+  recordings).
+- **Which frequency to watch.** Five signals at the same thresholds:
+
+  | Signal | Slowing seen in clonic phases | Safety-net false alarms (model off) |
+  |---|---|---|
+  | Jerk onset rate | 24/24, median 12.1 s after the jerking starts | 2 |
+  | `f_dom` | 24/24, 5.3 s (too early to be slowing: it reacts to the start of jerking) | 2 |
+  | `f_mag` | 24/24, 15.4 s | 1 |
+  | Onset rate within 25% of `f_dom` | 24/24, 12.5 s | 0 |
+  | ... and `f_dom` falling (**chosen**) | 24/24, 12.5 s | 0 |
+
+  Why both checks: on smooth shaking the onset counter sees two jerk peaks per cycle below
+  about 4.5 Hz and gradually one above, so a cadence **speeding up** reads as a jerk rate
+  halving. Without the checks a smooth 3.5→5.5 Hz shake alerted as "slowing" (host test).
+- **Thresholds** (tau ≤ −0.6, change ≤ 0.85) were fixed before the sweep; with the checks every
+  setting from −0.4 to −0.7 and 0.80 to 0.90 gives 0 safety-net false alarms.
+- **Stillness window.** In the synthetic seizures that reach the net, stillness starts 18–80 s
+  after the last strong run, because the last clonic jerks are too slow for the Level 1 score
+  (below 1.5 Hz). A first version that required stillness within 5 s of it would have missed
+  all of them; the host tests caught that. 30 s was chosen: 45 or 60 s detected nothing more
+  and added false alarms on the joined recordings below.
+- **Vigorous activity then rest** (the risk for path 4): each WISDM subject's jogging,
+  dribbling, clapping, kicking, catch, brushing, folding, walking and stairs joined to the same
+  subject's sitting or standing (898 recordings, 89 h).
+
+**Results** (`run_eval.py --level 2`, `explore_sequence.py`; the exact firmware code):
+
+| | Level 1 | Level 2 before | **Level 2 with the sequence gate** |
+|---|---|---|---|
+| Synthetic seizure sequences | 6 of 24 | 24 of 24, latency median 7.6 s, max 9.1 s | **24 of 24, the same latency** (all by the model) |
+| Synthetic activities, false alarms | 9 | 6 (hand shake 3, hair brushing 2, scrubbing 1) | **0** |
+| **Real activity (WISDM, 45 h), false alarms** | 25 (0.55/h) | 6 (0.13/h): jogging 3, dribbling 2, clapping 1 | **1 (0.02/h)**: jogging, from the model |
+| Vigorous activity then rest (WISDM joined, 89 h) | | 13 | **3**: the same jogging twice (model), clapping then sitting (stillness) |
+| Team recordings, false alarms | 0 | 0 | 0 |
+| Hand-shake check episodes, alerts | 3 of 3 | 1 of 3 | 1 of 3 (21 s after the shake, once the board lay still on the desk) |
+| Model off: the safety net alone | | 2 of 24 seizures, 12 false alarms | 2 of 24 seizures (by slowing), **0 false alarms** |
+
+**Host tests** (`host_tests/test_detector_l2.cpp`, 39 checks):
 - **Seizure-like jerking:** one alert, 8 s after the jerking starts, from the model.
-- **Steady strong shaking:** one alert at 16 s, from the safety net.
-- **A 6 s burst:** no alert.
-- **A pause within an episode:** still one alert.
-- **Two episodes:** two alerts.
-- **Faults:** never an alert.
-- **The new self-test motion:** an alert at 28 s.
+- **A 6 s burst:** no alert. **A pause within an episode:** one alert. **Two episodes:** two.
+- **Steady strong shaking, then still:** one alert 21 s after it stops (path 4).
+- **The same shaking, then everyday arm movement:** no alert; the net gives up.
+- **6 minutes of it:** one alert 316 s in (path 3).
+- **Smooth shaking speeding up 3.5→5.5 Hz:** no alert (it is not slowing).
+- **Model off, strong jerks that slow into a slow tail, then still:** one alert (path 4),
+  with stillness starting 16 s after the last strong run.
+- **The trend functions:** unit cases, and the same tau, change and decisions as the Python on
+  220 real histories (largest differences 3e-8 and 1.1e-6).
+- **Faults:** never an alert. **The self-test motion:** an alert at 28 s (31.2 s at the
+  board's run times).
 
-Disabling either path on purpose fails the tests.
+Breaking the rule on purpose (no `f_dom` check, no 25% agreement, giving up while the wrist
+lies still, stillness not reset by strong rhythm, alerting as soon as the net is reached)
+fails the host tests or the firmware-vs-Python check, every one.
 
 **Read with care:**
 - **Every seizure here is synthetic.** The model has never seen a real one.
-- **The safety net is the backstop.** Sustained strong rhythm alerts within about 20 s
-  whatever the model says. It's also where most remaining false alarms come from (steady
-  shaking, jogging), by design.
+- **For clonic jerking, the model is the detector.** Short jerks rarely reach a Level 1 score of
+  70, so the safety net alone catches 2 of the 24 synthetic seizures, before and after this
+  change. The net is the backstop for strong, sustained rhythm the model doesn't recognise.
+- **Path 3 was not testable on real data:** WISDM recordings last 3 minutes. One subject's
+  jogging kept the net waiting for 133 s; a long run like it would alert at 5 minutes. The
+  planned LED prompt (ROADMAP L2-8) is the answer: the wearer cancels it.
+- **Path 4's risk is a vigorous activity followed by sitting completely still** (1 in 89 h of
+  joined recordings).
 - **The model leans on how peaky the motion is and on slower jerk rates.** Both are features
   of real clonic jerking, and also of how the generator draws a jerk.
 - **What would test it for real:** real recordings of seizures, which need a clinical partner.
 
-**The self-test changed.** `xiao_hil` now injects 30 s of seizure-like jerking (20–50 s,
-`lib/imu_core/src/hil_motion.h`) instead of 15 s of a 3 Hz sine. On the host it gives one
-alert at 28 s. It has not yet run on the board.
+**The self-test changed.** `xiao_hil` injects 30 s of seizure-like jerking (20–50 s,
+`lib/imu_core/src/hil_motion.h`) instead of 15 s of a 3 Hz sine. **On the board
+(2026-12-07):** one alert at 31.2 s by the model, the LED blinking for 6 s, the event kept
+for a phone; the IMU power cut at 60 s gave invalid windows and no alert, and the sensor was
+back by 66 s (140 samples counted as missed). The replay with `--hil` reproduces all 85
+decisions.

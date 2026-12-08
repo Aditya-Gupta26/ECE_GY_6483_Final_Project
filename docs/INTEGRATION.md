@@ -177,7 +177,7 @@ What it does and what to expect (times are IMU time, from start-up):
 |---|---|---|
 | start | `# hil boot ...` every 10 s: how long `setup()` took, the reset reason register, whether a watchdog was already running | setup well under the 2 s watchdog |
 | 20–35 s (Level 1 build) | a synthetic 3 Hz motion (1.5 g, 300 dps) replaces the real axis values in the window handed to the detector; the timestamps stay real, so the window checks still judge the real acquisition | Candidate, Alert 3 s later with exactly one `E` (kept for later if no phone), `# event at ...` + 208 `# ev,` lines, LED blinking about 6 s |
-| 20–50 s (Level 2 build, the default on branch `Level2`) | 30 s of seizure-like jerking: short jerks slowing from about 5 to 1.5 Hz, in slightly different directions, 3 g (`lib/imu_core/src/hil_motion.h`) | Alert at about 28 s with exactly one `E`, then the window and the LED as above. Checked on the host (`host_tests/test_detector_l2.cpp`), not yet on the board |
+| 20–50 s (Level 2 build, the default on branch `Level2`) | 30 s of seizure-like jerking: short jerks slowing from about 5 to 1.5 Hz, in slightly different directions, 3 g (`lib/imu_core/src/hil_motion.h`) | Alert at about 28–31 s (depending on when the 1 s runs fall) with exactly one `E`, by the model, then the window and the LED as above |
 | after the motion | motion stops | Cooldown, then Monitoring after 10 s of quiet |
 | 60–62 s | the IMU's power is cut and restored (as bring-up test 8) | `valid:false` (Fault on BLE), then recovery to Monitoring |
 | every second | `# hil t=... led_on=a/b led_edges=c`: the red LED's output sampled every loop pass | activity only while blinking |
@@ -194,6 +194,14 @@ Candidate 21.1 s, Alert and the event 24.1 s (`E,1,24096,100` printed before
 `# event at t_ms=24082`, 14 ms apart), 208 window rows, LED active 24.1–30.1 s at ~50 %,
 Cooldown 26.1 s, Monitoring 47.2 s, invalid 61.3–67.3 s, 140 missed, 3 recoveries, no
 reset. The BLE side of these runs is in the table above.
+
+**Level 2 build on the XIAO, 2026-12-07** (with the safety net's sequence gate): setup 465 ms
+(IMU 286 ms); Candidate from 22.1 s, **one alert at 31.2 s** by the model (`E,1,31207,100
+-> no subscriber, kept for later`), 208 window rows, LED active 31.2–37.2 s at ~50 % with 4–5
+edges/s, Cooldown from 33.2 s; IMU power cut: invalid 61.3–66.3 s, 140 samples counted as
+missed, 3 recoveries, no alert; Monitoring at 77.4 s (10 s of quiet after the recovery); no
+reset. `replay_detector REC --times-from-board --compare-board --hil` reproduces all 85
+decisions (same state and alert every second, score within 1).
 
 ## End-to-end test on the board
 

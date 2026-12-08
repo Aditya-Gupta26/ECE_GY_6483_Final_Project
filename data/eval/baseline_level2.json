@@ -184,7 +184,7 @@
  "synthetic/hair_brushing_01.csv": {
   "check_alerts": 0,
   "detected": [],
-  "false_alarms": 1,
+  "false_alarms": 0,
   "kind": "hair_brushing",
   "latency_s": []
  },
@@ -198,7 +198,7 @@
  "synthetic/hair_brushing_03.csv": {
   "check_alerts": 0,
   "detected": [],
-  "false_alarms": 1,
+  "false_alarms": 0,
   "kind": "hair_brushing",
   "latency_s": []
  },
@@ -226,21 +226,21 @@
  "synthetic/hand_shake_01.csv": {
   "check_alerts": 0,
   "detected": [],
-  "false_alarms": 1,
+  "false_alarms": 0,
   "kind": "hand_shake",
   "latency_s": []
  },
  "synthetic/hand_shake_02.csv": {
   "check_alerts": 0,
   "detected": [],
-  "false_alarms": 1,
+  "false_alarms": 0,
   "kind": "hand_shake",
   "latency_s": []
  },
  "synthetic/hand_shake_03.csv": {
   "check_alerts": 0,
   "detected": [],
-  "false_alarms": 1,
+  "false_alarms": 0,
   "kind": "hand_shake",
   "latency_s": []
  },
@@ -303,7 +303,7 @@
  "synthetic/scrubbing_03.csv": {
   "check_alerts": 0,
   "detected": [],
-  "false_alarms": 1,
+  "false_alarms": 0,
   "kind": "scrubbing",
   "latency_s": []
  },

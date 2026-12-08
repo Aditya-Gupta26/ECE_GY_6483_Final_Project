@@ -168,6 +168,16 @@ constexpr float kModelHit = 0.5f;
 constexpr unsigned kModelNeed = 8, kModelOf = 10;      // 8 of the last 10 runs
 constexpr unsigned kNetNeed = 16, kNetOf = 20;         // 16 of the last 20 runs
 constexpr unsigned kGiveUpRuns = 5;                    // Candidate -> Monitoring without hits
+// The safety net's sequence evidence (ablations/explore_sequence.py, docs/EVALUATION.md)
+constexpr unsigned kSlowMinRated = 12;                 // rated runs the slowing test needs
+constexpr float kSlowTau = -0.6f;                      // Kendall's tau at or below
+constexpr float kSlowChange = 0.85f;                   // fitted change over the history at or below
+constexpr unsigned kRatedMinOnsets = 4;                // a window's jerk rate needs 4 jerks ...
+constexpr float kRateAgree = 0.25f;                    // ... and to be within 25% of f_dom
+constexpr uint32_t kLongWaitMs = 300000;               // 5 minutes of rhythm: alert regardless
+constexpr uint32_t kWaitMs = 30000;                    // after the last net hit: wait this long for
+                                                       // stillness to start (the slow clonic tail)
+constexpr uint32_t kStillForMs = 20000;                // stillness that lasts this long: alert
 
 unsigned hits(uint32_t history, unsigned of)
 {
@@ -177,20 +187,94 @@ unsigned hits(uint32_t history, unsigned of)
     while (v) { v &= v - 1; n++; }
     return n;
 }
+
+constexpr unsigned kMaxPairs = DetectorL2::kRateHistory * (DetectorL2::kRateHistory - 1) / 2;
+float g_slopes[kMaxPairs];   // jerk_rate_trend's pairwise slopes (static: not on loop()'s stack)
+}
+
+RateTrend jerk_rate_trend(const float* rates, unsigned count) {
+    RateTrend t{0, 0.0f, 1.0f};
+    if (count > DetectorL2::kRateHistory) count = DetectorL2::kRateHistory;
+    unsigned index[DetectorL2::kRateHistory];
+    float logRate[DetectorL2::kRateHistory];
+    for (unsigned i = 0; i < count; ++i) {
+        if (rates[i] > 0.0f) {
+            index[t.rated] = i;
+            logRate[t.rated] = std::log(rates[i]);
+            t.rated++;
+        }
+    }
+    if (t.rated < 2) return t;
+    int concordant = 0;
+    unsigned pairs = 0;
+    for (unsigned a = 0; a < t.rated; ++a) {
+        for (unsigned b = a + 1; b < t.rated; ++b) {
+            if (logRate[b] > logRate[a]) concordant++;
+            else if (logRate[b] < logRate[a]) concordant--;
+            g_slopes[pairs++] = (logRate[b] - logRate[a]) / static_cast<float>(index[b] - index[a]);
+        }
+    }
+    t.tau = static_cast<float>(concordant) / static_cast<float>(pairs);
+    std::sort(g_slopes, g_slopes + pairs);
+    const float median = (pairs % 2) ? g_slopes[pairs / 2]
+                                     : 0.5f * (g_slopes[pairs / 2 - 1] + g_slopes[pairs / 2]);
+    t.change = std::exp(median * static_cast<float>(count - 1));
+    return t;
+}
+
+bool jerk_rate_slowing(const float* rates, unsigned count) {
+    const RateTrend t = jerk_rate_trend(rates, count);
+    return t.rated >= kSlowMinRated && t.tau <= kSlowTau && t.change <= kSlowChange;
+}
+
+bool rhythm_frequency_falling(const float* fdoms, unsigned count) {
+    const RateTrend t = jerk_rate_trend(fdoms, count);
+    return t.rated >= kSlowMinRated && t.tau < 0.0f && t.change < 1.0f;
 }
 
 Result DetectorL2::update(const ImuSample* samples, unsigned count, uint32_t nowMs) {
     const bool valid = usable(samples, count, nowMs);
     level1_ = valid ? matchScore(samples, count) : 0;
     probability_ = 0;
+    float rate = 0.0f;     // this run's jerk rate (0: none)
+    float fdom = 0.0f;     // this run's rhythm frequency (0: none)
+    bool still = false;
     if (valid) {
         WindowFeatures f;
-        if (compute_features(samples, count, &f)) probability_ = seizure_probability(f);
+        if (compute_features(samples, count, &f)) {
+            probability_ = seizure_probability(f);
+            if (f.f_dom > 0.0f) fdom = f.f_dom;
+            // The jerk rate counts only when it agrees with the rhythm's own frequency. On
+            // smooth (not jerky) shaking the onset counter can see two peaks per cycle, so a
+            // cadence that speeds up past ~4.5 Hz would read as a rate halving: a fake slowing.
+            if (f.onsets >= kRatedMinOnsets && f.onset_rate > 0.0f && f.f_dom > 0.0f &&
+                std::fabs(f.onset_rate / f.f_dom - 1.0f) <= kRateAgree) {
+                rate = f.onset_rate;
+            }
+            still = f.still;
+        }
     }
-    const bool modelHit = valid && probability_ >= kModelHit;
+    const bool modelHit = useModel_ && valid && probability_ >= kModelHit;
     const bool netHit = valid && level1_ >= kCandidateScore;
     modelHits_ = (modelHits_ << 1) | (modelHit ? 1u : 0u);
     netHits_ = (netHits_ << 1) | (netHit ? 1u : 0u);
+    for (unsigned i = 1; i < kRateHistory; ++i) {
+        rates_[i - 1] = rates_[i];
+        fdoms_[i - 1] = fdoms_[i];
+    }
+    rates_[kRateHistory - 1] = rate;
+    fdoms_[kRateHistory - 1] = fdom;
+    if (netHit) {
+        lastNetHit_ = nowMs;
+        stillRun_ = false;               // stillness counts only once the strong rhythm stops
+    } else if (still) {
+        if (!stillRun_) {
+            stillRun_ = true;
+            stillSince_ = nowMs;
+        }
+    } else {
+        stillRun_ = false;
+    }
     const unsigned p100 = static_cast<unsigned>(100.0f * probability_ + 0.5f);
     const unsigned score = p100 > level1_ ? p100 : level1_;
 
@@ -204,10 +288,32 @@ Result DetectorL2::update(const ImuSample* samples, unsigned count, uint32_t now
             if (hits(modelHits_, kModelOf) >= kModelNeed) {
                 next = State::Alert;
                 path_ = 1;
-            } else if (hits(netHits_, kNetOf) >= kNetNeed) {
-                next = State::Alert;
-                path_ = 2;
-            } else if (hits(modelHits_ | netHits_, kGiveUpRuns) == 0) {
+                break;
+            }
+            if (!waiting_ && hits(netHits_, kNetOf) >= kNetNeed) {
+                waiting_ = true;
+                waitSince_ = nowMs;
+            }
+            if (waiting_) {
+                if (netHit && jerk_rate_slowing(rates_, kRateHistory) &&
+                    rhythm_frequency_falling(fdoms_, kRateHistory)) {
+                    next = State::Alert;
+                    path_ = 2;
+                } else if (nowMs - waitSince_ >= kLongWaitMs) {
+                    next = State::Alert;
+                    path_ = 3;
+                } else {
+                    // stillness that began while the net was still waiting
+                    const bool stillAfter = stillRun_ && stillSince_ - lastNetHit_ <= kWaitMs;
+                    if (stillAfter && nowMs - stillSince_ >= kStillForMs) {
+                        next = State::Alert;
+                        path_ = 4;
+                    } else if (!stillAfter && nowMs - lastNetHit_ > kWaitMs) {
+                        waiting_ = false;    // the activity carried on in another form
+                    }
+                }
+            }
+            if (next == state_ && !waiting_ && hits(modelHits_ | netHits_, kGiveUpRuns) == 0) {
                 next = State::Monitoring;
             }
             break;
@@ -228,10 +334,15 @@ Result DetectorL2::update(const ImuSample* samples, unsigned count, uint32_t now
             break;
     }
     const bool newEvent = next == State::Alert && state_ != State::Alert;
+    if (newEvent) waiting_ = false;
     if (next != state_) {
         since_ = nowMs;
         quiet_ = false;
-        if (next == State::Monitoring) { modelHits_ = 0; netHits_ = 0; }   // a new episode starts clean
+        if (next == State::Monitoring) {   // a new episode starts clean
+            modelHits_ = 0;
+            netHits_ = 0;
+            waiting_ = false;
+        }
     }
     state_ = next;
     return {newEvent, state_, score, valid};
