@@ -74,10 +74,11 @@ StageOut TwoStage::onRun(const Result &r, bool hit, float probability, unsigned 
     if (!inEpisode_ && r.state != State::Monitoring) inEpisode_ = true;
     hitRun_ = hit ? hitRun_ + 1u : 0u;
     const bool direct = r.newEvent && cfg_.modelAlertsDirect && path == 1u;
+    const bool earlyPrompt = !cfg_.modelAlertsDirect && hitRun_ >= cfg_.promptAfterHits;
 
-    // Stage 1: the prompt, once per episode.
-    if (inEpisode_ && !prompted_ && !alerted_ && !direct &&
-        (hitRun_ >= cfg_.promptAfterHits || r.newEvent)) {
+    // Stage 1: the prompt, once per episode: early (the roadmap's design) or when an alert
+    // that asks first comes.
+    if (inEpisode_ && !prompted_ && !alerted_ && !direct && (earlyPrompt || r.newEvent)) {
         prompted_ = true;
         promptSince_ = nowMs;
         out.prompt = true;
@@ -86,9 +87,15 @@ StageOut TwoStage::onRun(const Result &r, bool hit, float probability, unsigned 
     // The detector's alert: held while the wearer can still respond.
     if (r.newEvent) {
         test_ = false;   // a real alert during a test prompt is a real alert
-        if (cancelled_) {
+        if (direct) {
+            // the model's alert: at once, whatever was answered before
+            holding_ = false;
+            alerted_ = true;
+            out.alert = true;
+            out.score = r.score;
+        } else if (cancelled_) {
             // the wearer responded: no alert (the re-alert rule below still watches)
-        } else if (!direct && promptWindowOpen(nowMs)) {
+        } else if (promptWindowOpen(nowMs)) {
             holding_ = true;
             heldScore_ = r.score;
         } else {

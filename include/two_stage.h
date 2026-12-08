@@ -1,18 +1,23 @@
 // two_stage.h - the two-stage alert (docs/ROADMAP.md L2-8; team decision 2026-12-07).
 //
-// Stage 1: after 3 detector runs in a row with evidence (a model or safety-net hit: Level 1's
-// alert moment, "3 s above the threshold"), the watch's LED asks the wearer (blue, fast
-// blink) for 15 s. The phone only logs it ("P,seq"), with no sound. A wearer who responds
-// with the flip gesture (flip_gesture.h) cancels the alert ("C,seq", green LED); someone
-// having a tonic-clonic seizure has lost consciousness and cannot.
+// Which alerts ask first (TwoStageConfig::modelAlertsDirect, team decision 2026-12-08): the
+// model's alerts go to the phone at once; the safety net's (the rule-based backup) ask the
+// wearer first, from the moment the net decides. (The roadmap's design, still available:
+// every alert asks, the prompt starting after 3 detector runs in a row with a hit.)
+// Stage 1: the watch's LED asks the wearer (blue, fast blink) for 15 s. The phone only logs
+// it ("P,seq"), with no sound. A wearer who responds with the flip gesture (flip_gesture.h)
+// cancels the alert ("C,seq", green LED); someone having a tonic-clonic seizure has lost
+// consciousness and cannot.
 // Stage 2, when nobody responds: the alert goes out (red LED, "E" to the phone, which also
 // emails the family). Nothing ever waits for a button.
 //
-// The window runs alongside the detector's own confirmation, so an alert goes out at
-// max(the detector's alert, prompt + window). Rules, and why:
-//   - the prompt needs 3 hits in a row, not just the Candidate state: Level 2's Candidate
-//     lasts 5 runs after a single hit, so "Candidate for 3 s" (the roadmap's words, written
-//     for Level 1, whose Candidate meant 3 s above the threshold) would prompt on one stray
+// With the roadmap's early prompt the window runs alongside the detector's own confirmation,
+// so an alert goes out at max(the detector's alert, prompt + window); with the team's choice
+// a safety-net alert goes out 15 s after the net decides, if nobody answers. Rules, and why:
+//   - (the roadmap's design) the early prompt needs 3 hits in a row, not just the Candidate
+//     state: Level 2's Candidate lasts 5 runs after a single hit, so "Candidate for 3 s"
+//     (the roadmap's words, written for Level 1, whose Candidate meant 3 s above the
+//     threshold) would prompt on one stray
 //     second. Every Level 2 alert contains 3 hits in a row (8 of 10, or 16 of 20, cannot be
 //     split into runs of 2), so no alert can come without a prompt before it; if it ever
 //     did, the prompt starts with the alert;
@@ -52,9 +57,11 @@ struct TwoStageConfig {
     unsigned realertNeed = 18;        //   "seizure" in 18 of the last 20 runs
     float realertProbability = 0.5f;  // "seizure": the model's probability at least this (its hit level)
     unsigned realertScore = 70;       // the same without a model: score >= 70
-    // false (the roadmap): every alert waits for the window. true: the model's alerts
-    // (path 1) go out at once and only the safety net's alerts wait (a team discussion).
-    bool modelAlertsDirect = false;
+    // true (team decision 2026-12-08): the model's alerts (path 1) go out at once and cannot
+    // be cancelled; only the safety net's alerts (paths 2-4, and every Level 1 alert) ask
+    // first, with the prompt starting when the safety net decides. false (the roadmap's
+    // design): a prompt after 3 hits in a row, and every alert waits for its window.
+    bool modelAlertsDirect = true;
 };
 
 struct StageOut {

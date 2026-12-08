@@ -15,17 +15,22 @@ or emergency care.
 
 **Wearing it.** Wear it snugly on the wrist.
 
-**The two steps.**
-1. **The watch asks first.** When it sees seizure-like movement, its LED **blinks blue,
-   fast**, for 15 seconds. The phone stays silent.
+**When it is sure, it alerts at once.** When its seizure model recognises the jerking of a
+seizure, the LED **blinks red** and the phone alarms straight away (about 8 seconds after
+the jerking starts).
+
+**When it is less sure, it asks first.** Strong rhythmic movement that the model does not
+recognise (brushing teeth, for example) is checked by a backup rule, which waits for what a
+seizure does next (the jerks slowing, or stillness afterwards). Then:
+1. **The watch asks.** Its LED **blinks blue, fast**, for 15 seconds. The phone stays
+   silent.
 2. **If you are all right, answer on the watch:** stop moving, then turn your wrist
    **palm up, palm down, palm up, palm down**, holding each position still for half a
    second to a second (within about 10 seconds). A **green** light confirms; no alert is
    sent.
 3. **If nobody answers,** the LED **blinks red** for 6 seconds and the phone alarms. If the
    dashboard is set up for it, it also emails a family member. Someone having a
-   tonic–clonic seizure cannot answer, so the alert goes out about 20 seconds after the
-   jerking starts.
+   tonic–clonic seizure cannot answer.
 
 If strong seizure-like movement goes on for 20 seconds after an answer, the alert goes
 out anyway: a seizure can start while the person is still aware.
@@ -36,7 +41,7 @@ out anyway: a seizure can start while the person is still aware.
 | Message | Meaning |
 |---|---|
 | `S,0` / `S,1` / `S,2` / `S,3` / `S,4` | monitoring / checking / alert / after an alert / sensor fault (repeated every 5 s) |
-| `P,n` | the watch is asking (number *n*); no alarm |
+| `P,n` | the watch is asking (number *n*): a backup-rule alert waiting; no alarm |
 | `C,n` | the wearer answered on the watch; no alert |
 | `E,n,t,c` | alert number *n*, at *t* ms after the device started, confidence *c* (0–100) |
 

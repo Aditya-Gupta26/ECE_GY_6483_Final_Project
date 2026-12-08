@@ -232,8 +232,9 @@ decisions.
 
 ## Two-stage alert (2026-12-08)
 
-The detector's alert now goes to the phone only if the wearer does not answer on the watch
-(`include/two_stage.h`, docs/ROADMAP.md L2-8). The evaluation above scores the detector's
+The detector's model alerts go to the phone at once; its safety-net (rule-based) alerts
+only if the wearer does not answer on the watch (`include/two_stage.h`, docs/ROADMAP.md
+L2-8; team decision 2026-12-08, after the first version asked for every alert). The evaluation above scores the detector's
 own alerts, which are unchanged; what the wearer sees is measured here
 (`host_tests/test_two_stage.cpp`, 174 checks: the gesture on its own, the two-stage rules
 on scripted detector results, and the whole chain on synthetic motion: samples at 52 Hz,
@@ -243,8 +244,8 @@ Level 2 detector every second).
 
 | Case | Result |
 |---|---|
-| Synthetic seizure jerking, nobody answers | prompt 3.0 s and alert 18.0 s after the jerking starts (the window is 15 s), at every threshold; inside the 30 s budget |
-| Strong shaking (the safety net's case), the wearer stops and makes the gesture | prompt 3 s in; cancelled 14 s after the prompt; no alert |
+| Synthetic seizure jerking | the model's alert 8.0 s after the jerking starts, no question (with the roadmap's design, every alert asking: prompt 3.0 s and alert 18.0 s after the start) |
+| 30 s of strong shaking, then rest (the safety net's case) | the net decides 21 s after the shaking stops and asks; nobody answering: the alert 15 s later; the gesture 1 s after the blue LED starts: cancelled 8 s after the prompt, no alert |
 | The gesture motion itself | completed once; the detector's score stays under 35, so it is accepted |
 | Jerking that also turns the wrist randomly (20 seeds × 3 thresholds) | prompted in 60 of 60 runs; **no gesture seen and no cancel, ever** (no alert in 24 runs: this invented motion is harder for the model; an observation, not a sensitivity figure) |
 | Jerking, then lying still | never cancelled; one alert |

@@ -426,8 +426,9 @@ static void sc_live()
 
 #if SYNAPSENSE_TWO_STAGE
 // ---------------------------------------------------------------- two-stage glue
-// Level 1 type here: a hit is a valid run with score >= 70; no model, so the re-alert rule
-// uses the score. The rules themselves are tested in host_tests/test_two_stage.cpp; these
+// Level 1 type here: a hit is a valid run with score >= 70; no model, so every alert is a
+// rule-based alert, which asks the wearer first (the team's choice, 2026-12-08: only the
+// model's alerts go out at once), and the re-alert rule uses the score. The rules themselves are tested in host_tests/test_two_stage.cpp; these
 // scenarios check main_xiao.cpp wires them to Alerts and to the gesture counter.
 static int count(const std::vector<g::ACall> &v, const char *what)
 {
@@ -438,7 +439,7 @@ static int count(const std::vector<g::ACall> &v, const char *what)
 static void sc_stage_alert()
 {
     boot(0);
-    SECTION("nobody responds: P after 3 hits, never 'Alert' on the phone, the alert 15 s later");
+    SECTION("nobody responds: P with the rule's alert, never 'Alert' on the phone, the alert 15 s later");
     int prompt_at = -1, alert_at = -1, alert_score = -1;
     bool alert_state_early = false;
     for (int i = 0; i < 30; i++) {
@@ -452,14 +453,14 @@ static void sc_stage_alert()
             if (c.what == "setState" && c.arg == 2 && alert_at < 0) alert_state_early = true;
         }
     }
-    CHECK_EQ(prompt_at, 2);
-    CHECK_EQ(alert_at, 17);
+    CHECK_EQ(prompt_at, 6);
+    CHECK_EQ(alert_at, 21);
     CHECK_EQ(alert_score, 85);
     CHECK(!alert_state_early);
     SECTION("the blue LED: on through the window, off after the alert");
-    CHECK(g::prompt_led.size() >= 20);
-    if (g::prompt_led.size() >= 20) {
-        CHECK(!g::prompt_led[1] && g::prompt_led[2] && g::prompt_led[16] && !g::prompt_led[17]);
+    CHECK(g::prompt_led.size() >= 25);
+    if (g::prompt_led.size() >= 25) {
+        CHECK(!g::prompt_led[5] && g::prompt_led[6] && g::prompt_led[20] && !g::prompt_led[21]);
     }
 }
 static void sc_stage_gesture()
@@ -468,11 +469,11 @@ static void sc_stage_gesture()
     SECTION("the gesture in the window, movement stopped: C, no alert, the phone never sees 'Alert'");
     bool alerted = false, cancelled = false, alert_state = false;
     for (int i = 0; i < 40; i++) {
-        const bool calm = i >= 8;   // stopped to make the gesture, and stays calm (else Level 1's
+        const bool calm = i >= 10;  // stopped to make the gesture, and stays calm (else Level 1's
                                     // re-alert rule, score >= 70 in 18 of 20 runs, would fire)
         const State s = i < 9 ? State::Candidate : (i < 14 ? State::Alert : State::Cooldown);
         g::script.push_back({i == 9, s, calm ? 10u : 85u, true});
-        if (i == 9) g::status.gestures++;   // seen by loop() within 10 ms, before this detection
+        if (i == 12) g::status.gestures++;   // after the prompt (run 9); seen before this detection
         const auto calls = next_detection();
         alerted = alerted || count(calls, "sendSuspectedEvent") > 0;
         cancelled = cancelled || count(calls, "sendCancelled") > 0;
@@ -497,7 +498,7 @@ static void sc_stage_fault()
         const auto calls = next_detection();
         if (count(calls, "sendSuspectedEvent")) alert_at = i;
     }
-    CHECK_EQ(alert_at, 17);
+    CHECK_EQ(alert_at, 21);
     CHECK_EQ(g::state_now, 4);
 }
 #endif

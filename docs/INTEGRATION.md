@@ -103,7 +103,7 @@ is plain text, at most 20 bytes:
 | `S,<state>` | 0 Monitoring, 1 Candidate, 2 Alert, 3 Cooldown, 4 Fault | on every state change, and every 5 s |
 | `E,<seq>,<ms>,<score>` | suspected event: sequence 0–999, device uptime in ms, score 0–100 | once per detected event |
 | `T,<seq>,<ms>,<score>` | test event (smoke build; and the end of an unanswered test prompt, `P` command) | on request |
-| `P,<seq>` | Level 2: the stage-1 prompt is showing on the watch (blue LED); a log line, no alarm | when an episode has 3 hits in a row |
+| `P,<seq>` | Level 2: the stage-1 prompt is showing on the watch (blue LED); a log line, no alarm | when a rule-based (safety-net) alert asks first; the model's alerts go out at once (team decision 2026-12-08) |
 | `C,<seq>` | Level 2: the wearer answered on the watch (flip gesture); no alert | when the answer is accepted |
 
 Longest possible message: `E,999,4294967295,100`, exactly 20 bytes. In the Level 2 firmware
