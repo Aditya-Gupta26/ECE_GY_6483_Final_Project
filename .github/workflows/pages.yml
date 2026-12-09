@@ -1,10 +1,10 @@
-# Publishes website/ to GitHub Pages whenever it changes on main.
+# Publishes website/ to GitHub Pages whenever it changes on main or Level2.
 # One-time setup on GitHub: Settings → Pages → Build and deployment → Source: "GitHub Actions".
 name: Website
 
 on:
   push:
-    branches: [main]
+    branches: [main, Level2]
     paths: ['website/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 

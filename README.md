@@ -7,6 +7,8 @@ alerts a phone over Bluetooth when it sees the jerking of a seizure.
 It is a student prototype, not a medical device. Do not rely on it in place of supervision
 or emergency care.
 
+Project website: <https://aditya-gupta26.github.io/ECE_GY_6483_Final_Project/>
+
 ## What it can and cannot do
 
 SynapSense looks for the repeated, sharp wrist jerks of a convulsive seizure, which usually
@@ -175,7 +177,7 @@ tests_independent/    independent tests: simulated sensor, fake Bluetooth, dashb
 tools/                recording checker, replay and evaluation, upload retry, Mac Bluetooth tester
 training/             how the seizure model was trained, and how to train it again
 data/                 synthetic data, recordings and evaluation baselines
-website/              the project website
+website/              the project website (published with GitHub Pages)
 ```
 
 Built by Aditya Gupta, Hongrui Zhuang and Tianqi Zhen.

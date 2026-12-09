@@ -16,6 +16,8 @@ const MEDIA = {
   'photo-inside': '',     // Product specifications: photo inside the case
   'photo-parts': '',      // Design decisions: photo of the printed parts
   'photo-assembled': '',  // Design decisions: photo of the assembled watch
+  'two-step-answer': '',  // Technical overview: the watch asks and the wearer answers
+  'two-step-alert': '',   // Technical overview: the watch asks and nobody answers
   'test-shake': '',       // Testing: shake test video
   'test-selftest': '',    // Testing: hardware self-test video
   'test-worn': '',        // Testing, physical testing: shaking with the watch worn on the wrist
