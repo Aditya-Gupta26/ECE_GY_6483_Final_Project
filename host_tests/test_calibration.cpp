@@ -1,6 +1,4 @@
-// test_calibration.cpp - the first-wear calibration (lib/imu_core/src/rest_calibration.h):
-// what it measures, when it refuses, the stored record, and what it does to the stillness
-// check of features.cpp.
+// test_calibration.cpp - the first-wear calibration (lib/imu_core/src/rest_calibration.h).
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -63,7 +61,6 @@ static double p95(const std::vector<ImuSample> &s)
     return m[static_cast<size_t>(0.95 * static_cast<double>(m.size()))];
 }
 
-// The fraction of 1 s windows (of the last second of each 4 s window) judged still.
 static double still_fraction(const std::vector<ImuSample> &s)
 {
     int still = 0, n = 0;
@@ -123,7 +120,7 @@ int main()
         CHECK(c.poll(s.front().t_ms + cal::kDurationMs, &a) == cal::Result::Ok);
         CHECK(run(s, &b) == cal::Result::Ok);
         CHECK(a.mag_ref_g == b.mag_ref_g && a.still_dps == b.still_dps);
-        CHECK(c.poll(s.front().t_ms + cal::kDurationMs + 5000, &a) == cal::Result::Idle);   // once
+        CHECK(c.poll(s.front().t_ms + cal::kDurationMs + 5000, &a) == cal::Result::Idle);
     }
     printf("the stored record: round trip; erased flash, corruption, other versions and out-of-bounds values refused\n");
     {

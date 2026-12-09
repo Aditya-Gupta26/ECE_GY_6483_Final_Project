@@ -1,7 +1,4 @@
-// board_disco.cpp - B-L475E-IOT01A course board (plain Mbed OS 6).
-//
-// Pins from Recitation 6: I2C2 SDA = PB_11, SCL = PB_10; LSM6DSL INT1 = PD_11.
-// The IMU on this board is always powered.
+// board_disco.cpp - B-L475E-IOT01A course board (plain Mbed OS 6); pins from Recitation 6.
 #if !defined(TARGET_DISCO_L475VG_IOT01A)
 #error "board_disco.cpp is only for the B-L475E-IOT01A - check build_src_filter in platformio.ini"
 #endif
@@ -14,7 +11,7 @@ const BoardPins kBoard = {"disco-l475vg-iot01a", PB_11, PB_10, PD_11};
 
 void board_imu_power_on(void)
 {
-    rtos::ThisThread::sleep_for(std::chrono::milliseconds(imu::kPowerUpMs));   // boot time only
+    rtos::ThisThread::sleep_for(std::chrono::milliseconds(imu::kPowerUpMs));
 }
 
 void board_imu_power_set(bool on)
@@ -36,7 +33,7 @@ void board_console_init(void)
 
 size_t board_console_write(const char *buf, size_t len)
 {
-    ssize_t n = s_console.write(buf, len);   // blocking: waits for room in the buffer
+    ssize_t n = s_console.write(buf, len);
     return n > 0 ? (size_t)n : 0;
 }
 
@@ -62,7 +59,6 @@ void board_watchdog_kick(void)
     if (s_watchdog_started) mbed::Watchdog::get_instance().kick();
 }
 
-// One-channel watchdog (IWDG); main_disco.cpp's loop only sleeps.
 void board_watchdog_kick_loop(void) {}
 void board_watchdog_kick_all(void) { board_watchdog_kick(); }
 

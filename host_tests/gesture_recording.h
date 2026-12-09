@@ -1,8 +1,5 @@
 // gesture_recording.h - GENERATED from data/recordings/2026-12-08_wrist_gesture_attempt.csv
-// (samples 116-146 s): a slow flip sequence on the wrist during a test prompt
-// (serial "P" at t_ms=121716): four turns, about 2 s still in each position, 9 s in all,
-// finished 1 s after the 15 s window. Rejected by the first limits (6 s, 30 dps, no extra
-// time); accepted by the current ones, which the team judged safe (2026-12-08).
+// (116-146 s): a slow four-turn flip gesture on the wrist after a test prompt.
 #pragma once
 #include <stdint.h>
 struct RecSample { uint32_t t; int16_t a[3]; int16_t g[3]; };

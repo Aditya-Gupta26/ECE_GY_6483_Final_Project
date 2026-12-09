@@ -1,17 +1,6 @@
-// imu_acquisition.cpp - reads the IMU on every data-ready interrupt and keeps the last
-// 10 s in a ring buffer.
-//
-//   INT1 (data-ready, latched) -> int1_isr(): count it, release the semaphore; no I2C,
-//   locks or printf in the ISR (Lecture 9, Recitation 6).
-//   -> acquisition thread (high priority, Recitation 7): burst read, timestamp, checks,
-//   push into the ring under the mutex (Lecture 11), kick the watchdog (Lecture 12).
-//   With no interrupt for ~1.2 sample periods the thread reads the sensor anyway, so a
-//   dead INT1 line loses no samples.
-//
-// Data-ready is latched, not pulsed as in Recitation 6: Mbed's nRF52 InterruptIn only
-// calls the handler if the pin is still high, so a short pulse can be missed.
-//
-// The detector, the recorder and the alerts module copy from the ring under the mutex.
+// imu_acquisition.cpp - reads the IMU on each data-ready interrupt into a 10 s ring buffer.
+// ISR (Lecture 9, Recitation 6) -> semaphore -> thread (Recitation 7) -> ring under a mutex (Lecture 11).
+// INT1 is latched, not pulsed: Mbed's nRF52 InterruptIn can miss a short pulse.
 #include <new>
 #include "mbed.h"
 #include "board.h"
@@ -21,12 +10,10 @@
 #include "sample_checks.h"
 #include "sample_ring.h"
 
-// ---- ISR -> thread signal ---------------------------------------------------------
-// Binary semaphore: extra wake-ups don't stack up; the sensor only holds its newest sample.
+// Binary: extra wake-ups don't stack up, as the sensor holds only its newest sample.
 static rtos::Semaphore s_sample_ready(0, 1);
 
-// Written only by the ISR; volatile so the thread reads memory (Lecture 1-2,
-// Recitation 2). An aligned 32-bit read is atomic.
+// Written only by the ISR; an aligned 32-bit read is atomic (Lecture 1-2, Recitation 2).
 static volatile uint32_t s_int1_pulses = 0;
 
 static void int1_isr(void)
@@ -35,18 +22,18 @@ static void int1_isr(void)
     s_sample_ready.release();   // never waits, so it is allowed inside an ISR
 }
 
-// ---- Shared by the acquisition thread and the readers: guarded by s_lock ----------
+// Guarded by s_lock.
 static rtos::Mutex s_lock;                    // priority inheritance built in (Lecture 11)
-static ImuSample   s_ring_mem[imu::kRingLen]; // 520 x 16 B = 8.3 KB, allocated at compile time
+static ImuSample   s_ring_mem[imu::kRingLen];
 static SampleRing  s_ring;
 static ImuStatus   s_status;
 
-// ---- Owned by the acquisition thread ------------------------------------------------
+// Owned by the acquisition thread.
 static mbed::LowPowerTimer s_clock;   // keeps time in sleep (Recitation 5)
 static FrozenDetector      s_frozen;
-static FlipGesture         s_gesture;   // the wearer's flip gesture, fed every sample
+static FlipGesture         s_gesture;
 
-// Created once the IMU is powered: placement new into static memory, no heap.
+// Created once the IMU is powered; placement new, no heap.
 alignas(mbed::InterruptIn) static unsigned char s_int1_mem[sizeof(mbed::InterruptIn)];
 static mbed::InterruptIn *s_int1 = nullptr;
 
@@ -59,8 +46,7 @@ static uint32_t now_ms(void)
                s_clock.elapsed_time()).count();
 }
 
-// Find and configure the sensor, let it settle, clear stale data (Recitation 6).
-// Used at start-up and for recovery.
+// Probe, configure, settle and clear stale data (Recitation 6); for start-up and recovery.
 static bool sensor_setup(void)
 {
     uint8_t who = 0;
@@ -89,17 +75,13 @@ static void bump(uint32_t *counter)
     s_lock.unlock();
 }
 
-// Flags of the IMU's built-in functions (docs/SENSOR_NATIVE.md). They are not latched
-// (the latch needs an interrupt pin, AN5130 sections 5 and 6.3), so each stays up only
-// while its event lasts; the shortest is tilt, 1/26 s. Read every sample; an event is
-// counted when a flag rises.
+// Built-in function flags aren't latched without an interrupt pin (AN5130 5, 6.3), so they
+// are read every sample and counted on the rising edge; tilt lasts only 1/26 s.
 enum : uint8_t { kFlagFreeFall = 1u << 0, kFlagImpact = 1u << 1, kFlagOrient = 1u << 2, kFlagTilt = 1u << 3 };
 
-// The current 6D position: the newest non-zero position bits of D6D_SRC, kept when a read
-// shows none (e.g. the watch held at 45 degrees). Used by the status and the flip gesture.
+// Newest non-zero D6D_SRC position, kept when a read shows none.
 static uint8_t s_orient_now = 0;
 
-// Returns the flags now up, to pass back as `before` next time.
 static uint8_t count_builtin_events(uint8_t wake_up_src, uint8_t d6d_src, uint8_t func_src1, uint8_t before)
 {
     const uint8_t position = static_cast<uint8_t>(d6d_src & LSM6_D6D_SRC_ORIENT_MASK);
@@ -123,7 +105,6 @@ static uint8_t count_builtin_events(uint8_t wake_up_src, uint8_t d6d_src, uint8_
     return up;
 }
 
-// Once a second: the step count. A failed read is counted but never affects the samples.
 static void read_pedometer(void)
 {
     uint8_t steps[2] = {0, 0};
@@ -134,8 +115,7 @@ static void read_pedometer(void)
     s_lock.unlock();
 }
 
-// Wait before the next re-initialisation after `failed` attempts in a row (>= 1):
-// 200 ms, 1 s, then 5 s.
+// Delay before the next re-initialisation after `failed` (>= 1) failures in a row.
 static uint32_t backoff_after(uint32_t failed)
 {
     uint32_t i = failed - 1u;
@@ -149,22 +129,21 @@ static void acquisition_task(void)
     bool sensor_ok = s_status.sensor_ok;
     s_lock.unlock();
 
-    bool     have_last = false;   // false until the first sample is stored
-    uint32_t last_t = 0;          // timestamp of the last stored sample
+    bool     have_last = false;
+    uint32_t last_t = 0;
     uint32_t last_progress = now_ms();
     uint32_t consecutive_i2c_errors = 0;
 
-    // `attempts`: re-initialisations since the sensor last gave real (changing) data;
-    // imu_start() counts as the first. `sensor_worked`: real data seen since boot.
+    // attempts: re-initialisations since the sensor last gave changing data (imu_start() is the
+    // first). sensor_worked: changing data seen since boot.
     uint32_t attempts = sensor_ok ? 0u : 1u;
     uint32_t next_attempt = sensor_ok ? 0u : now_ms() + backoff_after(1);
     bool     sensor_worked = false;
     uint32_t polled_in_a_row = 0;   // samples stored by the fallback since the last interrupt
-    uint8_t  flags_up = 0;          // built-in function flags at the previous read
+    uint8_t  flags_up = 0;
 
     while (true) {
-        // Wait for the ISR, at most ~1.2 sample periods, then check the sensor anyway.
-        // If interrupts keep going missing, check every ~0.4 periods instead.
+        // Wait up to ~1.2 periods for the ISR, then poll anyway (~0.4 if interrupts keep missing).
         const uint32_t wait_ms = polled_in_a_row >= imu::kFastPollAfterPolled
                                      ? imu::kFastPollMs : imu::kPollTimeoutMs;
         bool woke = s_sample_ready.try_acquire_for(rtos::Kernel::Clock::duration_u32(wait_ms));
@@ -173,15 +152,14 @@ static void acquisition_task(void)
         if (sensor_ok) {
             uint8_t st = 0;
             uint8_t raw[LSM6_BURST_LEN];
-            // One 4-byte read gets the built-in function flags and STATUS_REG; the tilt
-            // flag needs a second read.
+            // One 4-byte burst gets the function flags and STATUS_REG; tilt needs a second read.
             uint8_t src[LSM6_SRC_BURST_LEN];
             const bool src_ok = lsm6_read_burst(LSM6_WAKE_UP_SRC, src, LSM6_SRC_BURST_LEN);
             if (src_ok) {
                 st = src[LSM6_SRC_BURST_LEN - 1];
                 uint8_t func = 0;
                 if (!lsm6_read_reg(LSM6_FUNC_SRC1, &func)) {
-                    bump(&s_status.i2c_errors);   // counted; the sample is still read
+                    bump(&s_status.i2c_errors);
                     func = (flags_up & kFlagTilt) ? LSM6_FUNC_SRC1_TILT_IA : 0;   // unchanged: no false edge
                 }
                 flags_up = count_builtin_events(src[0], src[2], func, flags_up);
@@ -200,12 +178,11 @@ static void acquisition_task(void)
                 ImuSample s;
                 imu_decode_burst(raw, t, &s);
                 uint32_t missed = have_last ? imu_missed_between(last_t, t, imu::kPeriodUs) : 0u;
-                // Only a sample that differs from the last one counts as real data; a
-                // frozen sensor repeats the same values.
+                // Only changing values count as real data; a frozen sensor repeats itself.
                 bool changed = s_frozen.has_last && !imu_same_values(&s_frozen.last, &s);
                 bool frozen = frozen_update(&s_frozen, &s, imu::kFrozenRunLen);
 
-                s_lock.lock();   // short critical section: one slot + counters
+                s_lock.lock();
                 ring_push(&s_ring, &s);
                 s_status.samples_total++;
                 s_status.samples_missed += missed;
@@ -234,29 +211,26 @@ static void acquisition_task(void)
                     attempts = 0;
                     sensor_worked = true;
                 }
-                if (frozen) sensor_ok = false;   // values stuck: re-initialise the sensor
+                if (frozen) sensor_ok = false;
             }
         }
 
         // Fault checks (Lecture 12).
         if (sensor_ok && (uint32_t)(t - last_progress) >= imu::kStallTimeoutMs) {
-            sensor_ok = false;   // nothing stored for too long
+            sensor_ok = false;
             bump(&s_status.stalls);
         }
         if (sensor_ok && consecutive_i2c_errors >= imu::kMaxConsecutiveI2cErrors) {
-            sensor_ok = false;   // the bus keeps failing
+            sensor_ok = false;
         }
         if (!sensor_ok && s_status.sensor_ok) {
-            // A new fault (only this thread writes sensor_ok, so reading it unlocked is
-            // safe). Publish it and schedule recovery: at once if data was flowing,
-            // otherwise after the back-off.
+            // Only this thread writes sensor_ok, so reading it unlocked is safe.
             s_lock.lock();
             s_status.sensor_ok = false;
             s_lock.unlock();
             next_attempt = t + (attempts == 0 ? 0u : backoff_after(attempts));
         }
 
-        // Recovery: re-initialise over I2C (200 ms -> 1 s -> 5 s between attempts).
         if (!sensor_ok && (int32_t)(t - next_attempt) >= 0) {
             if (attempts >= imu::kResetAfterFailedRecoveries && sensor_worked) {
                 // I2C alone didn't bring it back: a reset power-cycles the IMU cleanly.
@@ -285,12 +259,12 @@ bool imu_start(void)
     frozen_init(&s_frozen);
     s_clock.start();
 
-    board_imu_power_on();                             // power first ...
-    lsm6_bus_init(kBoard.imu_sda, kBoard.imu_scl);    // ... then I2C (Seeed's order)
+    board_imu_power_on();
+    lsm6_bus_init(kBoard.imu_sda, kBoard.imu_scl);    // after power-on (Seeed's order)
     s_int1 = new (s_int1_mem) mbed::InterruptIn(kBoard.imu_int1, PullDown);
 
     bool ok = sensor_setup();
-    s_int1->rise(&int1_isr);   // hardware interrupt on the rising edge (Recitation 6)
+    s_int1->rise(&int1_isr);   // rising edge (Recitation 6)
     osStatus started = s_thread.start(mbed::callback(acquisition_task));
     return ok && started == osOK;
 }

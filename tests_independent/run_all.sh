@@ -1,23 +1,8 @@
 #!/bin/sh
-# run_all.sh - independent test suite for the SynapSense IMU firmware (host only, no pio).
-#
-#   sh tests_independent/run_all.sh
-#
-# Environment (all optional):
-#   CXX            C++ compiler (default c++)
-#   LSM6_REF_DIR   directory holding ST's lsm6ds3tr-c_reg.[ch] and lsm6dsl_reg.[ch]; missing
-#                  files are downloaded there (read-only fetch from github.com/STMicroelectronics)
-#   TI_BUILD_DIR   where binaries and scratch files go (default: a fresh temp directory)
-#   SKIP_LONG=1    skip the ~15 s "24.9 days of uptime" acquisition scenario
-#
-# Steps: imu_core unit/property tests (26/52/104 Hz builds, ASan+UBSan), compile-time ODR
-# guard, register map vs ST drivers, lsm6.cpp driver on a simulated register file, console.cpp,
-# imu_acquisition.cpp and recorder.cpp on fake Mbed RTOS objects, Python tools incl.
-# C-vs-Python differential tests; then (added for the A+B+C integration) the Task B detector
-# (unit tests, characterisation tables, data/synthetic replay), Task C Alerts.cpp on fake
-# Arduino/ArduinoBLE, main_xiao.cpp in the xiao_integrated configuration (with fakes, and end
-# to end with the real detector and Alerts), and the phone dashboard's packet parser (node)
-# against every message the firmware produced. Exit status is non-zero if any step fails.
+# Independent host tests (no pio): imu_core, the ST register map, drivers and threads on fakes,
+# the Python tools, the detector, Alerts, main_xiao.cpp glue and the dashboard parser.
+# Usage: sh tests_independent/run_all.sh  (exits non-zero if any step fails)
+# Env: CXX, LSM6_REF_DIR (ST _reg.[ch], fetched if missing), TI_BUILD_DIR, SKIP_LONG=1 (skip the uptime run)
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
@@ -142,7 +127,7 @@ if $CXX $STRICT $SAN -I$CORE_SRC $T/py/diff_harness.cpp $CORE_SRC/*.cpp -o "$BUI
     record "python tools" $?
 else record "python tools (harness build)" 1; fi
 
-# ---------------------------------------------------------------- 6. Task B detector
+# ---------------------------------------------------------------- 6. Detector
 DET_SRC="src/motion_detector.cpp $CORE_SRC/sample_checks.cpp $CORE_SRC/imu_sample.cpp $CORE_SRC/features.cpp $CORE_SRC/seizure_model.cpp"
 DET_INC="-I$T/common -I$T/detector -Iinclude -I$CORE_SRC"
 step "src/motion_detector.cpp: validity, score, state machine, wrap-around (ASan+UBSan)"
@@ -157,7 +142,7 @@ if $CXX -std=c++14 -Wall -Wextra -Werror -O2 $DET_INC $T/detector/characterize.c
     record "detector: synthetic replay + documented must/must-not alert cases" $rc
 else record "detector characterisation (build)" 1; fi
 
-# ---------------------------------------------------------------- 7. Task C alerts
+# ---------------------------------------------------------------- 7. Alerts
 ARD_INC="-I$T/fakes/arduino -I$T/common -Iinclude"
 step "src/Alerts.cpp on fake Arduino / ArduinoBLE / console (ASan+UBSan)"
 if $CXX $STRICT $SAN -DSYNAPSENSE_BLE=1 $ARD_INC $T/alerts/test_alerts.cpp src/Alerts.cpp \
@@ -170,9 +155,7 @@ if $CXX $STRICT $SAN -DSYNAPSENSE_BLE=1 $ARD_INC $T/alerts/test_alerts.cpp src/A
 else record "alerts (build)" 1; fi
 
 # ---------------------------------------------------------------- 8. integration glue
-# The glue tests run main_xiao.cpp with the Level 1 detector type: test_glue.cpp replaces
-# Detector::update with a scripted fake, and the end-to-end scenarios were written for Level 1.
-# The glue code itself is the same for both levels; Level 2 has its own tests (host_tests).
+# Built with the Level 1 detector type; the glue code is the same for both and Level 2 has host_tests.
 GLUE_DEFS="-DIMU_ODR_HZ=52 -DSYNAPSENSE_RECORDER=0 -DSYNAPSENSE_WATCHDOG=1 -DSYNAPSENSE_DETECTION=1 -DSYNAPSENSE_BLE=1 -DSYNAPSENSE_DETECTOR_LEVEL=1 -DSYNAPSENSE_CALIBRATION=0"
 GLUE_INC="-I$T/fakes/arduino -I$T/fakes -I$T/common -I$T/detector -Iinclude -I$CORE_SRC"
 step "src/main_xiao.cpp (xiao_integrated flags) with fake IMU / detector / Alerts (ASan+UBSan)"

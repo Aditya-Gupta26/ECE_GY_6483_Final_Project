@@ -1,7 +1,4 @@
-// Arduino.h (host fake) - the few Arduino core calls used by src/Alerts.cpp and
-// src/main_xiao.cpp. Pin writes and the millisecond clock are controlled and recorded
-// by arduino_fake.h. Signatures follow the Arduino "mbed" core closely enough for
-// the project's calls (pin numbers and levels as plain ints).
+// Host fake of the Arduino core calls used by src/Alerts.cpp and src/main_xiao.cpp (see arduino_fake.h).
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -10,8 +7,7 @@
 #define LOW 0x0
 #define INPUT 0x0
 #define OUTPUT 0x1
-// Any pin numbers work; the XIAO's RGB LED is active LOW (Seeed's variant files: LEDR is
-// LED_BUILTIN, red; LEDG green; LEDB blue).
+// The XIAO's RGB LED is active LOW (LEDR is LED_BUILTIN).
 #define LED_BUILTIN 11
 #define LEDG 12
 #define LEDB 13

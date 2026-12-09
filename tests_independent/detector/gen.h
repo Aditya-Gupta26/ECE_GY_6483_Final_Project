@@ -1,11 +1,6 @@
-// gen.h - independent IMU signal generator for the Task B detector tests (header only).
-//
-// Motion is described in physical units in the wrist frame of docs/INTERFACE.md
-// (X across the wrist, Y along the forearm, Z out of the back of the wrist; at rest on a
-// table +1 g on Z). It is turned into ImuSample streams the way the firmware stores them:
-// raw counts (0.000488 g, 0.070 dps per count, rounded, clipped to int16), timestamps
-// in whole ms taken just after each sample (floor of the ideal time plus up to ~1 ms of
-// scheduling delay), default rate 52.64 Hz as measured on the board.
+// Header-only IMU signal generator for the detector tests. Motion is in g and dps in the wrist
+// frame (X across, Y along the forearm, Z out of the back; +1 g on Z at rest), turned into
+// ImuSample streams as the firmware stores them (int16 counts, whole-ms stamps, 52.64 Hz).
 #pragma once
 #include "imu_sample.h"
 
@@ -19,7 +14,7 @@
 namespace gen {
 
 constexpr double kPi = 3.14159265358979323846;
-constexpr double kG = 9.80665;          // m/s^2 per g
+constexpr double kG = 9.80665;
 constexpr double kRadToDeg = 180.0 / kPi;
 
 struct Frame {
@@ -32,10 +27,10 @@ struct Opts {
     double rate_hz = 52.64;
     uint32_t t0_ms = 1000;
     uint32_t seed = 1;
-    double acc_noise_g = 0.0015;     // per-sample noise (board measured ~0.001 g)
+    double acc_noise_g = 0.0015;
     double gyro_noise_dps = 0.15;
     double jitter_ms = 0.9;          // timestamp = t0 + floor(ideal + U[0, jitter))
-    // gyro zero-rate offsets measured on the first board (docs/INTERFACE.md)
+    // Gyro zero-rate offsets, high-pass filter off.
     double gyro_offset_dps[3] = {0.6, -1.8, 2.3};
     double acc_offset_g[3] = {0.010, -0.008, 0.012};
 };
@@ -71,13 +66,8 @@ inline std::vector<ImuSample> make(const Motion &m, double seconds, const Opts &
     return out;
 }
 
-// ---- motion building blocks ----------------------------------------------------------
-
-// Gravity seen by the sensor when the wrist (back up, +Z) is rolled by `theta` (rad) about
-// the forearm axis +Y (right-handed, same sign as gyro[1] = d theta / dt): the sensor's
-// X axis is then (cos theta, 0, -sin theta) in the world, so "up" reads -sin theta on X.
-// A sensor sitting r above the axis feels tangential acceleration +r * theta'' on X, so the
-// two add (they would cancel only for a free pendulum hanging below its pivot).
+// Gravity seen when the wrist is rolled by theta (rad) about +Y (same sign as gyro[1]):
+// "up" reads -sin theta on X, which adds to the tangential r * theta'' on X.
 inline void gravity_rolled(double theta, double acc[3])
 {
     acc[0] -= std::sin(theta);
@@ -91,16 +81,13 @@ inline Frame still(double)
     return f;
 }
 
-// Rotation amplitude "matching" a linear acceleration amplitude A (g) at frequency f:
-// the sensor sits r_eff from the rotation axis, so tangential acceleration amplitude is
-// r_eff * Theta * w^2. r_eff = 0.135 m reproduces the board's measured vigorous shaking
-// (5.4 g peaks with 759 dps peaks at 4.7 Hz, docs/INTERFACE.md). Theta is limited to
-// +/-60 deg and the rate to 1800 dps (sensor range 2000 dps).
+// Rotation amplitude matching a linear amplitude A (g) at f: A = r_eff * Theta * w^2 with
+// r_eff = 0.135 m; Theta is limited to +/-60 deg and the rate to 1800 dps.
 struct Shake {
     double f_hz;
-    double acc_g;         // linear (tangential) acceleration amplitude, along X
-    double gyro_dps;      // angular-rate amplitude about Y (derived or given)
-    double theta_rad;     // roll amplitude
+    double acc_g;         // tangential amplitude along X
+    double gyro_dps;      // about Y
+    double theta_rad;
 };
 inline Shake matched_shake(double f_hz, double acc_g, double r_eff_m = 0.135)
 {
@@ -134,16 +121,14 @@ inline Frame shake_at(const Shake &s, double t, double t_on, double t_off)
     return f;
 }
 
-// A damped impact (e.g. hand slapping a table): ~18 Hz ringing decaying with tau.
+// A damped impact, e.g. a hand slapping a table.
 inline double impact(double dt, double peak_g, double tau_s = 0.012, double ring_hz = 18.0)
 {
     if (dt < 0.0 || dt > 0.12) return 0.0;
     return peak_g * std::exp(-dt / tau_s) * std::sin(2 * kPi * ring_hz * dt + 1.2);
 }
 
-// ---- replay through the firmware's flow ------------------------------------------------
-// Every `period_ms`, at imu time T: copy the newest min(available, 208) samples with
-// t_ms <= T (imu_get_latest) and call update(window, count, T), like src/main_xiao.cpp.
+// Replays like main_xiao.cpp: every period_ms, update() on the newest <= 208 samples with t_ms <= T.
 template <typename Det, typename Res>
 struct Tick {
     uint32_t now;
@@ -160,7 +145,7 @@ inline auto replay(Det &d, const std::vector<ImuSample> &s, uint32_t first_tick,
     std::vector<Tick<Det, R>> out;
     static std::vector<ImuSample> buf;
     buf.resize(window_len);
-    size_t idx = 0;   // number of samples with t <= T
+    size_t idx = 0;
     for (uint32_t k = 0; k < n_ticks; k++) {
         const uint32_t T = first_tick + k * period_ms;
         while (idx < s.size() && (int32_t)(s[idx].t_ms - T) <= 0) idx++;

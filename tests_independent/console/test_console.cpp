@@ -1,9 +1,5 @@
-// test_console.cpp - src/console.cpp (console_write / console_printf) on the host.
-//
-// Spec: console_write() writes all of buf as one piece under one mutex, false if nobody
-// listens. console_printf() writes exactly one line "# " + formatted text, adds '\n' if
-// missing, keeps at most 252 characters of formatted text (256-byte buffer), all under
-// the console mutex; false if nobody is listening.
+// Tests src/console.cpp: console_write() sends buf whole under one mutex; console_printf() writes one
+// "# " line, adds '\n', keeps at most 252 chars; both return false when nobody listens.
 #include <string>
 #include <vector>
 
@@ -75,7 +71,7 @@ int main()
     CHECK(!console_printf("lost %d", 1));
     CHECK_EQ(sim::mutex_depth, 0);
     g_listening = true;
-    // Embedded newline: the spec says "exactly one line"; record what happens.
+    // Embedded newline: console.h promises one line; record what happens.
     g_writes.clear();
     console_printf("a\nb");
     {
@@ -96,7 +92,7 @@ int main()
     std::string big(3000, 'q');
     g_writes.clear();
     CHECK(console_write(big.data(), big.size()));
-    CHECK_EQ(g_writes.size(), (size_t)1);   // one piece
+    CHECK_EQ(g_writes.size(), (size_t)1);
     CHECK_EQ(last().size(), (size_t)3000);
     g_listening = false;
     CHECK(!console_write("x\n", 2));

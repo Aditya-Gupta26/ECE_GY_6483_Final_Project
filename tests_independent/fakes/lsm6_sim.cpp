@@ -1,4 +1,4 @@
-// lsm6_sim.cpp - see lsm6_sim.h
+// Simulated LSM6; see lsm6_sim.h.
 #include "lsm6_sim.h"
 
 #include <cstring>
@@ -21,8 +21,7 @@ void Lsm6Sim::set_regs_default()
     flags_.clear();
 }
 
-// Latched only with LIR (TAP_CFG 0x58 bit 0) and the events routed to a pin (MD1_CFG 0x5E,
-// MD2_CFG 0x5F).
+// Latched only with LIR (TAP_CFG bit 0) and the events routed to a pin (MD1_CFG, MD2_CFG).
 bool Lsm6Sim::flags_latched() const
 {
     return (regs[0x58] & 0x01) && (regs[0x5E] | regs[0x5F]) != 0;
@@ -70,14 +69,13 @@ void Lsm6Sim::update_reset()
 
 void Lsm6Sim::restart_odr()
 {
-    // The accelerometer ODR drives data-ready (INT1 routes the accel flag). The 12.5 Hz
-    // code is modelled as 12.5 Hz exactly via the period computation below.
+    // The accelerometer ODR drives data-ready; 12.5 Hz is modelled exactly.
     uint8_t code = regs[R::CTRL1_XL] >> 4;
     odr_hz_ = kOdrTable[code];
     if (odr_hz_ == 0) { next_tick_ = UINT64_MAX; return; }
     odr_t0_ = sim::now_us;
     next_k_ = 1;
-    uint64_t num = (code == 1) ? 2000000ull : 1000000ull;   // 12.5 Hz -> 80 ms
+    uint64_t num = (code == 1) ? 2000000ull : 1000000ull;
     uint64_t den = (code == 1) ? 25ull : odr_hz_;
     next_tick_ = odr_t0_ + (next_k_ * num + den - 1) / den;
 }
@@ -88,13 +86,12 @@ void Lsm6Sim::write_reg(uint8_t reg, uint8_t v)
     switch (reg) {
         case R::WHO_AM_I:
         case R::STATUS_REG:
-            return;   // read-only
+            return;
         default:
             break;
     }
-    if (reg >= R::OUTX_L_G && reg <= R::OUTZ_H_XL) return;   // read-only outputs
+    if (reg >= R::OUTX_L_G && reg <= R::OUTZ_H_XL) return;
     if (reg == R::CTRL3_C && (v & 0x01)) {
-        // Software reset: every user register back to its default, outputs stop.
         set_regs_default();
         regs[R::CTRL3_C] = 0x04 | 0x01;   // SW_RESET reads back as 1 until done
         reset_started_us = sim::now_us;
@@ -113,8 +110,8 @@ uint8_t Lsm6Sim::read_reg(uint8_t reg)
     uint8_t v;
     if (reg >= R::OUTX_L_G && reg <= R::OUTZ_H_XL) {
         v = out_[reg - R::OUTX_L_G];
-        if (reg <= 0x27) regs[R::STATUS_REG] &= (uint8_t)~0x02;   // gyro output read: GDA cleared
-        else regs[R::STATUS_REG] &= (uint8_t)~0x01;               // accel output read: XLDA cleared
+        if (reg <= 0x27) regs[R::STATUS_REG] &= (uint8_t)~0x02;
+        else regs[R::STATUS_REG] &= (uint8_t)~0x01;
     } else if (forced_read.count(reg)) {
         v = forced_read[reg];
     } else if (reg == R::WHO_AM_I) {
@@ -122,9 +119,7 @@ uint8_t Lsm6Sim::read_reg(uint8_t reg)
     } else {
         expire_flags();
         v = regs[reg & 0x7F];
-        // The built-in functions' flags: cleared by this read only when latched (see
-        // raise_flag): WAKE_UP_SRC (free-fall, wake-up), D6D_SRC (orientation change; the
-        // position bits stay), FUNC_SRC1 (step, tilt).
+        // Built-in function flags: cleared by this read only when latched.
         if (flags_latched()) {
             if (reg == 0x1B) regs[0x1B] = 0;
             if (reg == 0x1D) regs[0x1D] &= 0x3F;
@@ -272,7 +267,6 @@ void Lsm6Sim::tick()
     }
     last = p;
     if (record) produced.push_back(p);
-    // schedule the next tick
     uint8_t code = regs[R::CTRL1_XL] >> 4;
     uint64_t num = (code == 1) ? 2000000ull : 1000000ull;
     uint64_t den = (code == 1) ? 25ull : odr_hz_;

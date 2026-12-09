@@ -1,12 +1,7 @@
 #!/usr/bin/env python3
-"""Independent tests for tools/imu_csv.py, tools/check_recording.py, tools/synth_imu.py.
-
-    python3 test_tools_indep.py --project <root> --harness <diff_harness binary> --work <dir>
-                                [--recorder-out <dir with recorder test outputs>]
-
-Expectations come from the module docstrings and from reference models written
-here; the C harness (diff_harness.cpp) exposes the firmware's imu_core functions
-for differential tests. Exit code 0 only if every check passed.
+"""Tests for tools/imu_csv.py, check_recording.py and synth_imu.py against their docstrings and
+reference models; diff_harness.cpp exposes the firmware's imu_core for differential tests.
+Usage: python3 test_tools_indep.py --project <root> --harness <bin> --work <dir> [--recorder-out <dir>]
 """
 
 import argparse
@@ -157,7 +152,7 @@ def test_differential(imu_csv, h):
     for (a, b, p), c in zip(cases, out):
         want, tie = ref_missed(a, b, p)
         if want > 2**32 - 1:
-            skipped += 1      # not representable in the C uint32 result (periods < 1 ms): out of scope
+            skipped += 1      # not representable in uint32: out of scope
             continue
         c = int(c)
         py = imu_csv.missed_between(a, b, p)
@@ -243,7 +238,6 @@ def test_parse(imu_csv):
     check(len(r.segments) == 1 and r.segments[0].samples == [(123456, 12, -40, 2049, -3, 0, 7)], "docstring example")
     check(r.skipped == 5 and len(r.status_lines) == 1 and r.status_lines[0].get("ok") == "1", "status/skipped")
     check(r.segments[0].header.get("reset_cause") == "power-on", "header field")
-    # Two headers -> two segments, header fields do not leak between segments.
     lines = header("a", 52) + ["# synthetic scenario=rest seed=1"] + lines_of(moving_rows(3)) + \
         header("b", 104) + lines_of(moving_rows(2, t0=50000))
     r = imu_csv.parse(lines)
@@ -253,13 +247,11 @@ def test_parse(imu_csv):
         check(r.segments[1].odr_hz == 104 and r.segments[0].odr_hz == 52, "odr per segment")
         check("scenario" not in r.segments[1].header, "segment 1's extra header field leaked into segment 2")
         check(len(r.segments[0].samples) == 3 and len(r.segments[1].samples) == 2, "samples per segment")
-    # Header without data: no segment. Data before any header: a segment without 'format'.
     r = imu_csv.parse(header())
     check(len(r.segments) == 0, "header only -> no segment")
     r = imu_csv.parse(lines_of(moving_rows(3)) + header() + lines_of(moving_rows(2)))
     check(len(r.segments) == 2 and "format" not in r.segments[0].header and "format" in r.segments[1].header,
           "data before header")
-    # Whitespace, CRLF, blank lines, monitor banners, damaged lines.
     r = imu_csv.parse(["", "--- Terminal on /dev/cu.usbmodem1101 | 115200 8-N-1", "--- Quit: Ctrl+C",
                        "\r\n", " 1000, 1, 2, 3, 4, 5, 6 \r\n", "1019,1,2,3,4,5,6\r\n", "1038,1,2,3\n",
                        "1057,1,2,3,4,5,6,7\n", "1076,1,2,3,4,5,x\n", "1095,1,2,3,4,5,\n", "1,2,3,4,5,6,7.5",
@@ -270,10 +262,8 @@ def test_parse(imu_csv):
     check(r.other_lines == 4, f"other_lines = {r.other_lines}, want 4 (2 banners, text, garbage)")
     r = imu_csv.parse(["# skipped=3", "# skipped=4", "# skipped=x"])
     check(r.skipped == 7 and r.bad_lines == 1, "skipped sum / malformed skipped")
-    # Extremes.
     r = imu_csv.parse(lines_of([(4294967295, -32768, 32767, 0, -32768, 32767, -1)]))
     check(r.segments and r.segments[0].samples[0] == (4294967295, -32768, 32767, 0, -32768, 32767, -1), "extremes")
-    # Defaults when the header lacks factors.
     seg = imu_csv.Segment({})
     check(seg.odr_hz == 52 and abs(seg.acc_g_per_lsb - 0.000488) < 1e-12 and abs(seg.gyro_dps_per_lsb - 0.07) < 1e-12,
           "segment defaults")
@@ -325,14 +315,13 @@ def test_check_recording(cr, imu_csv, work, status_not_ok_line):
         r = analyse([tuple(x) for x in rows])
         check(r["missed"] == want, f"gap {dt} ms -> missed {r['missed']}, want {want}")
         check(r["largest_gap_ms"] == max(dt, 20), f"largest gap {r['largest_gap_ms']} for {dt}")
-    # Clipping: exactly the +32767 / -32768 values on any axis.
     for axis in range(1, 7):
         for v, want in ((32767, 1), (-32768, 1), (32766, 0), (-32767, 0)):
             rows = [list(x) for x in moving_rows(20)]
             rows[7][axis] = v
             r = analyse([tuple(x) for x in rows])
             check(r["saturated"] == want, f"axis {axis} value {v} -> saturated {r['saturated']}, want {want}")
-    # Frozen: 3 s = 156 repeats at 52 Hz (157 identical samples) is frozen, 155 repeats is not.
+    # Frozen: 156 repeats (3 s at 52 Hz) is frozen, 155 is not.
     for repeats, want in ((155, 0), (156, 1), (400, 1)):
         rows = [list(x) for x in moving_rows(600)]
         for i in range(101, 101 + repeats):
@@ -340,14 +329,12 @@ def test_check_recording(cr, imu_csv, work, status_not_ok_line):
         r = analyse([tuple(x) for x in rows])
         check(r["frozen_runs"] == want, f"{repeats} repeats -> frozen_runs {r['frozen_runs']}, want {want}")
         check(abs(r["longest_frozen_s"] - repeats / 52) < 1e-9, f"longest frozen {r['longest_frozen_s']} for {repeats}")
-    # Two frozen stretches separated by a change -> 2.
     rows = [list(x) for x in moving_rows(900)]
     for i in range(101, 301):
         rows[i][1:] = rows[100][1:]
     for i in range(501, 701):
         rows[i][1:] = rows[500][1:]
     check(analyse([tuple(x) for x in rows])["frozen_runs"] == 2, "two frozen stretches")
-    # Non-increasing timestamps: duplicate line, equal, decreasing.
     rows = list(base)
     rows.insert(50, rows[50])
     r = analyse(rows)
@@ -356,7 +343,6 @@ def test_check_recording(cr, imu_csv, work, status_not_ok_line):
     rows[60][0] = rows[59][0] - 5
     r = analyse([tuple(x) for x in rows])
     check(r["non_increasing"] == 1, f"decreasing timestamp: {r['non_increasing']}")
-    # Wrap-around of t_ms inside a segment.
     rows = [((x[0] % 2**32),) + tuple(x[1:]) for x in moving_rows(200, t0=2**32 - 1500)]
     check(any(rows[i][0] < rows[i - 1][0] for i in range(1, len(rows))), "wrap test data does wrap")
     r = analyse(rows)
@@ -379,7 +365,6 @@ def test_check_recording(cr, imu_csv, work, status_not_ok_line):
     rows505 = [(1000 + (i * 2000) // 101,) + tuple(moving_rows(1, start=i)[0][1:]) for i in range(1000)]
     code, _ = run_main(cr, [write(os.path.join(work, "r505.csv"), header() + lines_of(rows505))])
     check(code == 0, f"50.5 Hz labelled 52 -> {code}, want 0")
-    # --max-missed
     rows = [list(x) for x in moving_rows(300)]
     for i in range(150, 300):
         rows[i][0] += 5 * 19231 // 1000 + 1   # ~5 periods later -> 5 missed
@@ -389,7 +374,6 @@ def test_check_recording(cr, imu_csv, work, status_not_ok_line):
     check(m == 5, f"inserted ~5-period gap -> missed {m}")
     check(run_main(cr, [p, "--max-missed", str(m)])[0] == 0, "--max-missed equal passes")
     check(run_main(cr, [p, "--max-missed", str(m - 1)])[0] == 1, "--max-missed below fails")
-    # --rest
     rest = [(t52(i), (i % 5) - 2, (i % 3) - 1, 2049 + (i % 5) - 2, (i % 3) - 1, (i % 5) - 2, 1 - (i % 3)) for i in range(600)]
     p = write(os.path.join(work, "rest.csv"), header() + lines_of(rest))
     check(run_main(cr, [p, "--rest"])[0] == 0, "still board, ~1 g -> --rest passes")
@@ -403,7 +387,6 @@ def test_check_recording(cr, imu_csv, work, status_not_ok_line):
     shaky = [(t, ax, ay, az, (30 if i % 2 else -30), gy, gz) for i, (t, ax, ay, az, gx, gy, gz) in enumerate(rest)]  # 2.1 dps std
     check(run_main(cr, [write(os.path.join(work, "shaky.csv"), header() + lines_of(shaky)), "--rest"])[0] == 1,
           "2.1 dps gyro std -> --rest fails")
-    # --allow-saturation
     rows = [list(x) for x in moving_rows(300)]
     rows[10][3] = 32767
     p = write(os.path.join(work, "sat.csv"), header() + lines_of([tuple(x) for x in rows]))
@@ -442,7 +425,6 @@ def test_check_recording(cr, imu_csv, work, status_not_ok_line):
     code, out, crashed, last = run_cli(lines)
     check(not crashed and code == 1 and "unusable header value" in out and "segment 2" in out,
           f"second segment with odr_hz=zero: exit {code}, crashed={crashed}")
-    # Positive whole numbers are usable.
     for key, v in (("odr_hz", "104"), ("acc_ug_per_lsb", "244"), ("gyro_mdps_per_lsb", "35")):
         h = dict(base, **{key: v})
         rows = moving_rows(300) if key != "odr_hz" else \
@@ -452,11 +434,10 @@ def test_check_recording(cr, imu_csv, work, status_not_ok_line):
                "# columns=t_ms,ax,ay,az,gx,gy,gz"]
         code, out, crashed, last = run_cli(hdr + lines_of(rows))
         check(not crashed and code == 0 and "unusable" not in out, f"{key}={v} (valid): exit {code}, crashed={crashed} {last}")
-    # Spec is silent on absurd-but-positive values; a traceback is still not an exit code.
+    # Absurd positive values are unspecified but must not end in a traceback.
     hdr = ["# synapsense-imu-csv v1", "# board=x odr_hz=3000000 acc_ug_per_lsb=488 gyro_mdps_per_lsb=70"]
     code, out, crashed, last = run_cli(hdr + lines_of(moving_rows(100)))
     check(not crashed, f"odr_hz=3000000 (positive whole number, period rounds to 0 us): crashed: {last}")
-    # The last firmware status line printed by the report includes the new polled counter.
     code, out = run_main(cr, [write(os.path.join(work, "polled.csv"), header() + lines_of(moving_rows(100)) +
                                     [status_not_ok_line.replace(" ok=0 ", " ok=1 ")])])
     check("polled=12" in out, "report shows polled= from the status line")
@@ -500,7 +481,6 @@ def test_synth(synth, cr, imu_csv, work, project):
                         worst_gyro = max(worst_gyro, abs(e - g))
             check(worst_acc <= 0.5 + 1e-9, f"{sc}: acc = (lx, sin th + ly, cos th + lz) g; worst error {worst_acc:.3f} counts")
             check(worst_gyro <= 1.5, f"{sc}: gyro x = d(theta)/dt; worst error {worst_gyro:.3f} counts")
-        # Clipping to 16 bits.
         synth.MODELS["_big"] = lambda rng: ((lambda t: 3000.0 * t), (lambda t: (20.0, -20.0, 0.0)))
         rr = synth.simulate("_big", 52, 1, seed=1)
         check(all(r[1] == 32767 and r[2] == -32768 and r[4] == 32767 for r in rr), "clipped to +32767/-32768")

@@ -1,4 +1,4 @@
-// stall_monitor.cpp - see stall_monitor.h. Debug-only (SYNAPSENSE_TEST_STALL).
+// stall_monitor.cpp - debug-only (SYNAPSENSE_TEST_STALL): snapshots every thread when loop() stalls.
 #include "app_config.h"
 #if SYNAPSENSE_TEST_STALL
 #include <string.h>
@@ -16,24 +16,23 @@ using namespace std::chrono_literals;
 
 namespace {
 constexpr uint32_t kMagic = 0x57A11ED5u;
-constexpr uint32_t kStallMs = 600;      // loop() silent this long: take snapshots
-constexpr unsigned kSnaps = 6;          // every 150 ms: 600 .. 1350 ms (watchdog at 2 s)
+constexpr uint32_t kStallMs = 600;
+constexpr unsigned kSnaps = 6;          // one per 150 ms, before the 2 s watchdog
 constexpr unsigned kThreads = 10;
 
 struct Snap {
     char name[12];
-    uint8_t state;     // RTX state: 0x01 ready, 0x02 running, 0x13 delay, 0x33 thread flags,
-                       // 0x43 event flags, 0x53 mutex, 0x63 semaphore, 0x83 message get
+    uint8_t state;     // RTX: 01 ready, 02 run, 13 delay, 33/43 flags, 53 mutex, 63 sem, 83 msg
     int8_t prio;
     uint32_t pc, lr;
 };
 struct Report {
     uint32_t magic;
-    uint32_t boots;          // boots since the RAM was last initialised (power-on)
+    uint32_t boots;
     uint32_t valid;          // kMagic: a stall was captured before the last reset
     uint32_t deliberate;
-    uint32_t stall_at_ms;    // IMU clock when loop() was last seen
-    uint32_t mark;           // loop()'s last breadcrumb
+    uint32_t stall_at_ms;
+    uint32_t mark;
     uint32_t passes;
     uint32_t wdt_req[kSnaps];   // NRF_WDT->REQSTATUS per snapshot: bit n = RR[n] not yet fed
     uint8_t ble_pending[kSnaps], ble_max[kSnaps];
@@ -43,7 +42,7 @@ struct Report {
     Snap snap[kSnaps][kThreads];
 };
 Report s_rep __attribute__((section(".noinit")));
-Report s_prev;                       // copy of the report from before this boot
+Report s_prev;
 uint32_t s_resetreas;
 
 volatile uint32_t s_passes;
@@ -60,8 +59,7 @@ void copy_name(char *dst, const char *src)
     dst[11] = '\0';
 }
 
-// RTX keeps a switched-out thread's registers on its own stack: [S16-S31 if it used
-// the FPU] [R4-R11] then the hardware frame [R0 R1 R2 R3 R12 LR PC xPSR].
+// A switched-out RTX thread's stack: [S16-S31 if FPU] [R4-R11] [R0-R3 R12 LR PC xPSR].
 void saved_pc(const osRtxThread_t *t, uint32_t *pc, uint32_t *lr)
 {
     *pc = *lr = 0;
@@ -117,7 +115,7 @@ void monitor(void)
         const uint32_t silent = now - last_change;
         if (taken < kSnaps && silent >= kStallMs + 150u * taken) {
             if (taken == 0) {
-                s_rep.valid = 0;   // a new stall replaces the old one
+                s_rep.valid = 0;
                 s_rep.deliberate = s_deliberate ? 1u : 0u;
                 s_rep.stall_at_ms = last_change;
                 s_rep.mark = s_mark;
@@ -157,7 +155,6 @@ void stall_monitor_print(void)
     static uint32_t last = 0;
     static bool first = true;
     const uint32_t now = imu_now_ms();
-    // BLE: print whenever the in-flight count or the connection changes.
     static int last_pending = -1, last_conn = -1;
     const int pending = ble_hci_in_flight();
     const int conn = Alerts::isConnected() ? 1 : 0;

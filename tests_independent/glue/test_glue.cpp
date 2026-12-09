@@ -1,16 +1,6 @@
-// test_glue.cpp - src/main_xiao.cpp in the xiao_integrated configuration
-// (SYNAPSENSE_DETECTION + SYNAPSENSE_BLE, watchdog on, recorder off), linked against
-// fakes of imu_acquisition.h, the detector (motion_detector.h), Alerts.h, board.h and
-// rtos::ThisThread::sleep_for. Every fake records its calls.
-//
-//   test_glue <scenario>      (setup()/loop() keep static state: one process per scenario)
-//
-// Expectations (from the task description, PART_B.md, Alerts.h and the code comments in
-// main_xiao.cpp): the detector runs at most once per 1000 ms of imu_now_ms(), Alerts::update()
-// on every loop pass; mapping: sensor fault -> Fault; valid + newEvent -> sendSuspectedEvent
-// (score clamped to 100); valid otherwise -> setState(mapped state); full window but invalid
-// -> Fault; warm-up (< a full window) -> no state report; one JSON line per detection in the
-// PART_B.md format.
+// Tests src/main_xiao.cpp as built for xiao_integrated (detection + BLE, watchdog on, recorder
+// off) against recording fakes of imu_acquisition.h, the detector, Alerts.h, board.h and sleep_for.
+// Usage: test_glue <scenario>  (setup()/loop() keep static state: one process per scenario)
 #include "Alerts.h"
 #include "arduino_fake.h"
 #include "board.h"
@@ -30,34 +20,30 @@ void loop();
 namespace g {
 uint32_t imu_ms = 0;
 uint32_t lcg = 1;
-uint32_t extra_max = 0;           // random extra time per pass (scheduler, BLE, printing)
-std::vector<uint32_t> sleeps;     // requested sleep lengths (ms)
+uint32_t extra_max = 0;
+std::vector<uint32_t> sleeps;
 long pass = 0;
-// imu
 uint32_t avail = imu::kWindowLen;
 ImuStatus status = {};
 long start_calls = 0;
 struct GetCall { ImuSample *dst; uint32_t n; uint32_t at; };
 std::vector<GetCall> gets;
-// detector
 struct DetCall { const ImuSample *p; unsigned count; uint32_t now; uint32_t imu_at_call; long pass; };
 std::vector<DetCall> det;
 std::deque<synapsense::Result> script;
 synapsense::Result deflt = {false, synapsense::State::Monitoring, 0, true};
-// alerts
 struct ACall { std::string what; int arg; long pass; };
 std::vector<ACall> alerts;
 long updates = 0;
-long loop_kicks = 0;   // board_watchdog_kick_loop() calls
-// recorded apart from `alerts`, so the per-detection call lists above stay as they were
-std::vector<std::vector<std::string>> live;   // each setLive() call's lines
-std::vector<bool> prompt_led;                 // each setPrompt() argument
-int state_now = 0;                            // what Alerts::state() returns
+long loop_kicks = 0;
+// Kept out of `alerts` so the per-detection call lists stay clean.
+std::vector<std::vector<std::string>> live;
+std::vector<bool> prompt_led;
+int state_now = 0;
 int16_t gyro_fake = 1;                        // every gyro axis of the fake samples
 std::string command;                          // a command "written by the phone", taken once
-std::vector<std::string> texts;               // Alerts::sendText() replies
+std::vector<std::string> texts;
 bool cal_saved = false, cal_save_ok = true;   // the fake flash store
-// board
 std::vector<std::string> board;
 uint32_t wdt_timeout = 0;
 }  // namespace g
@@ -173,7 +159,6 @@ void sleep_for(Kernel::Clock::duration_u32 d)
 }
 }}  // namespace rtos::ThisThread
 
-// ---- helpers
 static void boot(uint32_t imu_start_ms)
 {
     g::imu_ms = imu_start_ms;
@@ -184,8 +169,7 @@ static void run_passes(long n)
 {
     for (long i = 0; i < n; i++) { g::pass++; loop(); }
 }
-// Run until the detector has been called once more; returns the Alerts calls of that pass
-// other than update().
+// Runs until the next detector call; returns that pass's Alerts calls other than update().
 static std::vector<g::ACall> next_detection()
 {
     const size_t d0 = g::det.size();
@@ -219,8 +203,7 @@ static void sc_setup()
     boot(0);
     std::string order;
     for (auto &b : g::board) order += b + " ";
-    // (updated 2026-12-05: every watchdog channel is fed between the slow start-up steps)
-    // (updated 2026-12-08: the battery divider's enable pin is set first, board_xiao.cpp)
+    // Every watchdog channel is fed between slow start-up steps; the battery divider pin is set first.
     CHECK_EQ(order, std::string("reset_cause wdt_kick_all battery_init console_init imu_start wdt_kick_all Alerts::begin "
                                 "wdt_kick_all wdt_start "));
     CHECK_EQ(g::wdt_timeout, 2000u);
@@ -235,7 +218,7 @@ static void sc_cadence()
     const long passes = 12000;
     run_passes(passes);
     CHECK_EQ(g::updates, passes);
-    CHECK_EQ(g::loop_kicks, passes);     // the loop's watchdog channel is fed every pass
+    CHECK_EQ(g::loop_kicks, passes);
     long bad_sleep = 0;
     for (auto s : g::sleeps) bad_sleep += (s != 10);
     CHECK_EQ(bad_sleep, 0L);
@@ -248,7 +231,6 @@ static void sc_cadence()
     }
     CHECK_EQ(short_gap, 0L);
     CHECK_EQ(long_gap, 0L);
-    // first detection: the first pass where imu time has reached 1000 ms
     CHECK(!g::det.empty() && g::det[0].now >= 1000 && g::det[0].now < 1000 + 10 + g::extra_max);
     SECTION("each detection: now == imu_now_ms(), window from imu_get_latest(n = 208)");
     CHECK_EQ(g::gets.size(), g::det.size());
@@ -282,7 +264,7 @@ static void sc_jump()
     g::pass++;
     loop();
     CHECK_EQ(g::det.size(), d0 + 1);
-    run_passes(99);   // ~1 s more
+    run_passes(99);
     CHECK(g::det.size() <= d0 + 2);
     for (size_t i = d0 + 1; i < g::det.size(); i++) CHECK(g::det[i].now - g::det[i - 1].now >= 1000u);
 }
@@ -365,9 +347,8 @@ static void sc_json()
     using synapsense::Result;
     using synapsense::State;
     boot(0);
-    SECTION("JSON status line: exact PART_B.md format, \"t\" = the detector's nowMs");
-    // The expected text has the "t" value appended from the detector call actually made,
-    // so the check is that "t" equals the nowMs the detector was given (windowNow).
+    SECTION("JSON status line: exact format, \"t\" = the detector's nowMs");
+    // "t" must equal the nowMs the detector was given.
     struct J { Result r; const char *want; };
     const J cases[] = {
         {{true, State::Alert, 92, true}, "{\"newEvent\":true,\"state\":\"Alert\",\"score\":92,\"valid\":true,\"t\":"},
@@ -382,7 +363,7 @@ static void sc_json()
         next_detection();
         CHECK_EQ(fake::console_writes().size(), n0 + 1);
         CHECK(!g::det.empty());
-        CHECK(g::det.back().now > 0u);   // a real time, not a default 0
+        CHECK(g::det.back().now > 0u);
         CHECK_EQ(last_json(), std::string(c.want) + std::to_string(g::det.back().now) + "}\n");
     }
     SECTION("\"t\" across the uint32 wrap prints as an unsigned 10-digit number");
@@ -416,8 +397,7 @@ static void sc_json()
 
 using synapsense::State;
 
-// The live values (lib/imu_core/src/live_values.h): five lines after every detection, the
-// state code as reported, the score clamped, no model with the Level 1 detector.
+// The live values (lib/imu_core/src/live_values.h): five lines after every detection.
 static void sc_live()
 {
     boot(0);
@@ -451,8 +431,7 @@ static void sc_live()
 
 #if SYNAPSENSE_CALIBRATION
 #include "features.h"
-// The first-wear calibration started by a phone command (rest_calibration.h has its own
-// tests in host_tests/test_calibration.cpp; this checks main_xiao.cpp's wiring).
+// First-wear calibration started by a phone command; checks main_xiao.cpp's wiring only.
 static void sc_calibration()
 {
     boot(0);
@@ -509,10 +488,8 @@ static void sc_calibration()
 
 #if SYNAPSENSE_TWO_STAGE
 // ---------------------------------------------------------------- two-stage glue
-// Level 1 type here: a hit is a valid run with score >= 70; no model, so every alert is a
-// rule-based alert, which asks the wearer first (the team's choice, 2026-12-08: only the
-// model's alerts go out at once), and the re-alert rule uses the score. The rules themselves are tested in host_tests/test_two_stage.cpp; these
-// scenarios check main_xiao.cpp wires them to Alerts and to the gesture counter.
+// Level 1 here: a hit is a valid run with score >= 70, and with no model every alert asks the wearer
+// first. host_tests/test_two_stage.cpp tests the rules; these check main_xiao.cpp's wiring.
 static int count(const std::vector<g::ACall> &v, const char *what)
 {
     int n = 0;
@@ -552,8 +529,7 @@ static void sc_stage_gesture()
     SECTION("the gesture in the window, movement stopped: C, no alert, the phone never sees 'Alert'");
     bool alerted = false, cancelled = false, alert_state = false;
     for (int i = 0; i < 40; i++) {
-        const bool calm = i >= 10;  // stopped to make the gesture, and stays calm (else Level 1's
-                                    // re-alert rule, score >= 70 in 18 of 20 runs, would fire)
+        const bool calm = i >= 10;  // calm after the gesture, or the re-alert rule would fire
         const State s = i < 9 ? State::Candidate : (i < 14 ? State::Alert : State::Cooldown);
         g::script.push_back({i == 9, s, calm ? 10u : 85u, true});
         if (i == 12) g::status.gestures++;   // after the prompt (run 9); seen before this detection

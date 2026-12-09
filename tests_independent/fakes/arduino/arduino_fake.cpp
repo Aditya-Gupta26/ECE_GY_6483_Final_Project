@@ -1,10 +1,6 @@
-// arduino_fake.cpp - host implementations of the Arduino, ArduinoBLE and console.h fakes.
-//
-// BLECharacteristic::writeValue follows ArduinoBLE 1.4.1's BLELocalCharacteristic:
-// the value is stored (truncated to valueSize); a notification goes out only if the
-// characteristic has BLENotify, a central has subscribed and a peer is connected.
-// Return value: bytes notified, 0 if subscribed but nothing could be sent, the stored
-// length if nobody is subscribed.
+// Host implementations of the Arduino, ArduinoBLE and console.h fakes. writeValue follows
+// ArduinoBLE 1.4.1: it stores the value and notifies only a connected, subscribed peer, returning
+// the bytes notified, 0 if that failed, or the stored length if nobody is subscribed.
 #include "Arduino.h"
 #include "ArduinoBLE.h"
 #include "arduino_fake.h"
@@ -25,7 +21,6 @@ bool console_listening = true;
 std::string serial_input;
 }  // namespace fake
 
-// ---- Arduino
 void pinMode(int pin, int mode) { fake::pin_modes().push_back({pin, mode}); }
 void digitalWrite(int pin, int value) { fake::pin_writes().push_back({pin, value, fake::millis_now}); }
 unsigned long millis(void) { return fake::millis_now; }
@@ -39,7 +34,6 @@ int FakeSerial::read()
     return c;
 }
 
-// ---- ArduinoBLE
 static BLELocalDevice s_ble_device;
 BLELocalDevice &BLE = s_ble_device;
 
@@ -133,7 +127,6 @@ uint8_t ble_hci_buffers(void) { return (uint8_t)fake::ble().hci_buffers; }
 void ble_hci_forget_in_flight(void) { fake::ble().hci_in_flight = 0; }
 void ble_hci_set_in_flight(uint8_t n) { fake::ble().hci_in_flight = n; }
 
-// ---- console.h
 bool console_write(const char *buf, size_t len)
 {
     fake::console_writes().push_back(std::string(buf, len));

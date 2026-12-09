@@ -1,32 +1,13 @@
 #!/usr/bin/env python3
-"""Build the ablation / ML dataset: thousands of randomised occurrences of every activity.
+"""Build the training dataset: randomised synthetic occurrences of every activity, with features.
 
-    python3 ablations/build_dataset.py                       # 1000 training occurrences per kind
-    python3 ablations/build_dataset.py --per-kind 3000       # more
-    python3 ablations/build_dataset.py --per-kind 50 --test-per-kind 10   # a quick one
+    python3 training/build_dataset.py                       # 1000 training occurrences per kind
+    python3 training/build_dataset.py --per-kind 3000       # more
+    python3 training/build_dataset.py --per-kind 50 --test-per-kind 10   # a quick one
 
-Each occurrence is one synthetic recording from tools/synth_eval.py (a seizure sequence, or
-one of its everyday activities) with its own seed, and then randomised:
-  * the watch sits on the wrist at a random angle (a random 3-D rotation of both sensors);
-  * different zero-g and zero-rate offsets (+/-0.03 g, +/-2 deg/s);
-It is then replayed through the real detector code (tools/replay/replay_detector
---features), so every row holds exactly the features lib/imu_core/src/features.cpp computes
-on the board, plus the detector's own state and score.
-
-Output (in ablations/cache/, not committed):
-  train_<hash>.csv.gz  every 2nd detector run of each training occurrence, at most --cap rows
-                       per occurrence (enough variety, a manageable size);
-  test_<hash>.csv.gz   every detector run of the held-out test occurrences, in order, so a
-                       model can be replayed as a detector would run it (alerts, latency,
-                       false alarms per occurrence).
-
-Window classes (column "cls"), from the labels:
-  seizure files: lead_in, tonic, clonic (2 s after the jerking starts until it stops), post
-  activity files: the activity's name for windows inside its label, idle elsewhere.
-
-SYNTHETIC DATA IS NOT CLINICAL DATA. A model trained here learns the generator's picture of
-a seizure (the published ranges in reports/Strengthening tonic clonic detection.md). Use it
-to compare features and models against each other, not to claim sensitivity.
+Each tools/synth_eval.py recording gets a random wrist rotation and sensor offsets, then runs
+through tools/replay/replay_detector --features. Writes train_ and test_<hash>.csv.gz to
+training/cache/. Synthetic data: for comparing features and models, not for claiming sensitivity.
 """
 
 import argparse
@@ -53,7 +34,7 @@ CACHE = os.path.join(HERE, "cache")
 
 
 def random_rotation(rng):
-    """A uniformly random 3-D rotation matrix (from a random unit quaternion)."""
+    """Uniformly random 3-D rotation matrix, from a random unit quaternion."""
     u1, u2, u3 = rng.random(), rng.random(), rng.random()
     a, b = math.sqrt(1 - u1), math.sqrt(u1)
     w, x = a * math.sin(2 * math.pi * u2), a * math.cos(2 * math.pi * u2)
@@ -146,7 +127,7 @@ def main(argv=None):
     replay = run_eval.build_replay()
     h = hashlib.sha256()
     for f in ("tools/synth_eval.py", "tools/replay/replay_detector.cpp", "lib/imu_core/src/features.cpp",
-              "src/motion_detector.cpp", "ablations/build_dataset.py"):
+              "src/motion_detector.cpp", "training/build_dataset.py"):
         with open(os.path.join(ROOT, f), "rb") as fh:
             h.update(fh.read())
     h.update(f"{args.per_kind}-{args.test_per_kind}-{args.cap}".encode())

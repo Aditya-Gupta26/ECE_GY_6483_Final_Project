@@ -31,8 +31,8 @@ void Calibrator::start(uint32_t nowMs)
 void Calibrator::add(const ImuSample &s)
 {
     if (!running_ || moved_) return;
-    if (haveLast_ && static_cast<int32_t>(s.t_ms - lastT_) <= 0) return;   // already seen
-    if (static_cast<int32_t>(s.t_ms - startMs_) < 0) return;               // from before the start
+    if (haveLast_ && static_cast<int32_t>(s.t_ms - lastT_) <= 0) return;
+    if (static_cast<int32_t>(s.t_ms - startMs_) < 0) return;
     haveLast_ = true;
     lastT_ = s.t_ms;
     float a2 = 0.0f, w2 = 0.0f;

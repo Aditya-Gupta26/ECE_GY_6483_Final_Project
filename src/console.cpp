@@ -1,4 +1,4 @@
-// console.cpp - see console.h
+// console.cpp - thread-safe console output; each console_printf() message is one "# " line.
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -11,7 +11,6 @@ static char s_line[256];   // used only while holding s_console_lock
 
 #include "app_config.h"
 #if SYNAPSENSE_TEST_STALL
-// For the stall diagnostic (stall_monitor.cpp): which thread holds the console.
 osThreadId_t console_lock_owner(void) { return s_console_lock.get_owner(); }
 #endif
 
@@ -31,7 +30,7 @@ bool console_printf(const char *fmt, ...)
     s_line[1] = ' ';
     va_list args;
     va_start(args, fmt);
-    int n = vsnprintf(s_line + 2, sizeof(s_line) - 3, fmt, args);   // keep room for '\n'
+    int n = vsnprintf(s_line + 2, sizeof(s_line) - 3, fmt, args);
     va_end(args);
     size_t len = 2;
     if (n > 0) {

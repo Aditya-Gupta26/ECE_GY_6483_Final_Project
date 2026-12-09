@@ -1,4 +1,4 @@
-// calibration_store.cpp - see calibration_store.h. XIAO (nRF52840) only.
+// calibration_store.cpp - keeps the rest calibration in one flash page (XIAO nRF52840 only).
 #if defined(SYNAPSENSE_BLE)
 #include "calibration_store.h"
 
@@ -9,12 +9,11 @@
 #include "nrf.h"
 
 namespace {
-constexpr uint32_t kPage = 0xED000u;          // first page of the application-data area
+constexpr uint32_t kPage = 0xED000u;
 constexpr uint32_t kPageSize = 4096u;
-constexpr uint32_t kFirmwareEnd = 0xED000u;   // end of the firmware area (core's linker script)
+constexpr uint32_t kFirmwareEnd = 0xED000u;
 char g_where[64];
 
-// Use the page only if it lies above the firmware and below the bootloader.
 bool page_safe(void)
 {
     const uint32_t boot = NRF_UICR->NRFFW[0];  // bootloader start (0xFFFFFFFF: none recorded)
@@ -35,7 +34,7 @@ bool cal_store_load(cal::Values *v)
 {
     if (!page_safe()) return false;
     cal::Record r;
-    std::memcpy(&r, reinterpret_cast<const void *>(kPage), sizeof r);   // flash is memory-mapped
+    std::memcpy(&r, reinterpret_cast<const void *>(kPage), sizeof r);
     return cal::record_unpack(&r, v);
 }
 
@@ -62,7 +61,7 @@ bool cal_store_save(const cal::Values &v)
     cal::record_pack(v, &r);
     if (!write_page(&r)) return false;
     cal::Values back;
-    return cal_store_load(&back);   // read back and check
+    return cal_store_load(&back);
 }
 
 bool cal_store_clear(void) { return write_page(nullptr); }

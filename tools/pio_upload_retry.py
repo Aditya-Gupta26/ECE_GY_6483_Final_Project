@@ -1,7 +1,5 @@
-# PlatformIO extra script (platformio.ini: extra_scripts = post:tools/pio_upload_retry.py).
-# Wraps the XIAO's serial DFU upload in tools/dfu_upload_retry.py, which retries when the
-# running watchdog resets the board half-way through and reports a real failure instead
-# of PlatformIO's "SUCCESS" (adafruit-nrfutil exits with 0 even when it fails).
+# PlatformIO extra script: runs the XIAO's DFU upload through tools/dfu_upload_retry.py,
+# which retries after watchdog resets and reports real failures.
 from os.path import join
 
 Import("env")  # noqa: F821  (provided by PlatformIO/SCons)

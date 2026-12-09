@@ -1,26 +1,11 @@
 #!/usr/bin/env python3
-"""Generate SYNTHETIC IMU recordings in the firmware's exact CSV format.
+"""Generate synthetic IMU recordings in the firmware's CSV format, optionally with known faults.
 
     python3 tools/synth_imu.py --all data/synthetic            # every scenario at 52 Hz
     python3 tools/synth_imu.py --scenario seizure -o s.csv     # one scenario
     python3 tools/synth_imu.py --scenario rest --inject gap,saturate -o bad.csv
 
-Purpose: let B start writing and testing the detector before real recordings exist,
-and give tools/check_recording.py known inputs to be tested against.
-
-IMPORTANT: the motions are ILLUSTRATIVE, NOT CLINICAL DATA. Frequencies and
-amplitudes are plausible engineering guesses (for example the "seizure" scenario's
-clonic jerks slow from 5 Hz to 1.5 Hz). Detection thresholds must be tuned on real
-recordings from the XIAO worn on a wrist.
-
-Model: the wrist tilts by an angle theta(t) about the sensor's x axis. Gravity
-rotates with it, (0, sin theta, cos theta) g, and the gyro's x axis reads
-d(theta)/dt, so the two sensors agree physically. Linear acceleration from the
-motion is added on top. Then sensor offsets and noise are added, and values are
-quantized to counts (0.488 mg, 70 mdps) and clipped to 16 bits, like the real chip.
-
-Scenarios: rest, walking, brushing, clapping, seizure.
-Pure Python 3 standard library.
+The motions are illustrative, not clinical data.
 """
 
 import argparse
@@ -34,14 +19,14 @@ import imu_csv  # noqa: E402
 
 ACC_G_PER_LSB = 0.000488
 GYRO_DPS_PER_LSB = 0.070
-ACC_NOISE_G = 0.0015                  # per-sample noise (illustrative)
+ACC_NOISE_G = 0.0015
 GYRO_NOISE_DPS = 0.15
 ACC_OFFSET_G = (0.010, -0.008, 0.012)  # small zero-g offsets
 GYRO_BIAS_DPS = (0.6, -0.4, 0.3)      # small zero-rate offsets
 
 DURATIONS = {"rest": 60, "walking": 60, "brushing": 60, "clapping": 30, "seizure": 90}
 
-# Seizure scenario timeline in seconds (also written into the file as labels).
+# Seizure phases (name, start s, end s), also written into the file as labels.
 SEIZURE_PHASES = [("rest", 0, 8), ("tonic", 8, 20), ("clonic", 20, 70), ("postictal", 70, 90)]
 
 
@@ -118,8 +103,8 @@ def model_clapping(rng):
 
 def model_seizure(rng):
     t_tonic, t_clonic, t_post, t_end = 8.0, 20.0, 70.0, 90.0
-    f0, f1 = 5.0, 1.5        # clonic jerk rate slows from 5 Hz to 1.5 Hz
-    a0, a1 = 5.0, 2.0        # and the jerks weaken from 5 g to 2 g
+    f0, f1 = 5.0, 1.5        # jerk rate, Hz, start -> end
+    a0, a1 = 5.0, 2.0        # jerk amplitude, g, start -> end
     dur = t_post - t_clonic
 
     def clonic_phase(tau):   # 2*pi * integral of a linearly falling frequency
@@ -128,9 +113,9 @@ def model_seizure(rng):
     def theta(t):
         if t < t_tonic:
             return 5.0
-        if t < t_clonic:     # stiffening into a held posture, with fine tremor
+        if t < t_clonic:     # tonic: a held posture with fine tremor
             return 5.0 + 35.0 * smoothstep((t - t_tonic) / 2.0) + 1.5 * math.sin(2 * math.pi * 9.0 * t)
-        if t < t_post:       # rhythmic jerks around the held posture
+        if t < t_post:       # clonic jerks around it
             tau = t - t_clonic
             return 40.0 + 25.0 * math.sin(clonic_phase(tau)) ** 3
         return 40.0 - 30.0 * smoothstep((t - t_post) / 10.0)   # slow relaxation
@@ -179,8 +164,7 @@ def simulate(scenario, odr_hz=52, seconds=None, seed=1, t0_ms=1000):
         gyr = (dth, 0.05 * dth, 0.0)
         acc = [acc[k] + ACC_OFFSET_G[k] + rng.gauss(0, ACC_NOISE_G) for k in range(3)]
         gyr = [gyr[k] + GYRO_BIAS_DPS[k] + rng.gauss(0, GYRO_NOISE_DPS) for k in range(3)]
-        # Timestamp as the firmware takes it: ms clock read just after each sample,
-        # with up to ~1 ms of scheduling delay.
+        # ms timestamp as the firmware takes it, with up to ~1 ms of scheduling delay
         t_ms = t0_ms + int(math.floor(i * 1000.0 / odr_hz + rng.uniform(0.0, 0.9)))
         rows.append((t_ms,) + tuple(quantize(a, ACC_G_PER_LSB) for a in acc)
                     + tuple(quantize(g, GYRO_DPS_PER_LSB) for g in gyr))
@@ -194,10 +178,10 @@ def inject(rows, faults, odr_hz):
     if "gap" in faults:              # lose 0.5 s of samples in the middle
         a = n // 2
         del rows[a:a + odr_hz // 2]
-    if "saturate" in faults:         # three clipped samples
+    if "saturate" in faults:
         for i in range(n // 4, n // 4 + 3):
             r = list(rows[i]); r[1] = imu_csv.INT16_MAX; rows[i] = tuple(r)
-    if "duplicate" in faults:        # one line repeated
+    if "duplicate" in faults:
         i = n // 3
         rows.insert(i, rows[i])
     if "frozen" in faults:           # 4 s of identical values

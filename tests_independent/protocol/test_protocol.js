@@ -1,13 +1,6 @@
-// test_protocol.js - firmware <-> phone dashboard protocol parity (node, no packages).
-//
-//   node tests_independent/protocol/test_protocol.js <project-root> <firmware-messages.jsonl>
-//
-// Runs the dashboard's own <script> from web/index.html inside a vm context with a
-// stubbed DOM, then feeds it (through onCharacteristicChanged, i.e. as DataView bytes,
-// and through parsePacket) every message the firmware produced in the Alerts test
-// (tests_independent/alerts, scenario "sequence": status codes 0-4, E and T events over
-// the whole sequence range, extreme uptimes, every uint8 score). Each line of the
-// JSONL file carries the interpretation the firmware intended. Then malformed packets.
+// Firmware <-> dashboard protocol parity (node, no packages): runs web/index.html's <script> in a vm
+// with a stubbed DOM, feeds it every message the Alerts "sequence" test produced, then malformed packets.
+// Usage: node tests_independent/protocol/test_protocol.js <project-root> <firmware-messages.jsonl>
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -104,7 +97,6 @@ function liveThrows(raw) {
   try { ev('parseLive')(raw); return false; } catch (e) { return true; }
 }
 
-// ---------------------------------------------------------------- constants parity
 section = 'UUIDs and name: firmware vs dashboard';
 const alertsSrc = fs.readFileSync(path.join(root, 'src/Alerts.cpp'), 'utf8');
 const fwSvc = (alertsSrc.match(/kServiceUuid\[\]\s*=\s*"([^"]+)"/) || [])[1];
@@ -113,10 +105,10 @@ const fwName = (alertsSrc.match(/setLocalName\("([^"]+)"\)/) || [])[1];
 check(fwSvc && fwSvc === ev('SERVICE_UUID'), 'service UUID ' + fwSvc + ' vs ' + ev('SERVICE_UUID'));
 const fwLive = (alertsSrc.match(/kLiveUuid\[\]\s*=\s*"([^"]+)"/) || [])[1];
 check(fwLive && fwLive === ev('LIVE_UUID'), 'live UUID ' + fwLive + ' vs ' + ev('LIVE_UUID'));
-check(fwLive === 'c6b1d0e3-3c2a-4b7f-92bc-4a5f35d60a11', 'live UUID as in docs/ROADMAP.md appendix A: ' + fwLive);
+check(fwLive === 'c6b1d0e3-3c2a-4b7f-92bc-4a5f35d60a11', 'live UUID as in the README: ' + fwLive);
 const fwCmd = (alertsSrc.match(/kCommandUuid\[\]\s*=\s*"([^"]+)"/) || [])[1];
 check(fwCmd && fwCmd === ev('COMMAND_UUID'), 'command UUID ' + fwCmd + ' vs ' + ev('COMMAND_UUID'));
-check(fwCmd === 'c6b1d0e2-3c2a-4b7f-92bc-4a5f35d60a11', 'command UUID as in docs/ROADMAP.md appendix A: ' + fwCmd);
+check(fwCmd === 'c6b1d0e2-3c2a-4b7f-92bc-4a5f35d60a11', 'command UUID as in the README: ' + fwCmd);
 check(fwChr && fwChr === ev('NOTIFY_UUID'), 'notify UUID ' + fwChr + ' vs ' + ev('NOTIFY_UUID'));
 check(fwSvc === fwSvc.toLowerCase() && fwChr === fwChr.toLowerCase(), 'UUIDs lower case (Web Bluetooth requires it)');
 check(fwName && fwName.startsWith(ev('NAME_PREFIX')), 'advertised name ' + fwName + ' matches namePrefix ' + ev('NAME_PREFIX'));
@@ -129,7 +121,6 @@ check(Object.keys(fwStates).length === 5, 'firmware has 5 status codes: ' + JSON
 for (const k of Object.keys(fwStates)) check(webStates[k] === fwStates[k], 'status ' + k + ': firmware ' + fwStates[k] + ', web ' + webStates[k]);
 for (const k of Object.keys(webStates)) check(k in fwStates, 'web status ' + k + ' exists in firmware');
 
-// ---------------------------------------------------------------- every firmware message
 section = 'firmware messages (connected session)';
 const lines = fs.readFileSync(dumpPath, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
 check(lines.length > 4000, 'message dump has ' + lines.length + ' lines');
@@ -340,7 +331,6 @@ deliver(Buffer.from('T,5,1234,80'));
 check(state() === 'demo', 'state ' + state());
 check(ev('history[0].test') === true, 'history test flag');
 
-// ---------------------------------------------------------------- duplicates and wrap
 section = 'duplicate suppression / sequence wrap';
 reset(true);
 deliver(Buffer.from('E,999,5000,90'));
@@ -353,7 +343,6 @@ check(historyLen() === 3, 'T with same seq/uptime as an E is a different packet'
 deliver(Buffer.from('E,1,6000,90'));
 check(historyLen() === 4, 'same uptime, different sequence: distinct events');
 
-// ---------------------------------------------------------------- malformed packets
 section = 'malformed packets are rejected without side effects';
 const malformed = [
   '', ' ', ',', 'X', 'X,1,2,3', 'e,1,2,3', 't,1,2,3', 's,1', 'ES,1,2,3', 'E ,1,2,3',

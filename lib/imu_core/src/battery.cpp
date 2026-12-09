@@ -12,7 +12,6 @@ uint32_t millivolts_from_adc(uint32_t raw12)
 
 unsigned percent_from_millivolts(uint32_t mv)
 {
-    // A typical LiPo cell at light load (voltage, percent), linear in between.
     static const uint16_t kMv[] = {3300, 3500, 3600, 3650, 3700, 3750, 3800, 3900, 4000, 4100, 4200};
     static const uint8_t kPct[] = {0, 5, 12, 20, 30, 40, 50, 65, 80, 90, 100};
     const unsigned n = sizeof kMv / sizeof kMv[0];

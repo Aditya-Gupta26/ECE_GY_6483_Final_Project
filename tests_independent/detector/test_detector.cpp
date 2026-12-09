@@ -1,16 +1,6 @@
-// test_detector.cpp - independent unit tests for src/motion_detector.cpp (Task B).
-//
-// Expectations come from include/motion_detector.h, docs/PART_B.md and README.md
-// ("What Task B does"): a 4 s window (imu::kWindowLen samples) read once per second;
-// enough samples / no gaps / no clipping / fresh data, else valid = false; nullptr during
-// a sensor fault; integer score 0..100; Monitoring -> Candidate -> Alert -> Cooldown;
-// candidate threshold 70 (README); a high match must persist before alerting; newEvent
-// only on entry to Alert; cooldown ends only when its timer has elapsed AND motion
-// subsided. The timer lengths and the reset threshold are not documented anywhere but the
-// code; they are tested as constants and listed in the report. Revised detector
-// (2026-12-05, docs/INTEGRATION.md): Candidate must persist 3 s, Alert lasts 2 s, Cooldown
-// ends after the score has stayed valid and <= 35 for 10 s; clipped samples keep a window
-// usable; a newest sample up to 250 ms after nowMs counts as fresh.
+// Tests for src/motion_detector.cpp (class Detector): window validity, the 0..100 score and the
+// state machine (70 to start, 3 s to alert, 2 s alert, 10 s at <= 35 to re-arm). The timer
+// lengths live only in the code, so they are tested as constants.
 #include "check.h"
 #include "gen.h"
 #include "imu_config.h"
@@ -40,7 +30,7 @@ static std::string sname(State s)
     return "?";
 }
 
-// n samples of motion m at `rate`, newest sample stamped t_last (uint32 arithmetic).
+// n samples of m at `rate`, the newest stamped t_last.
 static Win make_window(const gen::Motion &m, uint32_t t_last, unsigned n = N, uint32_t seed = 1,
                        double rate = 52.64, double jitter = 0.9)
 {
@@ -104,7 +94,7 @@ static void test_validity()
     {
         const Win longw = make_window(gen::still, T - 5, imu::kRingLen);
         for (unsigned c : {0u, 1u, 2u, N / 2, N - 1}) {
-            Result r = probe(rest, T);   // reference
+            Result r = probe(rest, T);
             (void)r;
             Detector d;
             Result rc = d.update(rest.data() + (N - c), c, T);
@@ -133,9 +123,7 @@ static void test_validity()
         for (uint32_t age = 0; age <= 2000; age++)
             if (probe(retime(rest, T - age), T).valid) max_ok = age;
         chk::note("freshness limit found: newest sample up to " + std::to_string(max_ok) + " ms old is accepted");
-        // A sample newer than nowMs happens when nowMs is read before the copy and the
-        // acquisition thread stores a sample in between. Revised detector (2026-12-05):
-        // such a window counts as fresh, up to 250 ms "ahead"; far ahead is stale.
+        // The newest sample may be up to 250 ms after nowMs (stored between the read and the copy).
         for (uint32_t ahead : {1u, 2u, 5u, 100u, 250u}) {
             Result r = probe(retime(rest, T + ahead), T);
             CHECK_MSG(r.valid, "newest sample " + std::to_string(ahead) + " ms after nowMs must count as fresh");
@@ -156,16 +144,13 @@ static void test_validity()
                 CHECK_MSG(!r.valid, "missing " + std::to_string(missing) + " at " + std::to_string(pos));
             }
         }
-        // 26 Hz spacing (every other sample lost throughout)
         Win half = make_window(gen::still, T - 5, N, 1, 26.0);
         CHECK(!probe(half, T).valid);
     }
 
-    SECTION("validity: timing wobble that Task A documents as normal is accepted");
+    SECTION("validity: timing wobble that the acquisition documents as normal is accepted");
     {
-        // ideal 52.64 Hz grid, no jitter; then one sample read late by the fallback check
-        // (interval up to ~1.4 periods, next one correspondingly short) and fast-poll
-        // spacing 0.6-1.4 periods (imu_config.h).
+        // 52.64 Hz grid, one late fallback read, and fast-poll spacing of 0.6-1.4 periods (imu_config.h).
         Win base = make_window(gen::still, T - 5, N, 1, 52.64, 0.0);
         for (int late : {3, 5, 7}) {
             Win w = base;
@@ -173,10 +158,9 @@ static void test_validity()
             CHECK_MSG(probe(w, T).valid, "one sample " + std::to_string(late) + " ms late");
         }
         Win fp = base;
-        for (unsigned i = 1; i < N; i++) fp[i].t_ms = fp[0].t_ms + (uint32_t)(i * 19) + ((i % 2) ? 7u : 0u);   // 26/12 ms
+        for (unsigned i = 1; i < N; i++) fp[i].t_ms = fp[0].t_ms + (uint32_t)(i * 19) + ((i % 2) ? 7u : 0u);
         fp = retime(fp, T - 5);
         CHECK(probe(fp, T).valid);
-        // 52 Hz exactly and 51 Hz / 54 Hz clocks (sensor clock tolerance)
         for (double rate : {51.0, 52.0, 52.64, 54.0}) {
             Win w = make_window(gen::still, T - 5, N, 3, rate);
             CHECK_MSG(probe(w, T).valid, "rate " + std::to_string(rate));
@@ -195,7 +179,7 @@ static void test_validity()
             w[pos].t_ms = w[pos - 1].t_ms;
             CHECK_MSG(!probe(w, T).valid, "duplicate timestamp at " + std::to_string(pos));
             Win d = rest;
-            d[pos] = d[pos - 1];   // duplicated sample (values and time)
+            d[pos] = d[pos - 1];
             CHECK_MSG(!probe(d, T).valid, "duplicated sample at " + std::to_string(pos));
         }
         Win sw = rest;
@@ -208,8 +192,7 @@ static void test_validity()
 
     SECTION("validity: clipping on any axis at any position keeps the window usable");
     {
-        // Revised detector (2026-12-05): clipped samples only make strong motion look a
-        // little weaker; they must not turn the window into a data-quality failure.
+        // Clipping weakens strong motion a little but must not invalidate the window.
         long bad = 0;
         for (int axis = 0; axis < 6; axis++) {
             for (int16_t v : {(int16_t)32767, (int16_t)-32768}) {
@@ -252,7 +235,7 @@ static void test_score()
     Win flat = make_window(gen::still, T - 5, N, 1, 52.64);
     for (auto &s : flat) { s.acc[0] = 20; s.acc[1] = -16; s.acc[2] = 2049; s.gyro[0] = 9; s.gyro[1] = -26; s.gyro[2] = 33; }
     Result rf = probe(flat, T);
-    CHECK(rf.valid);   // frozen output is Task A's business (frozen_events); not a quality fault here
+    CHECK(rf.valid);   // frozen output is the acquisition's job (frozen_events)
     CHECK(rf.score <= 10);
 
     SECTION("score: always an integer 0..100, deterministic, independent of state and time origin");
@@ -267,13 +250,13 @@ static void test_score()
         else if (kind == 1) {
             const double a = 14 * U(rng), g = 1900 * U(rng);
             const uint32_t sd = (uint32_t)k;
-            m = [a, g, sd](double t) {   // deterministic pseudo-noise
+            m = [a, g, sd](double t) {
                 gen::Frame f{{0, 0, 1}, {0, 0, 0}};
                 const double u = std::sin(1e3 * t * (1 + sd % 13)) * std::cos(37.0 * t + sd);
                 f.acc[0] = a * u; f.acc[1] = a * std::sin(91.0 * t + sd); f.gyro[2] = g * u;
                 return f;
             };
-        } else if (kind == 2) {   // square wave
+        } else if (kind == 2) {
             const double f0 = 0.5 + 10 * U(rng), a = 8 * U(rng), g = 1500 * U(rng);
             m = [f0, a, g](double t) {
                 gen::Frame f{{0, 0, 1}, {0, 0, 0}};
@@ -281,14 +264,14 @@ static void test_score()
                 f.acc[0] = a * sq; f.gyro[1] = g * sq;
                 return f;
             };
-        } else if (kind == 3) {   // impulses
+        } else if (kind == 3) {
             const double a = 15 * U(rng), every = 0.1 + 2 * U(rng);
             m = [a, every](double t) {
                 gen::Frame f{{0, 0, 1}, {0, 0, 0}};
                 f.acc[1] = gen::impact(std::fmod(t, every), a);
                 return f;
             };
-        } else {   // slow drift / posture changes
+        } else {
             const double a = 1.0 * U(rng), f0 = 0.05 + 0.5 * U(rng);
             m = [a, f0](double t) {
                 gen::Frame f{{0, 0, 0}, {0, 0, 0}};
@@ -312,7 +295,7 @@ static void test_score()
         Result r2 = probe(w, T);
         const uint32_t tb = T + 1000u * (uint32_t)(k + 1);
         Win wb = retime(w, tb - 5);
-        Result r3 = busy.update(wb.data(), N, tb);   // state-dependent? must not be
+        Result r3 = busy.update(wb.data(), N, tb);
         if (r2.score != r1.score || r3.score != r1.score) nondet++;
         Win ws = retime(w, 4294967295u - 1000u);   // window straddles the uint32 wrap
         Result r4 = probe(ws, 4294967295u - 995u);
@@ -358,7 +341,6 @@ struct Driver {
             Win x = retime(*w, k == K_STALE ? now - 5000 : now - 5);
             r = d.update(x.data(), N, now);
         }
-        // newEvent exactly on entry to Alert
         const bool entry = (r.state == State::Alert && prev != State::Alert);
         if (r.newEvent != entry) invariant_fail++;
         if (r.score > 100) invariant_fail++;
@@ -441,11 +423,11 @@ static void test_state_machine()
         Driver D(T0);
         for (int k = 0; k < 5; k++) CHECK(D.step(K_WIN, &w69, 1000).state == State::Monitoring);
         CHECK(D.step(K_WIN, &w70, 1000).state == State::Candidate);
-        CHECK(D.step(K_WIN, &w69, 1000).state == State::Monitoring);   // drop below 70 -> back
+        CHECK(D.step(K_WIN, &w69, 1000).state == State::Monitoring);
         CHECK(D.step(K_WIN, &w70, 1000).state == State::Candidate);
-        CHECK(D.step(K_NULL, nullptr, 1000).state == State::Monitoring);   // fault -> back
+        CHECK(D.step(K_NULL, nullptr, 1000).state == State::Monitoring);
         CHECK(D.step(K_WIN, &w70, 1000).state == State::Candidate);
-        CHECK(D.step(K_STALE, &w70, 1000).state == State::Monitoring);   // stale -> back
+        CHECK(D.step(K_STALE, &w70, 1000).state == State::Monitoring);
         CHECK(D.step(K_WIN, &high, 1000).state == State::Candidate);
         CHECK(D.step(K_STALE, &high, 0).state == State::Monitoring);
         CHECK_EQ(D.invariant_fail, 0L);
@@ -510,15 +492,15 @@ static void test_state_machine()
         };
         Driver D(T0);
         to_cooldown(D);
-        CHECK(D.step(K_WIN, &rest, 1000).state == State::Cooldown);   // quiet starts here
-        CHECK(D.step(K_WIN, &rest, 9999).state == State::Cooldown);   // 9999 ms quiet
+        CHECK(D.step(K_WIN, &rest, 1000).state == State::Cooldown);
+        CHECK(D.step(K_WIN, &rest, 9999).state == State::Cooldown);
         CHECK(D.step(K_WIN, &w35, 1).state == State::Monitoring);     // 10000 ms, 35 counts as quiet
         Driver E(T0);                                                 // a 36 restarts the quiet time
         to_cooldown(E);
         E.step(K_WIN, &rest, 1000);
         CHECK(E.step(K_WIN, &rest, 8000).state == State::Cooldown);
         CHECK(E.step(K_WIN, &w36, 1000).state == State::Cooldown);
-        CHECK(E.step(K_WIN, &w34, 1000).state == State::Cooldown);    // quiet again from here
+        CHECK(E.step(K_WIN, &w34, 1000).state == State::Cooldown);
         CHECK(E.step(K_WIN, &rest, 9999).state == State::Cooldown);
         CHECK(E.step(K_WIN, &rest, 1).state == State::Monitoring);
         Driver F(T0);                                                 // invalid input restarts it too
@@ -562,20 +544,19 @@ static void test_state_machine()
     CHECK_EQ(std::string(synapsense::stateName(State::Alert)), std::string("Alert"));
     CHECK_EQ(std::string(synapsense::stateName(State::Cooldown)), std::string("Cooldown"));
 
-    // ------------------------------------------------------------ wrap-around
     SECTION("state: identical behaviour across the uint32 millisecond wrap");
     {
         std::vector<Step> script;
         auto add = [&](Kind k, const Win *w, uint32_t dt, int times) { for (int i = 0; i < times; i++) script.push_back({k, w, dt}); };
         add(K_WIN, &rest, 1000, 3);
-        add(K_WIN, &high, 1000, 10);     // event 1
+        add(K_WIN, &high, 1000, 10);
         add(K_WIN, &rest, 1000, 12);     // 10 s quiet: re-armed
         add(K_WIN, &w70, 700, 4);        // 2100 ms of candidate: too short
         add(K_NULL, nullptr, 1000, 2);
-        add(K_WIN, &high, 1013, 9);      // event 2
+        add(K_WIN, &high, 1013, 9);
         add(K_WIN, &w36, 1000, 5);
         add(K_WIN, &w35, 999, 12);       // 10.99 s quiet: re-armed
-        add(K_WIN, &high, 1000, 6);      // event 3
+        add(K_WIN, &high, 1000, 6);
         auto run = [&](uint32_t start) {
             Driver D(start);
             std::vector<Result> out;
@@ -604,7 +585,6 @@ static void test_state_machine()
         CHECK_EQ(mism, 0L);
     }
 
-    // ------------------------------------------------------------ fuzz vs reference model
     SECTION("state: 30000 random steps against the reference model (incl. wrap)");
     {
         const Win *wins[] = {&high, &rest, &w69, &w70, &w71, &w34, &w35, &w36};
@@ -633,14 +613,14 @@ static void test_state_machine()
                     if (mism < 3) CHECK_MSG(false, "run " + std::to_string(run) + " step " + std::to_string(k) +
                                                        " got " + sname(r.state) + " model " + sname(M.s));
                     mism++;
-                    M.s = r.state;   // resync
+                    M.s = r.state;
                 }
                 if (kind != K_WIN && r.valid) mism++;
             }
             CHECK_EQ(D.invariant_fail, 0L);
         }
         CHECK_EQ(mism, 0L);
-        CHECK(alerts > 150 && cooldown_exits > 150);   // the fuzz really cycles through all states
+        CHECK(alerts > 150 && cooldown_exits > 150);
         chk::note("fuzz: " + std::to_string(alerts) + " alerts, " + std::to_string(cooldown_exits) + " cooldown exits");
     }
 }

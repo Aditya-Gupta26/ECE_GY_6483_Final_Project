@@ -1,42 +1,13 @@
-// replay_detector.cpp - run a recording through the detector exactly as the firmware does.
-//
-// Reads a recording in the firmware's CSV format (the rows t_ms,ax,ay,az,gx,gy,gz; every
-// other line is ignored except the detector's JSON status lines), and replays it through
-// src/motion_detector.cpp the way loop() in src/main_xiao.cpp runs it: loop() wakes every
-// 10 ms, and when at least 1000 ms have passed on the IMU clock since the last run it copies
-// the newest 208 samples and calls Detector::update() with the clock read after the copy.
-//
-// With a label file it also scores the run: which seizure labels were detected and how
-// fast, and how many alerts fell outside them (false alarms per hour).
+// replay_detector.cpp - run a recording through the detector as loop() in src/main_xiao.cpp does
+// (every 1000 ms of IMU time, on the newest 208 samples), print a JSON summary, score it against labels.
 //
 //   replay_detector REC.csv [--labels REC.labels.csv] [--per-second OUT.csv]
 //                   [--loop-ms 10] [--times-from-board] [--compare-board] [--quiet]
 //                   [--features OUT.csv] [--level 1|2] [--no-model] [--hil]
 //
-// --level picks the detector: 1 = Level 1 (synapsense::Detector), 2 = Level 2
-// (synapsense::DetectorL2, the default on this branch). --no-model runs Level 2 with its
-// model switched off (the safety net alone; ablations/explore_sequence.py checks it).
-// --hil injects the hardware self-test's motion (lib/imu_core/src/hil_motion.h) into each
-// window copy, as the xiao_hil firmware does: with --times-from-board --compare-board on a
-// xiao_hil recording it checks the board's self-test decisions one by one.
-//
-// --features writes, for every detector run, the run time, the detector's state and score,
-// the label at that time, and every feature of lib/imu_core/src/features.h computed on the
-// same window (the dataset for the ablations and the ML experiments).
-//
-// Output: one JSON summary line on stdout (see print_summary) and, with --compare-board,
-// how closely the replay matches the detector's own output stored in the recording.
-//
-// Label file: "start_ms,end_ms,label[,notes]" per line; '#' lines and a header are skipped.
-// A label whose name contains "seizure" is a positive (the whole sequence, including any
-// stillness afterwards). A label named "clonic_start" marks the start of the jerking inside
-// a seizure (start_ms == end_ms is fine); latency is measured from it when present,
-// otherwise from the seizure label's start ("clonic_end", where the jerking stops, is a
-// point label too, used by the ablation tools). A label whose name starts with "check" (for
-// example the team's hand-shake tests) is neither: alerts inside it, or up to 40 s after it
-// (Level 2's safety net can alert once the wrist has lain still for 20 s after the motion),
-// are counted as check_alerts, not as detections or false alarms, and its time is not
-// negative time.
+// --no-model: Level 2's safety net alone; --hil: inject the xiao_hil self-test motion;
+// --features: every run's features (the training data). Labels "start_ms,end_ms,label": "seizure"
+// is positive, "clonic_start" the latency origin, "check" (plus 40 s) counted apart.
 #include "features.h"
 #include "hil_motion.h"
 #include "imu_config.h"
@@ -60,24 +31,24 @@ struct Label {
 };
 
 struct BoardLine {          // a {"newEvent":..} line the firmware printed
-    size_t samples_before;  // number of sample rows above it in the file
+    size_t samples_before;  // sample rows above it in the file
     bool newEvent;
     std::string state;
     unsigned score;
     bool valid;
-    long t_ms;              // "t" field if present (newer firmware), else -1
+    long t_ms;              // "t" field, or -1
 };
 
 struct Update {             // one replayed detector run
     uint32_t now;
     synapsense::Result r;
     synapsense::WindowFeatures f;
-    float prob;             // Level 2: the model's probability (Level 1: 0)
-    unsigned l1;            // Level 2: the Level 1 score it computed (Level 1: the score)
-    unsigned path;          // Level 2: which evidence raised the last alert (Level 1: 0)
+    float prob;             // model probability (Level 1: 0)
+    unsigned l1;            // Level 1 score
+    unsigned path;          // evidence that raised the last alert (Level 1: 0)
 };
 
-// What a Level 2 detector exposes beyond Result; Level 1 has none of it.
+// Level 2's outputs beyond Result; Level 1 has none.
 void extras(const synapsense::Detector &, const synapsense::Result &r, float *prob, unsigned *l1, unsigned *path)
 {
     *prob = 0;
@@ -187,16 +158,15 @@ const Label *label_at(const std::vector<Label> &labels, uint32_t t, bool seizure
     return best;
 }
 
-// Replay loop(): ticks every loop_ms; runs the detector when >= 1000 ms passed since the
-// last run. Samples become visible at their own timestamps (t_ms is taken right after the
-// data-ready interrupt). Optionally the run times come from the board's "t" fields.
+// Replays loop(): ticks every loop_ms and runs the detector once >= 1000 ms have passed,
+// or at the board's own run times.
 template <class DetectorT>
 std::vector<Update> replay(DetectorT detector, const std::vector<ImuSample> &s, unsigned loop_ms,
                            const std::vector<uint32_t> *times, bool hil = false)
 {
     std::vector<Update> out;
     if (s.empty()) return out;
-    std::vector<ImuSample> copy(imu::kWindowLen);   // --hil: the window copy loop() injects into
+    std::vector<ImuSample> copy(imu::kWindowLen);   // --hil: window copy to inject into
     size_t visible = 0;   // samples with t_ms <= now
     auto run = [&](uint32_t now) {
         while (visible < s.size() && static_cast<int32_t>(s[visible].t_ms - now) <= 0) visible++;
@@ -365,7 +335,6 @@ int main(int argc, char **argv)
     for (const auto &l : labels) if (is_check(l)) seizure_s += (l.end - l.start) / 1000.0;
     const double negative_h = (seconds - seizure_s) / 3600.0;
 
-    // ---- the JSON summary ----
     std::printf("{\"level\":%u,\"file\":\"", level);
     json_escape_print(rec);
     std::printf("\",\"samples\":%zu,\"seconds\":%.1f,\"updates\":%zu,\"alerts\":%u,"
@@ -387,9 +356,8 @@ int main(int argc, char **argv)
 
     // ---- comparison with the detector output stored in the recording ----
     if (compare) {
-        // Each board line belongs to the run whose time is closest to the newest sample
-        // row printed above it (rows are printed by a lower-priority thread, so a line can
-        // appear a little before rows the detector already had).
+        // Match each board line to the run nearest the last sample row above it (rows print from
+        // a lower-priority thread, so a line can precede rows the detector already had).
         unsigned compared = 0, same_state = 0, score_within_5 = 0, same_event = 0, max_diff = 0;
         size_t j = 0;
         for (const auto &b : board) {

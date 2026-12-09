@@ -1,9 +1,5 @@
-// test_bounded_write.cpp - include/bounded_write.h, the XIAO USB console's write loop,
-// against a fake USB endpoint and a fake millisecond clock.
-//
-// What it must do: send everything while the computer takes data, however slowly; never
-// wait more than stall_ms without progress (the board's watchdog is 2 s, and a stopped
-// USB link used to hang every printing thread, 2026-12-06); report what was sent.
+// Tests include/bounded_write.h (the XIAO USB console's write loop) with a fake endpoint and clock:
+// it sends all a slow host takes, never waits over stall_ms without progress, and returns bytes sent.
 #include "bounded_write.h"
 #include "check.h"
 
@@ -15,14 +11,13 @@ namespace {
 uint32_t clock_ms = 0;
 long waits = 0;
 
-// A USB endpoint: takes up to `chunk` bytes per call when ready; `busy_ms` lists, per
-// accepted chunk, how long it stays busy afterwards (missing entries: 0).
+// Takes up to `chunk` bytes per ready call, then stays busy busy_ms[i] after chunk i (default 0).
 struct Usb {
     size_t chunk = 64;
     std::vector<uint32_t> busy_ms;
     size_t taken_chunks = 0;
     uint32_t busy_until = 0;
-    long stop_after = -1;          // stop taking data after this many bytes (-1: never)
+    long stop_after = -1;          // -1: never
     std::string received;
     long calls = 0;
 
@@ -75,7 +70,7 @@ int main()
         clock_ms = 5000;
         Usb usb;
         usb.busy_ms = {1, 19, 5, 19, 19, 2, 19, 7, 19, 19, 19, 1};
-        const std::string d = text(700);   // 11 packets of 64 bytes
+        const std::string d = text(700);
         CHECK_EQ(run(usb, d), d.size());
         CHECK(usb.received == d);
     }
@@ -109,8 +104,8 @@ int main()
     {
         clock_ms = 20000;
         Usb usb;
-        usb.busy_ms = std::vector<uint32_t>(20, 15);   // 15 ms after every packet
-        const std::string d = text(64 * 20);            // ~300 ms in total
+        usb.busy_ms = std::vector<uint32_t>(20, 15);
+        const std::string d = text(64 * 20);
         CHECK_EQ(run(usb, d), d.size());
         CHECK(clock_ms - 20000 >= 250);
     }

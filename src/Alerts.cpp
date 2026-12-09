@@ -9,11 +9,9 @@
 namespace {
 const char kServiceUuid[] = "c6b1d0e0-3c2a-4b7f-92bc-4a5f35d60a11";
 const char kNotifyUuid[]  = "c6b1d0e1-3c2a-4b7f-92bc-4a5f35d60a11";
-// Live values (live_values.h) have their own characteristic, so a line every second never
-// overwrites an alert in apps that show only the latest value.
+// Own characteristic, so live values never overwrite an alert in latest-value-only apps.
 const char kLiveUuid[]    = "c6b1d0e3-3c2a-4b7f-92bc-4a5f35d60a11";
-// Commands from the phone, plain text of at most 20 bytes (e.g. "K,start"). One is held
-// until loop() takes it.
+// Phone commands, plain text up to 20 bytes; one is held until loop() takes it.
 const char kCommandUuid[] = "c6b1d0e2-3c2a-4b7f-92bc-4a5f35d60a11";
 BLEService eventService(kServiceUuid);
 BLECharacteristic eventNotify(kNotifyUuid, BLERead | BLENotify, 20);
@@ -22,7 +20,7 @@ BLECharacteristic commandWrite(kCommandUuid, BLEWrite | BLEWriteWithoutResponse,
 char commandText[21];
 bool commandPending = false;
 Alerts::State currentState = Alerts::State::Monitoring;
-bool bleUp = false;     // BLE.begin() succeeded and the service is added (done once)
+bool bleUp = false;     // BLE.begin() done and the service added (once)
 bool bleReady = false;  // advertising (or connected)
 uint32_t lastBleAttemptMs = 0;
 uint16_t sequenceNumber = 0;
@@ -31,8 +29,7 @@ uint32_t ledAlertStartMs = 0;
 bool ledAlertActive = false;
 bool previousLedOn = false;
 constexpr uint32_t kLedAlertDurationMs = 6000;
-// RGB LED, active LOW: red (P0.26) the alert, blue (P0.06) fast blink the prompt, green
-// (P0.30) for 1 s an accepted answer. Red wins over green, green over blue.
+// RGB LED, active LOW: red alert, blue blink prompt, green 1 s answer; red > green > blue.
 bool promptOn = false;
 uint32_t promptStartMs = 0;
 bool ackActive = false;
@@ -44,23 +41,19 @@ constexpr uint32_t kPromptHalfPeriodMs = 100;
 // A prompt's C or E reuses its sequence number, so the phone can match them.
 bool episodeOpen = false;
 uint16_t episodeSeq = 0;
-// Newest live lines, one sent per update(); a new set replaces any unsent.
 constexpr unsigned kLiveMax = 6;
 char liveLines[kLiveMax][21];
 unsigned liveCount = 0;
 unsigned liveNext = 0;
 constexpr uint32_t kStatusIntervalMs = 5000;
 constexpr uint32_t kBlinkHalfPeriodMs = 220;
-constexpr uint32_t kBleRetryMs = 5000;   // retry a failed BLE start / advertising
-// ArduinoBLE 1.4.1 waits forever for a free controller buffer on a dead link, so we never
-// send with every buffer in flight, and drop a link that stays full this long.
+constexpr uint32_t kBleRetryMs = 5000;
+// ArduinoBLE 1.4.1 blocks forever with no free buffer on a dead link; drop a link stuck this long.
 constexpr uint32_t kBleStuckMs = 3000;
-bool bleBusy = false;          // every buffer in flight at the last check
+bool bleBusy = false;
 uint32_t bleBusySinceMs = 0;
 
-// Events nobody received are kept and sent oldest first once a phone subscribes, with their
-// original sequence number and uptime.
-constexpr unsigned kPendingMax = 8;      // oldest dropped when full
+constexpr unsigned kPendingMax = 8;
 char pending[kPendingMax][21];
 unsigned pendingHead = 0;
 unsigned pendingCount = 0;
@@ -68,12 +61,11 @@ unsigned pendingCount = 0;
 bool hasSubscriber() { return bleReady && BLE.connected() && eventNotify.subscribed(); }
 bool hasLiveSubscriber() { return bleReady && BLE.connected() && liveNotify.subscribed(); }
 
-// Every controller buffer in flight (0 buffers: count not reported yet).
+// 0 buffers: the controller hasn't reported its count yet.
 bool bleBuffersFull() {
     const uint8_t buffers = ble_hci_buffers();
     return buffers > 0 && ble_hci_in_flight() >= buffers;
 }
-// At least `spare` buffers free: room for a live line that leaves one for an alert.
 bool bleHasRoom(uint8_t spare) {
     const uint8_t buffers = ble_hci_buffers();
     const uint8_t inFlight = ble_hci_in_flight();
@@ -84,8 +76,6 @@ uint16_t nextSequence() {
     return sequenceNumber;
 }
 
-// Sets the value (what a read returns) and notifies a subscribed phone. True only if a
-// notification went out.
 bool notifyText(const char *msg) {
     if (!bleReady) return false;
     const size_t n = std::strlen(msg);
@@ -102,7 +92,7 @@ void sendStatus() {
     notifyText(msg); // best effort; no fake battery value
 }
 void keepPending(const char *msg) {
-    if (pendingCount == kPendingMax) {          // full: drop the oldest
+    if (pendingCount == kPendingMax) {
         pendingHead = (pendingHead + 1) % kPendingMax;
         pendingCount--;
     }
@@ -113,7 +103,6 @@ void keepPending(const char *msg) {
 }
 bool sendEvent(char kind, uint8_t score) {
     if (score > 100) score = 100;
-    // An alert after a prompt reuses its number; anything else takes a new one.
     uint16_t seq;
     if (kind == 'E' && episodeOpen) {
         seq = episodeSeq;
@@ -137,11 +126,10 @@ bool sendEvent(char kind, uint8_t score) {
                    (!queued && kind == 'E') ? ", kept for later" : "");
     return queued;
 }
-// Starts BLE once, then advertising; retried every kBleRetryMs while it fails.
 void startBle() {
     lastBleAttemptMs = millis();
     if (!bleUp) {
-        if (!BLE.begin()) {   // on failure the library cleans up (end()), so retrying is safe
+        if (!BLE.begin()) {   // the library calls end() on failure, so retrying is safe
             console_printf("Part C: ArduinoBLE initialization failed (LED still available); retrying every 5 s");
             return;
         }
@@ -196,7 +184,7 @@ bool sendPrompt() {
     promptStartMs = millis();
     char msg[21];
     std::snprintf(msg, sizeof(msg), "P,%u", static_cast<unsigned>(episodeSeq));
-    const bool sent = notifyText(msg);   // a log line: not kept if nobody listens
+    const bool sent = notifyText(msg);
     console_printf("Part C: %s -> %s (stage-1 prompt on the watch)", msg, sent ? "BLE queued" : "not sent");
     return sent;
 }
@@ -227,7 +215,7 @@ bool takeCommand(char *out, size_t cap) {
     return true;
 }
 bool sendText(const char *msg) {
-    const bool sent = notifyText(msg);   // a reply: not kept if nobody listens
+    const bool sent = notifyText(msg);
     console_printf("Part C: %s -> %s", msg, sent ? "BLE queued" : "not sent");
     return sent;
 }
@@ -247,7 +235,6 @@ void update() {
         now = millis();
     }
     if (bleReady) BLE.poll(); // must run much more frequently than once per second
-    // A command from the phone, kept until loop() takes it (the newest wins).
     if (bleReady && commandWrite.written()) {
         int n = commandWrite.valueLength();
         if (n > 20) n = 20;
@@ -258,8 +245,7 @@ void update() {
     }
     if (bleReady) {
         if (!BLE.connected()) {
-            // The controller won't report packets of a dropped link; forget them or each such
-            // disconnect loses a buffer for good.
+            // The controller never reports a dropped link's packets; forget them or the buffers leak.
             const uint8_t stuck = ble_hci_in_flight();
             if (stuck > 0) {
                 ble_hci_forget_in_flight();
@@ -281,8 +267,7 @@ void update() {
             bleBusy = false;
         }
     }
-    // Kept events, one per pass, oldest first. The state follows with the next regular
-    // status, not at once, so apps that show only the latest value still show the event.
+    // Unreceived events, one per pass; the next status waits, so latest-value apps show the event.
     if (pendingCount > 0 && hasSubscriber() && notifyText(pending[pendingHead])) {
         console_printf("Part C: %s -> BLE queued (kept until a phone could receive it)", pending[pendingHead]);
         pendingHead = (pendingHead + 1) % kPendingMax;
@@ -292,8 +277,7 @@ void update() {
         lastStatusMs = now;
         sendStatus();
     }
-    // One live line per pass, only with a buffer to spare; it waits while BLE is busy and is
-    // dropped if nobody is subscribed.
+    // One live line per pass, leaving a buffer spare for alerts; dropped with no subscriber.
     if (liveNext < liveCount) {
         if (!hasLiveSubscriber()) {
             liveNext = liveCount;

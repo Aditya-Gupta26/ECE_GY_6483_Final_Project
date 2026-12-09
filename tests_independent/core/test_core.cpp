@@ -1,8 +1,5 @@
-// test_core.cpp - independent tests for lib/imu_core (pure C++14).
-//
-// Expected values come from the header contracts and hand calculation; the
-// randomized tests compare against reference models written here from the specs.
-// Compiled once per supported ODR (-D IMU_ODR_HZ=26/52/104/208).
+// Tests for lib/imu_core against header contracts, hand-worked values and reference
+// models. Built once per ODR (-D IMU_ODR_HZ=26/52/104).
 #include <cmath>
 #include <cstring>
 #include <deque>
@@ -53,24 +50,21 @@ static ImuSample random_sample(Rng &r)
     ImuSample s;
     s.t_ms = r.u32();
     for (int i = 0; i < 3; i++) { s.acc[i] = r.i16(); s.gyro[i] = r.i16(); }
-    // Bias towards the extremes now and then.
     if (r.below(8) == 0) s.acc[r.below(3)] = (r.below(2) ? INT16_MIN : INT16_MAX);
     if (r.below(8) == 0) s.gyro[r.below(3)] = (r.below(2) ? INT16_MIN : INT16_MAX);
     return s;
 }
 
-// Reference: "rounded to the nearest whole number of periods; one period means nothing is
-// missing" -> max(0, round(dt_us / period) - 1), ties rounded up. Exact integer maths.
+// Reference: max(0, round(dt / period) - 1), ties rounded up, in exact integer maths.
 static uint64_t ref_missed(uint32_t prev, uint32_t t, uint32_t per_us, bool *tie)
 {
-    uint64_t dt_us = (uint64_t)(uint32_t)(t - prev) * 1000u;   // modulo-2^32 elapsed ms
+    uint64_t dt_us = (uint64_t)(uint32_t)(t - prev) * 1000u;
     *tie = (2u * dt_us) % (2u * per_us) == per_us;              // dt is exactly k + 1/2 periods
     uint64_t q = (2u * dt_us + per_us) / (2u * (uint64_t)per_us);
     return q > 1 ? q - 1 : 0;
 }
 
-// Reference: rate = (n-1) intervals / span seconds, in milli-Hz, rounded to nearest.
-// Exact with unsigned __int128 so nothing can overflow.
+// Reference: (n-1) intervals / span seconds in milli-Hz, rounded to nearest.
 static unsigned __int128 ref_rate_exact(uint32_t n, uint32_t first, uint32_t last, bool *tie)
 {
     uint64_t span = (uint32_t)(last - first);
@@ -86,8 +80,7 @@ static std::string csv_ref(const ImuSample &s)
            std::to_string(s.gyro[1]) + "," + std::to_string(s.gyro[2]) + "\n";
 }
 
-// 0.488 mg per count, rounded to nearest (no exact ties exist: counts*488 is never
-// 500 mod 1000). Reference via exact integer arithmetic on micro-g.
+// Reference: 0.488 mg per count, rounded to nearest, in exact integer micro-g.
 static long ref_mg(int counts)
 {
     long ug = (long)counts * 488;
@@ -106,28 +99,24 @@ static std::string teleplot_ref(const ImuSample &s)
     return o;
 }
 
-// Runs one formatter at a given capacity in an exactly-sized heap buffer (so ASan
-// catches any write past cap), plus a guard byte check on a padded copy.
+// Runs a formatter at several capacities; exact-size heap buffers let ASan catch overflow.
 template <typename F>
 static void check_buffer_edges(const char *what, const std::string &expected, F fmt)
 {
     const size_t len = expected.size();
     std::string ctx = what;
-    // exact fit: cap = len + 1
     {
         std::vector<char> b(len + 1, 'Z');
         int n = fmt(b.data(), b.size());
         CHECK_EQ_MSG(n, (int)len, ctx + " exact fit");
         CHECK_EQ_MSG(std::string(b.data()), expected, ctx + " exact fit");
     }
-    // roomy buffer, guard bytes beyond the string must stay untouched? (only up to NUL)
     {
         std::vector<char> b(len + 64, 'Z');
         int n = fmt(b.data(), b.size());
         CHECK_EQ_MSG(n, (int)len, ctx + " roomy");
         CHECK_EQ_MSG(std::string(b.data()), expected, ctx + " roomy");
     }
-    // one byte short: cap = len (no room for the NUL)
     {
         std::vector<char> b(len + 8, 'Z');
         int n = fmt(b.data(), len);
@@ -137,7 +126,6 @@ static void check_buffer_edges(const char *what, const std::string &expected, F 
         for (size_t i = len; i < b.size(); i++) if (b[i] != 'Z') guard_ok = false;
         CHECK_MSG(guard_ok, ctx + " one byte short: wrote past cap");
     }
-    // cap = 1: only the NUL fits
     {
         std::vector<char> b(4, 'Z');
         int n = fmt(b.data(), 1);
@@ -145,14 +133,12 @@ static void check_buffer_edges(const char *what, const std::string &expected, F 
         CHECK_EQ_MSG((int)b[0], 0, ctx + " cap 1");
         CHECK_MSG(b[1] == 'Z' && b[2] == 'Z', ctx + " cap 1: wrote past cap");
     }
-    // cap = 0: must not write anything, returns -1
     {
         char guard[4] = {'Z', 'Z', 'Z', 'Z'};
         int n = fmt(guard, 0);
         CHECK_EQ_MSG(n, -1, ctx + " cap 0");
         CHECK_MSG(guard[0] == 'Z' && guard[1] == 'Z', ctx + " cap 0: wrote into a zero-size buffer");
     }
-    // exact-size heap allocation of len bytes (one short) -> ASan would flag overflow
     {
         char *b = new char[len];
         int n = fmt(b, len);
@@ -167,35 +153,30 @@ static void test_config()
     SECTION("imu_config");
     const uint32_t odr = IMU_ODR_HZ;
     CHECK_EQ(imu::kOdrHz, odr);
-    // Period: 1e6/odr rounded to the nearest microsecond (52 Hz -> 19231 us).
     const uint32_t per = (uint32_t)std::lround(1e6 / (double)odr);
     CHECK_EQ(imu::kPeriodUs, per);
     if (odr == 52) CHECK_EQ(imu::kPeriodUs, 19231u);
     if (odr == 26) CHECK_EQ(imu::kPeriodUs, 38462u);
     if (odr == 104) CHECK_EQ(imu::kPeriodUs, 9615u);
-    // Only 26, 52 and 104 Hz are allowed (spec update; 208 is a compile error).
+    // Only 26, 52 and 104 Hz build; 208 is a compile error.
     CHECK(odr == 26 || odr == 52 || odr == 104);
-    // Poll timeout = ceil(1.2 x period in ms): 47 / 24 / 12 ms.
     CHECK_EQ(imu::kPollTimeoutMs, (uint32_t)std::ceil(1.2 * 1000.0 / (double)odr - 1e-9));
     if (odr == 26) CHECK_EQ(imu::kPollTimeoutMs, 47u);
     if (odr == 52) CHECK_EQ(imu::kPollTimeoutMs, 24u);
     if (odr == 104) CHECK_EQ(imu::kPollTimeoutMs, 12u);
-    // Must be later than the next sample but under 1.5 periods (else a polled sample
-    // would look like a gap).
+    // After the next sample but under 1.5 periods, so a polled sample is not a gap.
     CHECK(imu::kPollTimeoutMs * 1000u > imu::kPeriodUs);
     CHECK(imu::kPollTimeoutMs * 2000u < 3u * imu::kPeriodUs);
-    // Ring = last 10 s, window = 4 s, hop 1 s.
     CHECK_EQ(imu::kRingSeconds, 10u);
     CHECK_EQ(imu::kRingLen, odr * 10u);
     CHECK_EQ(imu::kWindowLen, odr * 4u);
     CHECK_EQ(imu::kHopSeconds, 1u);
     if (odr == 52) { CHECK_EQ(imu::kRingLen, 520u); CHECK_EQ(imu::kWindowLen, 208u); }
-    // Ranges: +/-16 g, +/-2000 dps (field codes from ST: 16g = 1, 2000dps = 6).
+    // ST field codes: 16 g = 1, 2000 dps = 6.
     CHECK_EQ(imu::kFsXl, (uint8_t)1);
     CHECK_EQ(imu::kFsG, (uint8_t)6);
     CHECK_EQ(imu::kFsXl, (uint8_t)LSM6_FS_XL_16G);
     CHECK_EQ(imu::kFsG, (uint8_t)LSM6_FS_G_2000DPS);
-    // Sensitivities (ST driver: 0.488 mg/LSB at 16 g, 70 mdps/LSB at 2000 dps).
     CHECK_EQ(imu::kAccMicroGPerLsb, 488u);
     CHECK_EQ(imu::kGyroMilliDpsPerLsb, 70u);
     CHECK(std::fabs(imu::kAccGPerLsb - 0.000488) < 1e-9);
@@ -205,7 +186,6 @@ static void test_config()
     // Full scale covered by int16: 32767 counts reach >= 16 g and >= 2000 dps.
     CHECK(32767.0 * 0.488e-3 >= 15.99);
     CHECK(32767.0 * 70e-3 >= 2000.0);
-    // Fault detection.
     CHECK_EQ(imu::kStallTimeoutMs, 100u);
     CHECK(imu::kStallTimeoutMs * 1000u >= 2u * imu::kPeriodUs);
     CHECK_EQ(imu::kFrozenSeconds, 3u);
@@ -231,15 +211,15 @@ static void test_regs()
     for (uint8_t o = 0; o < 16; o++) {
         for (uint8_t f = 0; f < 4; f++) {
             CHECK_EQ(lsm6_ctrl1_xl(o, f), (uint8_t)((o << 4) | (f << 2)));
-            CHECK_EQ(lsm6_ctrl1_xl(o, f) & 0x03, 0);   // bits [1:0] stay 0
+            CHECK_EQ(lsm6_ctrl1_xl(o, f) & 0x03, 0);
         }
         const uint8_t fsg[5] = {0, 1, 2, 4, 6};
         for (uint8_t f : fsg) {
             CHECK_EQ(lsm6_ctrl2_g(o, f), (uint8_t)((o << 4) | (f << 1)));
-            CHECK_EQ(lsm6_ctrl2_g(o, f) & 0x01, 0);    // bit 0 must stay 0
+            CHECK_EQ(lsm6_ctrl2_g(o, f) & 0x01, 0);
         }
     }
-    // lsm6_odr_code: exactly 26/52/104/208 map, everything else is 0.
+    // Only 26/52/104/208 map to a nonzero code.
     long nonzero = 0;
     for (uint32_t hz = 0; hz <= 20000; hz++) {
         uint8_t c = lsm6_odr_code(hz);
@@ -256,7 +236,6 @@ static void test_regs()
     CHECK_EQ(lsm6_odr_code(12), (uint8_t)0);     // 12.5 Hz cannot be requested in whole Hz
     CHECK_EQ(lsm6_odr_code(416), (uint8_t)0);
     CHECK_EQ(LSM6_BURST_LEN, 12);
-    // Latched data-ready: DRDY_PULSE_CFG_G = 0x00 (drdy_pulsed bit 7 cleared).
     CHECK_EQ(LSM6_DRDY_LATCHED, 0x00);
     CHECK_EQ(LSM6_DRDY_LATCHED & 0x80, 0);
     CHECK_EQ(lsm6_odr_code(208), (uint8_t)5);   // still mapped, even though 208 Hz builds are refused
@@ -308,7 +287,6 @@ static void test_sample()
     chk::checks()++;
     if (bad) chk::fail_msg(__FILE__, __LINE__, "exhaustive decode mismatches: " + std::to_string(bad));
 
-    // Randomized decode.
     Rng r(42);
     bad = 0;
     for (int it = 0; it < 200000; it++) {
@@ -366,41 +344,41 @@ static void test_missed()
 {
     SECTION("imu_missed_between");
     const uint32_t P52 = 19231;
-    // Hand-worked at 52 Hz (period 19.231 ms; 1.5 periods = 28.85 ms, 2.5 = 48.08 ms).
-    CHECK_EQ(imu_missed_between(1000, 1000, P52), 0u);   // same timestamp
-    CHECK_EQ(imu_missed_between(1000, 1009, P52), 0u);   // 0.47 period -> rounds to 0
-    CHECK_EQ(imu_missed_between(1000, 1010, P52), 0u);   // 0.52 period -> 1 -> none missing
+    // Hand-worked at 52 Hz: 1.5 periods = 28.85 ms, 2.5 periods = 48.08 ms.
+    CHECK_EQ(imu_missed_between(1000, 1000, P52), 0u);
+    CHECK_EQ(imu_missed_between(1000, 1009, P52), 0u);
+    CHECK_EQ(imu_missed_between(1000, 1010, P52), 0u);
     CHECK_EQ(imu_missed_between(1000, 1019, P52), 0u);
     CHECK_EQ(imu_missed_between(1000, 1020, P52), 0u);
-    CHECK_EQ(imu_missed_between(1000, 1028, P52), 0u);   // 1.456 periods
-    CHECK_EQ(imu_missed_between(1000, 1029, P52), 1u);   // 1.508 periods -> 2 -> one missing
+    CHECK_EQ(imu_missed_between(1000, 1028, P52), 0u);
+    CHECK_EQ(imu_missed_between(1000, 1029, P52), 1u);
     CHECK_EQ(imu_missed_between(1000, 1038, P52), 1u);
-    CHECK_EQ(imu_missed_between(1000, 1048, P52), 1u);   // 2.496
-    CHECK_EQ(imu_missed_between(1000, 1049, P52), 2u);   // 2.548
-    CHECK_EQ(imu_missed_between(0, 10000, P52), 519u);   // 520.0 periods
-    // Wobble tolerance: any gap within +/- half a period of one period -> 0 missing.
+    CHECK_EQ(imu_missed_between(1000, 1048, P52), 1u);
+    CHECK_EQ(imu_missed_between(1000, 1049, P52), 2u);
+    CHECK_EQ(imu_missed_between(0, 10000, P52), 519u);
+    // Any gap within half a period of one period means nothing missed.
     for (uint32_t dt = 10; dt <= 28; dt++) CHECK_EQ_MSG(imu_missed_between(5, 5 + dt, P52), 0u, "dt=" + std::to_string(dt));
     // Wrap-around of the millisecond clock.
-    CHECK_EQ(imu_missed_between(0xFFFFFFF0u, 0x00000003u, P52), 0u);   // 19 ms across the wrap
-    CHECK_EQ(imu_missed_between(0xFFFFFFFFu, 38u, P52), 1u);           // 39 ms across the wrap
-    CHECK_EQ(imu_missed_between(0xFFFFFFFFu, 0u, P52), 0u);            // 1 ms
-    CHECK_EQ(imu_missed_between(0xFFFFFC18u, 0x00002328u, P52), 519u); // 10000 ms across the wrap
-    // Largest possible gap does not overflow: 4294967295 ms.
+    CHECK_EQ(imu_missed_between(0xFFFFFFF0u, 0x00000003u, P52), 0u);
+    CHECK_EQ(imu_missed_between(0xFFFFFFFFu, 38u, P52), 1u);
+    CHECK_EQ(imu_missed_between(0xFFFFFFFFu, 0u, P52), 0u);
+    CHECK_EQ(imu_missed_between(0xFFFFFC18u, 0x00002328u, P52), 519u);
+    // Largest gap (2^32 - 1 ms) must not overflow.
     {
         bool tie;
         uint64_t e = ref_missed(0, 0xFFFFFFFFu, P52, &tie);
         CHECK_EQ((uint64_t)imu_missed_between(0, 0xFFFFFFFFu, P52), e);
         CHECK_EQ(e, 223335618ull);   // round(223335619.31) - 1, by hand
     }
-    // Other periods.
-    CHECK_EQ(imu_missed_between(0, 77, 38462), 1u);   // 26 Hz: 2.002 periods
-    CHECK_EQ(imu_missed_between(0, 57, 38462), 0u);   // 1.482
-    CHECK_EQ(imu_missed_between(0, 58, 38462), 1u);   // 1.508
-    CHECK_EQ(imu_missed_between(0, 14, 9615), 0u);    // 104 Hz: 1.456
-    CHECK_EQ(imu_missed_between(0, 15, 9615), 1u);    // 1.56
-    CHECK_EQ(imu_missed_between(0, 1, 1), 999u);      // 1 us period: 1000 periods in 1 ms
+    // 26 Hz, 104 Hz and a 1 us period.
+    CHECK_EQ(imu_missed_between(0, 77, 38462), 1u);
+    CHECK_EQ(imu_missed_between(0, 57, 38462), 0u);
+    CHECK_EQ(imu_missed_between(0, 58, 38462), 1u);
+    CHECK_EQ(imu_missed_between(0, 14, 9615), 0u);
+    CHECK_EQ(imu_missed_between(0, 15, 9615), 1u);
+    CHECK_EQ(imu_missed_between(0, 1, 1), 999u);
 
-    // Randomized against the reference (ties excluded: the spec does not define them).
+    // Randomized against the reference; the header leaves ties undefined.
     Rng r(7);
     long bad = 0, n = 0;
     const uint32_t periods[] = {4808, 9615, 19231, 38462};
@@ -423,7 +401,7 @@ static void test_missed()
         uint32_t t = prev + dt;
         bool tie;
         uint64_t e = ref_missed(prev, t, per, &tie);
-        if (e > 0xFFFFFFFFull) continue;   // count not representable (periods < 1 ms only): out of scope
+        if (e > 0xFFFFFFFFull) continue;   // not representable in 32 bits: out of scope
         uint32_t got = imu_missed_between(prev, t, per);
         n++;
         if (tie) {
@@ -441,20 +419,19 @@ static void test_missed()
 static void test_rate()
 {
     SECTION("imu_rate_millihz");
-    CHECK_EQ(imu_rate_millihz(521, 0, 10000), 52000u);          // the header's own example
+    CHECK_EQ(imu_rate_millihz(521, 0, 10000), 52000u);
     CHECK_EQ(imu_rate_millihz(521, 123, 10123), 52000u);
     CHECK_EQ(imu_rate_millihz(0, 0, 10000), 0u);
     CHECK_EQ(imu_rate_millihz(1, 0, 10000), 0u);
-    CHECK_EQ(imu_rate_millihz(2, 500, 500), 0u);               // zero span
+    CHECK_EQ(imu_rate_millihz(2, 500, 500), 0u);
     CHECK_EQ(imu_rate_millihz(520, 77, 77), 0u);
-    CHECK_EQ(imu_rate_millihz(2, 0, 19), 52632u);               // 1e6/19 = 52631.58
+    CHECK_EQ(imu_rate_millihz(2, 0, 19), 52632u);
     CHECK_EQ(imu_rate_millihz(2, 0, 20), 50000u);
-    CHECK_EQ(imu_rate_millihz(3, 0, 3), 666667u);               // 2e6/3 = 666666.67
+    CHECK_EQ(imu_rate_millihz(3, 0, 3), 666667u);
     CHECK_EQ(imu_rate_millihz(1041, 0, 10000), 104000u);
-    // Wrap-around of the clock between first and last.
     CHECK_EQ(imu_rate_millihz(521, 0xFFFFF000u, 0xFFFFF000u + 10000u), 52000u);
     CHECK_EQ(imu_rate_millihz(521, 0xFFFFFFFFu, 9999u), 52000u);
-    // Largest n the firmware can pass (ring of 208 Hz * 10 s) at a 1 ms span.
+    // Largest n the firmware can pass (208 Hz x 10 s ring) at a 1 ms span.
     CHECK_EQ(imu_rate_millihz(2080, 0, 1), 2079000000u);
 
     Rng r(11);
@@ -467,7 +444,6 @@ static void test_rate()
         bool tie;
         unsigned __int128 e = ref_rate_exact(n, first, last, &tie);
         uint32_t got = imu_rate_millihz(n, first, last);
-        // Spec update: 0 when the result would exceed UINT32_MAX.
         bool ok = (e > 0xFFFFFFFFu) ? got == 0u : ((got == (uint32_t)e) || (tie && got == (uint32_t)e - 1));
         if (!ok) {
             if (bad < 5) std::printf("  rate(%u,%u,%u) = %u, expected %llu\n", n, first, last, got, (unsigned long long)e);
@@ -477,20 +453,20 @@ static void test_rate()
     chk::checks()++;
     if (bad) chk::fail_msg(__FILE__, __LINE__, "random rate mismatches: " + std::to_string(bad));
 
-    // Spec: 0 when the result would exceed UINT32_MAX; boundary on both sides.
-    CHECK_EQ(imu_rate_millihz(5000, 0, 1), 0u);               // 4,999,000,000 mHz
-    CHECK_EQ(imu_rate_millihz(4295, 0, 1), 4294000000u);      // fits
-    CHECK_EQ(imu_rate_millihz(4296, 0, 1), 0u);               // 4,295,000,000 > UINT32_MAX
+    // 0 when the result would exceed UINT32_MAX; boundary on both sides.
+    CHECK_EQ(imu_rate_millihz(5000, 0, 1), 0u);
+    CHECK_EQ(imu_rate_millihz(4295, 0, 1), 4294000000u);
+    CHECK_EQ(imu_rate_millihz(4296, 0, 1), 0u);
     CHECK_EQ(imu_rate_millihz(0xFFFFFFFFu, 0, 1), 0u);
-    CHECK_EQ(imu_rate_millihz(0xFFFFFFFFu, 0, 0xFFFFFFFFu), 1000000u);   // (2^32-2)e6/(2^32-1) = 999999.9998
+    CHECK_EQ(imu_rate_millihz(0xFFFFFFFFu, 0, 0xFFFFFFFFu), 1000000u);
 }
 
 static bool ref_frozen_step(int &run, bool &has, ImuSample &last, const ImuSample &s, uint32_t L)
 {
     bool fire = false;
-    if (has && imu_same_values(&last, &s)) {   // imu_same_values is tested above
+    if (has && imu_same_values(&last, &s)) {
         run++;
-        fire = ((uint32_t)run == L);           // the sample where L repeats are reached
+        fire = ((uint32_t)run == L);
     } else {
         run = 0;
     }
@@ -527,26 +503,26 @@ static void test_frozen()
     frozen_init(&f);
     ImuSample e = mk(0, 1, 1, 1, 1, 1, 1);
     bool any = false;
-    for (uint32_t i = 0; i < L; i++) any |= frozen_update(&f, &e, L);   // 1 + (L-1) repeats
+    for (uint32_t i = 0; i < L; i++) any |= frozen_update(&f, &e, L);
     CHECK(!any);
     e.acc[0] = 2;
     CHECK(!frozen_update(&f, &e, L));
     // frozen_init forgets the previous sample.
     frozen_init(&f);
     CHECK(!f.has_last);
-    CHECK(!frozen_update(&f, &e, 1));   // first sample can't be a repeat
-    CHECK(frozen_update(&f, &e, 1));    // first repeat with run_len 1
-    CHECK(!frozen_update(&f, &e, 1));   // only once
+    CHECK(!frozen_update(&f, &e, 1));
+    CHECK(frozen_update(&f, &e, 1));
+    CHECK(!frozen_update(&f, &e, 1));
     // Each single-axis change resets the run.
     for (int axis = 0; axis < 6; axis++) {
         frozen_init(&f);
         ImuSample g = mk(0, 5, 5, 5, 5, 5, 5);
-        for (int i = 0; i < 3; i++) frozen_update(&f, &g, 4);   // run = 2
+        for (int i = 0; i < 3; i++) frozen_update(&f, &g, 4);
         ImuSample h = g;
         if (axis < 3) h.acc[axis] = -5; else h.gyro[axis - 3] = -5;
-        frozen_update(&f, &h, 4);                                // reset
+        frozen_update(&f, &h, 4);
         CHECK_EQ_MSG(f.run, 0u, "axis " + std::to_string(axis));
-        frozen_update(&f, &g, 4);                                // reset again (back to g)
+        frozen_update(&f, &g, 4);
         bool fired = false;
         for (int i = 0; i < 3; i++) fired |= frozen_update(&f, &g, 4);
         CHECK_MSG(!fired, "axis " + std::to_string(axis) + ": fired before 4 repeats");
@@ -562,7 +538,7 @@ static void test_frozen()
         int run = 0; bool has = false; ImuSample last = mk(0, 0, 0, 0, 0, 0, 0);
         ImuSample cur = mk(0, 0, 0, 0, 0, 0, 0);
         for (int i = 0; i < 2000; i++) {
-            if (r.below(5) == 0) {   // change one axis
+            if (r.below(5) == 0) {
                 int ax = (int)r.below(6);
                 int v = (int)r.below(3) - 1;
                 if (ax < 3) cur.acc[ax] = (int16_t)v; else cur.gyro[ax - 3] = (int16_t)v;
@@ -589,7 +565,6 @@ struct RefRing {
 static void check_ring_against_ref(const SampleRing &r, const RefRing &ref, Rng &rng, long &bad, const std::string &ctx)
 {
     if (r.count != ref.count() || r.total != ref.total) { bad++; return; }
-    // copy_latest
     uint32_t n = rng.below(ref.cap + 6);
     std::vector<ImuSample> dst(n + 2);
     for (auto &x : dst) x = mk(0xCAFEu, 7, 7, 7, 7, 7, 7);
@@ -598,7 +573,6 @@ static void check_ring_against_ref(const SampleRing &r, const RefRing &ref, Rng 
     if (got != exp_n) { bad++; if (bad < 5) std::printf("  copy_latest n=%u got %u exp %u (%s)\n", n, got, exp_n, ctx.c_str()); return; }
     for (uint32_t i = 0; i < got; i++) if (!same_sample(dst[i], ref.stored[ref.count() - got + i])) bad++;
     for (uint32_t i = got; i < dst.size(); i++) if (dst[i].t_ms != 0xCAFEu) bad++;   // untouched
-    // copy_from
     uint32_t oldest = ref.total - ref.count();
     uint32_t first;
     switch (rng.below(4)) {
@@ -612,8 +586,7 @@ static void check_ring_against_ref(const SampleRing &r, const RefRing &ref, Rng 
     for (auto &x : d2) x = mk(0xBEEFu, 9, 9, 9, 9, 9, 9);
     uint32_t actual = 0x12345678u;
     uint32_t got2 = ring_copy_from(&r, first, d2.data(), mx, &actual);
-    // Reference semantics from the header (wrap-safe: "next sample or later" means
-    // first - total is in [0, 2^31) modulo 2^32).
+    // Wrap-safe "next sample or later": first - total is in [0, 2^31) modulo 2^32.
     uint32_t exp_actual, exp_got;
     bool not_yet = (uint32_t)(first - ref.total) < 0x80000000u;
     if (not_yet) {
@@ -635,7 +608,6 @@ static void check_ring_against_ref(const SampleRing &r, const RefRing &ref, Rng 
         if (!same_sample(d2[i], ref.stored[idx])) bad++;
     }
     for (uint32_t i = got2; i < d2.size(); i++) if (d2[i].t_ms != 0xBEEFu) bad++;
-    // oldest/newest
     ImuSample o, nw;
     bool ok = ring_oldest_newest(&r, &o, &nw);
     if (ok != (ref.count() > 0)) bad++;
@@ -686,14 +658,13 @@ static void test_ring()
     CHECK_EQ(af, 5u);
     CHECK_EQ(dst[0].t_ms, 5u);
     CHECK_EQ(dst[1].t_ms, 6u);
-    CHECK_EQ(ring_copy_from(&r, 8, dst, 10, &af), 1u);   // the newest only
+    CHECK_EQ(ring_copy_from(&r, 8, dst, 10, &af), 1u);
     CHECK_EQ(dst[0].t_ms, 8u);
     CHECK_EQ(ring_copy_from(&r, 9, dst, 10, &af), 0u);   // next sample: nothing yet
     CHECK_EQ(af, 9u);
-    CHECK_EQ(ring_copy_from(&r, 1000, dst, 10, &af), 0u);   // far future
-    CHECK_EQ(ring_copy_from(&r, 3, dst, 0, &af), 0u);       // max 0
+    CHECK_EQ(ring_copy_from(&r, 1000, dst, 10, &af), 0u);
+    CHECK_EQ(ring_copy_from(&r, 3, dst, 0, &af), 0u);
 
-    // Capacity 1.
     ImuSample one[1];
     SampleRing r1;
     ring_init(&r1, one, 1);
@@ -705,7 +676,6 @@ static void test_ring()
     CHECK_EQ(af, 4u);
     CHECK_EQ(dst[0].t_ms, 104u);
 
-    // Randomized against the reference model, several capacities.
     Rng rng(99);
     long bad = 0;
     for (int trial = 0; trial < 300; trial++) {
@@ -718,7 +688,7 @@ static void test_ring()
         for (uint32_t k = 0; k < ops; k++) {
             if (rng.below(3) != 0) {
                 ImuSample s = random_sample(rng);
-                s.t_ms = ref.total;   // unique
+                s.t_ms = ref.total;
                 ring_push(&rr, &s);
                 ref.push(s);
             }
@@ -728,8 +698,7 @@ static void test_ring()
     chk::checks()++;
     if (bad) chk::fail_msg(__FILE__, __LINE__, "random ring mismatches: " + std::to_string(bad));
 
-    // Wrap-around of the 32-bit global index. A full ring with total near 2^32 is a
-    // reachable state (after 2^32 - few pushes), built here by setting total once.
+    // Wrap of the 32-bit index: a full ring with total just below 2^32.
     bad = 0;
     for (uint32_t cap : {1u, 7u, 520u}) {
         std::vector<ImuSample> storage(cap);
@@ -750,9 +719,8 @@ static void test_ring()
     chk::checks()++;
     if (bad) chk::fail_msg(__FILE__, __LINE__, "ring wrap mismatches: " + std::to_string(bad));
 
-    // A recorder-style reader that polls with max 16 sees every sample exactly once,
-    // across the index wrap, as long as it keeps up; when it falls behind, the
-    // skipped count (actual_first - first) accounts for exactly the lost ones.
+    // A reader polling 16 at a time sees every sample once across the wrap, and
+    // actual_first - first counts exactly the samples lost when it falls behind.
     {
         const uint32_t cap = 52;
         std::vector<ImuSample> storage(cap);
@@ -762,7 +730,7 @@ static void test_ring()
         uint32_t base = rr.total;
         uint32_t cursor = rr.total;
         uint64_t printed = 0, skipped = 0, pushed = 0;
-        uint32_t expect_next = 0;   // sequence number (t_ms) the reader should see next
+        uint32_t expect_next = 0;
         long order_bad = 0;
         for (int step = 0; step < 3000; step++) {
             uint32_t burst = (step % 500 == 499) ? 200 : rng.below(5);   // occasional overrun
@@ -782,7 +750,6 @@ static void test_ring()
             printed += got;
             cursor = first + got;
         }
-        // drain
         for (;;) {
             ImuSample buf[16];
             uint32_t first = cursor;
@@ -804,31 +771,30 @@ static void test_ring()
 static void test_format()
 {
     SECTION("imu_format.conversions");
-    // Exhaustive conversions.
     long bad = 0;
     for (int c = -32768; c <= 32767; c++) {
         if (imu_acc_counts_to_mg((int16_t)c) != ref_mg(c)) bad++;
         if (imu_gyro_counts_to_mdps((int16_t)c) != (long)c * 70) bad++;
-        // Also agree with ST's float conversion (lsb * 0.488f) rounded to nearest.
+        // Must also agree with ST's float conversion (lsb * 0.488f).
         float st = (float)c * 0.488f;
         if (std::lround(st) != ref_mg(c)) bad++;
     }
     chk::checks()++;
     if (bad) chk::fail_msg(__FILE__, __LINE__, "conversion mismatches: " + std::to_string(bad));
     CHECK_EQ(imu_acc_counts_to_mg(0), 0);
-    CHECK_EQ(imu_acc_counts_to_mg(1), 0);         // 0.488
+    CHECK_EQ(imu_acc_counts_to_mg(1), 0);
     CHECK_EQ(imu_acc_counts_to_mg(-1), 0);
-    CHECK_EQ(imu_acc_counts_to_mg(2), 1);         // 0.976
+    CHECK_EQ(imu_acc_counts_to_mg(2), 1);
     CHECK_EQ(imu_acc_counts_to_mg(-2), -1);
-    CHECK_EQ(imu_acc_counts_to_mg(2049), 1000);   // 999.912
-    CHECK_EQ(imu_acc_counts_to_mg(32767), 15990); // 15990.296
-    CHECK_EQ(imu_acc_counts_to_mg(-32768), -15991);  // -15990.784
+    CHECK_EQ(imu_acc_counts_to_mg(2049), 1000);
+    CHECK_EQ(imu_acc_counts_to_mg(32767), 15990);
+    CHECK_EQ(imu_acc_counts_to_mg(-32768), -15991);
     CHECK_EQ(imu_gyro_counts_to_mdps(32767), 2293690);
     CHECK_EQ(imu_gyro_counts_to_mdps(-32768), -2293760);
 
     SECTION("imu_format_csv");
     {
-        ImuSample s = mk(123456, 12, -40, 2049, -3, 0, 7);   // the header's example
+        ImuSample s = mk(123456, 12, -40, 2049, -3, 0, 7);
         char b[128];
         int n = imu_format_csv(b, sizeof b, &s);
         CHECK_EQ(std::string(b), std::string("123456,12,-40,2049,-3,0,7\n"));
@@ -866,7 +832,7 @@ static void test_format()
         check_buffer_edges("teleplot example", e, [&](char *b, size_t cap) { return imu_format_teleplot(b, cap, &s); });
         ImuSample mx = mk(0, -32768, -32768, -32768, -32768, -32768, -32768);
         std::string em = ">ax_mg:-15991\n>ay_mg:-15991\n>az_mg:-15991\n>gx_mdps:-2293760\n>gy_mdps:-2293760\n>gz_mdps:-2293760\n";
-        CHECK_EQ(em.size(), (size_t)96);   // recorder.cpp claims the longest line is 96 chars
+        CHECK_EQ(em.size(), (size_t)96);   // recorder.cpp assumes at most 96 chars
         check_buffer_edges("teleplot max", em, [&](char *b, size_t cap) { return imu_format_teleplot(b, cap, &mx); });
         Rng r(6);
         long bad2 = 0;
@@ -894,7 +860,7 @@ static void test_format()
                          "# columns=t_ms,ax,ay,az,gx,gy,gz\n";
         check_buffer_edges("header not ok", e0, [&](char *b, size_t cap) {
             return imu_format_header(b, cap, "disco-l475vg-iot01a", 104, "watchdog", false); });
-        // recorder.cpp sizes its text buffer at 384 and says the header is < 256.
+        // recorder.cpp's text buffer is 512 bytes and the header must stay under 256.
         char b[512];
         int n = imu_format_header(b, sizeof b, "disco-l475vg-iot01a", 4294967295u, "reset-pin", true);
         CHECK(n > 0 && n < 256);
@@ -916,9 +882,8 @@ static void test_format()
         std::string line(b);
         CHECK(line.compare(0, 9, "# status ") == 0);
         CHECK(!line.empty() && line.back() == '\n');
-        CHECK_EQ(line.find('\n'), line.size() - 1);   // exactly one line
-        // Parse key=value pairs and compare with the struct (key names as read by
-        // tools/check_recording.py and docs).
+        CHECK_EQ(line.find('\n'), line.size() - 1);
+        // Key names as tools/check_recording.py reads them.
         std::vector<std::pair<std::string, std::string>> kv;
         size_t p = 9;
         while (p < line.size() - 1) {
@@ -938,7 +903,6 @@ static void test_format()
         CHECK_EQ(get("missed"), std::string("2"));
         CHECK_EQ(get("saturated"), std::string("3"));
         CHECK_EQ(get("polled"), std::string("12"));
-        // Order: "... missed=M saturated=S polled=P i2c_errors=..."
         size_t pm = line.find(" missed="), ps = line.find(" saturated="), pp = line.find(" polled="), pi = line.find(" i2c_errors=");
         CHECK(pm != std::string::npos && pm < ps && ps < pp && pp < pi);
         CHECK(line.find(" saturated=3 polled=12 i2c_errors=4 ") != std::string::npos);
@@ -952,14 +916,12 @@ static void test_format()
         CHECK_EQ(get("rate_mhz"), std::string("52000"));
         CHECK_EQ(get("recorder_skipped"), std::string("11"));
         check_buffer_edges("status", line, [&](char *bb, size_t cap) { return imu_format_status(bb, cap, 123456, &st, 11); });
-        // sensor not ok, who = 0 (no answer)
         st.sensor_ok = false; st.who_am_i = 0;
         n = imu_format_status(b, sizeof b, 0, &st, 0);
         std::string l2(b);
         CHECK(l2.find(" ok=0 ") != std::string::npos);
         CHECK(l2.find(" who=0x0 ") != std::string::npos || l2.find(" who=0x00 ") != std::string::npos);
-        // Worst case length must fit the recorder's buffer: 512 bytes since the built-in
-        // function counters were added (worst case 428).
+        // The worst case must fit the recorder's 512-byte buffer.
         std::memset(&st, 0xFF, sizeof st);
         st.sensor_ok = true;
         n = imu_format_status(b, sizeof b, 0xFFFFFFFFu, &st, 0xFFFFFFFFu);

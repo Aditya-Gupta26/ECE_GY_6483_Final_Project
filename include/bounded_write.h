@@ -1,16 +1,10 @@
-// bounded_write.h - write a buffer through a non-blocking "send what fits" function,
-// giving up when the receiver stops taking data. Used by the XIAO's USB console
-// (board_xiao.cpp); header-only so the host tests can drive it with fakes.
-//
-// Why: the core's Serial.write() waits until the computer has taken every byte, with
-// no timeout (USBCDC::send). If the USB link stops mid-transfer, every thread that
-// prints stops with it - including loop(), so the watchdog resets the board.
+// bounded_write.h - write through a non-blocking send, giving up after stall_ms without
+// progress: Serial.write() has no timeout (USBCDC::send) and would hang on a stalled USB link.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
 
-// try_send(buf, len) -> bytes accepted now (0 if busy); wait() sleeps ~1 ms;
-// now_ms() -> a millisecond clock. Stops after stall_ms without any progress.
+// try_send(buf, len) -> bytes taken now (0 if busy); wait() sleeps ~1 ms; now_ms() -> ms clock.
 // Returns the bytes accepted (< len if it gave up).
 template <typename TrySend, typename Wait, typename NowMs>
 size_t bounded_write(const uint8_t *buf, size_t len, uint32_t stall_ms,

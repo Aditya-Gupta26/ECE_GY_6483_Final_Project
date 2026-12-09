@@ -1,13 +1,6 @@
-// test_glue_e2e.cpp - end to end on the host: src/main_xiao.cpp (xiao_integrated flags)
-// + the real src/motion_detector.cpp + the real src/Alerts.cpp, with fakes only at the
-// edges: imu_acquisition.h serves a generated 52.64 Hz sample stream, ArduinoBLE has a
-// connected and subscribed phone, rtos sleep advances the clocks.
-//
-//   test_glue_e2e <scenario> [json-out-file]
-//
-// Expectations: what the phone should see (PART_B.md, Alerts.h, the brief): one E event per
-// sustained shaking episode, status changes Monitoring -> Candidate -> Alert -> Cooldown ->
-// Monitoring, device faults reported as status 4 and not during warm-up, LED blinking.
+// End to end on the host: src/main_xiao.cpp with the real detector and Alerts, faked only at
+// the edges (a generated 52.64 Hz IMU stream, a subscribed phone, sleep advancing the clocks).
+// Usage: test_glue_e2e <scenario> [json-out-file]
 #include "Alerts.h"
 #include "arduino_fake.h"
 #include "board.h"
@@ -26,7 +19,7 @@ void loop();
 namespace e {
 uint32_t imu_ms = 0;
 const uint32_t kBootMs = 700;               // millis() at imu_start()
-std::vector<ImuSample> stream;              // everything the sensor will deliver
+std::vector<ImuSample> stream;
 uint32_t fault_from = 0, fault_to = 0;      // imu ms: sensor_ok false, no samples stored
 bool race_armed = false;                    // inject a sample stamped after imu_now_ms()
 uint32_t race_at = 0;
@@ -53,10 +46,7 @@ uint32_t imu_get_latest(ImuSample *dst, uint32_t n)
     }
     static ImuSample late;
     if (e::race_armed && !e::race_done && e::imu_ms >= e::race_at) {
-        // The acquisition thread (higher priority) stored one more sample after loop()
-        // read imu_now_ms() and before it took the copy: stamped 1 ms later.
-        // The clock that stamped it has moved on too: anything that reads the clock
-        // after this copy sees at least the sample's time.
+        // Stored between imu_now_ms() and the copy: stamped 1 ms later, and the clock has moved on.
         late = *have.back();
         late.t_ms = e::imu_ms + 1;
         have.push_back(&late);
@@ -88,15 +78,14 @@ namespace rtos { namespace ThisThread {
 void sleep_for(Kernel::Clock::duration_u32 d)
 {
     e::extra_lcg = e::extra_lcg * 1103515245u + 12345u;
-    const uint32_t extra = (e::extra_lcg >> 16) % 3;   // 0-2 ms of other work per pass
+    const uint32_t extra = (e::extra_lcg >> 16) % 3;
     e::imu_ms += d.count() + extra;
     fake::millis_now = e::imu_ms + e::kBootMs;
 }
 }}  // namespace rtos::ThisThread
 
-// ---- helpers
 struct Note { std::string v; uint32_t imu_ms; };
-static std::vector<Note> notes()   // delivered notifications, imu time
+static std::vector<Note> notes()
 {
     std::vector<Note> out;
     for (auto &w : fake::ble().writes)
@@ -167,7 +156,7 @@ static void sc_episode(const char *json_out)
             unsigned long up = 0;
             CHECK(std::sscanf(x.v.c_str(), "E,%u,%lu,%u", &seq, &up, &score) == 3);
             CHECK_EQ(seq, 1u);
-            CHECK_EQ(up, (unsigned long)(x.imu_ms + e::kBootMs));   // uptime is millis()
+            CHECK_EQ(up, (unsigned long)(x.imu_ms + e::kBootMs));
             ev_score = score;
         }
         CHECK(x.v != "S,4");
@@ -177,8 +166,7 @@ static void sc_episode(const char *json_out)
     const double latency = (ev_t - on * 1000.0) / 1000.0;
     CHECK_MSG(latency > 0 && latency < 8.0, "event " + std::to_string(latency) + " s after onset");
     chk::note("event " + std::to_string(latency).substr(0, 4) + " s after shaking onset; story " + st);
-    // back to Monitoring after 10 s of quiet (revised detector, 2026-12-05): the score
-    // drops within ~1 s of the end (newest-second intensity), then 10 s (+ update grid)
+    // Back to Monitoring about 1 s after the shaking plus 10 s of quiet.
     uint32_t back = 0;
     for (auto &x : n) if (x.imu_ms > off * 1000 && x.v == "S,0" && !back) back = x.imu_ms;
     CHECK_MSG(back >= off * 1000 + 10000 && back < off * 1000 + 13000, "rearmed at " + std::to_string(back));
@@ -206,13 +194,9 @@ static void sc_episode(const char *json_out)
         }
         CHECK_EQ(headers, 1);
         CHECK_EQ(rows, (int)imu::kWindowLen);
-        // the window ends at the event and spans ~4 s
         CHECK_MSG(last_t <= (long)ev_t && last_t > (long)ev_t - 250, "last " + std::to_string(last_t));
         CHECK_MSG(last_t - first_t > 3800 && last_t - first_t < 4100, "span " + std::to_string(last_t - first_t));
-        // The header gives the detection time (IMU clock, like the rows), and the alert
-        // goes out BEFORE the window is written: on the board the 208 lines take ~90 ms
-        // while a computer is listening, and the phone's E must not wait for them
-        // (measured 2026-12-06: E was 91 ms after the detection when it came second).
+        // The header carries the detection time, and the alert goes out before the window rows.
         CHECK_MSG(header_t == ev_t, "header t_ms " + std::to_string(header_t) + " vs event " + std::to_string(ev_t));
         size_t e_written_at = lines.size() + 1;
         for (auto &w : fake::ble().writes)
@@ -278,9 +262,7 @@ static void sc_race(const char *json_out)
     auto n = notes();
     SECTION("race: a sample stored between imu_now_ms() and imu_get_latest()");
     CHECK(e::race_done);
-    // Regression check: main_xiao.cpp used to read imu_now_ms() BEFORE the copy, so this
-    // sample looked newer than "now", the window was judged stale and the phone got S,4
-    // (Fault) with a healthy sensor. It now reads the clock after the copy.
+    // Reading imu_now_ms() before the copy would make this sample look stale and report S,4.
     bool fault = false;
     for (auto &x : n) fault = fault || x.v == "S,4";
     CHECK_MSG(!fault, "healthy sensor, one sample stored between the clock read and the copy -> phone got "

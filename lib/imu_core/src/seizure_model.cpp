@@ -14,7 +14,7 @@ static_assert(model::kFeatures == 21, "seizure_model_inputs() fills 21 inputs");
 
 void seizure_model_inputs(const WindowFeatures &f, float x[21])
 {
-    // order: ablations/train.py ALL (and model::kSeizureModelFeatures)
+    // order: training/train.py ALL (and model::kSeizureModelFeatures)
     x[0] = lg(f.acc_rms);
     x[1] = lg(f.gyro_rms);
     x[2] = lg(f.acc_rms_1s);

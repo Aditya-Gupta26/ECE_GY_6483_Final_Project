@@ -1,6 +1,4 @@
-// mbed.h (host fake) - the subset of the Mbed OS 6 API used by src/lsm6.cpp,
-// src/imu_acquisition.cpp and src/recorder.cpp, backed by a single-threaded
-// discrete-event simulator (sim.h). Signatures follow Mbed OS 6.
+// Host fake of the Mbed OS 6 API used by lsm6.cpp, imu_acquisition.cpp and recorder.cpp (on sim.h).
 #pragma once
 #include <chrono>
 #include <cstddef>

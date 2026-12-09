@@ -1,10 +1,6 @@
-// recorder.h - streams every IMU sample over the serial console, for B's recordings
-// (CSV) or for live plots (Teleplot), chosen by SYNAPSENSE_RECORDER_FORMAT.
-//
-// Runs as a low-priority thread: if the computer reads slowly, only the recorder
-// waits; acquisition (high priority) never does (Recitation 7).
+// recorder.h - low-priority thread that streams every IMU sample as CSV or Teleplot, so a slow
+// reader stalls only the recorder, never acquisition (Recitation 7).
 #pragma once
 
-// reset_cause and imu_ok go into the header line of each recording.
-// Returns false if the thread could not be started.
+// reset_cause and imu_ok go into each recording's header. False if the thread did not start.
 bool recorder_start(const char *reset_cause, bool imu_ok);

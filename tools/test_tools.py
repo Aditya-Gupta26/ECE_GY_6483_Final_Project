@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the recording tools and the upload wrapper.   Run:  python3 tools/test_tools.py
-
-Pure Python 3 standard library (unittest).
-"""
+"""Tests for the recording tools and the upload wrapper: python3 tools/test_tools.py"""
 
 import contextlib
 import io
@@ -49,7 +46,6 @@ class FormulaParity(unittest.TestCase):
         self.assertEqual(imu_csv.missed_between(0, 19, 9615), 1)
 
     def test_header_matches_firmware(self):
-        # Identical to the string the C formatter is tested against.
         expected = ("# synapsense-imu-csv v1\n"
                     "# board=xiao-nrf52840-sense odr_hz=52 acc_ug_per_lsb=488 gyro_mdps_per_lsb=70"
                     " reset_cause=power-on imu_ok=1\n"
@@ -95,11 +91,10 @@ class Synthetic(unittest.TestCase):
         self.assertIn("gyro not quiet at rest", report)
 
     def test_ranges_stay_inside_sensor_limits(self):
-        # The illustrative seizure must not clip at +/-16 g / +/-2000 dps.
         _, rows = self.make("seizure")
         self.assertFalse(any(v in (imu_csv.INT16_MIN, imu_csv.INT16_MAX) for r in rows for v in r[1:]))
         peak_gyro = max(abs(r[4]) for r in rows) * synth_imu.GYRO_DPS_PER_LSB
-        self.assertGreater(peak_gyro, 500)          # vigorous, as intended
+        self.assertGreater(peak_gyro, 500)
         self.assertLess(peak_gyro, 2000)
 
     def test_seizure_has_labels(self):
@@ -165,8 +160,7 @@ class Parsing(unittest.TestCase):
         self.assertEqual(rec.bad_lines, 1)
 
     def test_reconnect_starts_new_segment(self):
-        # After a reconnect the firmware writes a new header and jumps to the newest
-        # sample; that time jump must not count as missed samples.
+        # the time jump at a reconnect is not missed samples
         text = "\n".join([*self.HEADER, "1000,0,0,2049,0,0,0", "1019,0,1,2049,0,0,0",
                           *self.HEADER, "90000,0,2,2049,0,0,0", "90019,0,3,2049,0,0,0"])
         rec = self.parse_text(text)
@@ -180,7 +174,6 @@ class Parsing(unittest.TestCase):
         self.assertEqual(rec.skipped, 12)
 
     def test_bad_header_values_are_reported_not_crashing(self):
-        # Found by the independent tests: these used to raise a traceback.
         good = imu_csv.header_lines("xiao-nrf52840-sense", 52, "power-on", 1)
         cases = [("odr_hz=52", "odr_hz=abc"), ("odr_hz=52", "odr_hz=0"),
                  ("odr_hz=52", "odr_hz=3000000"),   # period would round to 0
@@ -309,7 +302,7 @@ class SyntheticEval(unittest.TestCase):
         for seed in range(1, 40):
             segs, info, clonic = synth_eval.seizure_timeline(random.Random(seed))
             iv = [b - a for a, b in zip(clonic.onsets, clonic.onsets[1:])]
-            self.assertTrue(all(y >= x for x, y in zip(iv, iv[1:])), seed)       # never speeds up
+            self.assertTrue(all(y >= x for x, y in zip(iv, iv[1:])), seed)
             self.assertAlmostEqual(1.0 / iv[0], info["f_start"], delta=0.15 * info["f_start"])
             self.assertLess(1.0 / iv[-1], 1.15 * info["f_end"] + 0.05)
 
@@ -318,9 +311,9 @@ class SyntheticEval(unittest.TestCase):
         no_tonic = sum(not i["tonic"] for i in infos) / len(infos)
         truncated = sum(i["truncated"] for i in infos) / len(infos)
         still = sum(i["still_after"] for i in infos) / len(infos)
-        self.assertTrue(0.15 <= no_tonic <= 0.35, no_tonic)       # about a quarter
-        self.assertTrue(0.23 <= truncated <= 0.43, truncated)      # about a third
-        self.assertTrue(0.82 <= still <= 0.97, still)              # about nine in ten
+        self.assertTrue(0.15 <= no_tonic <= 0.35, no_tonic)
+        self.assertTrue(0.23 <= truncated <= 0.43, truncated)
+        self.assertTrue(0.82 <= still <= 0.97, still)
         for i in infos:
             self.assertTrue(15 <= i["clonic_s"] <= 90)
             self.assertTrue(0.3 <= i["rms_g"] <= 3.0)
@@ -329,7 +322,7 @@ class SyntheticEval(unittest.TestCase):
                 self.assertTrue(4 <= i["tonic_s"] <= 60)
 
     def test_clonic_amplitude_matches_its_label(self):
-        # the generator scales the jerks so the first 4 s of jerking have the stated RMS
+        # the first 4 s of jerking have the stated RMS
         for k in range(1, 5):
             rows = self.rows(f"seizure_{k:03d}.csv")
             onset = [l for l in self.labels(f"seizure_{k:03d}.labels.csv") if l[2] == "clonic_start"][0][0]
@@ -348,7 +341,6 @@ class SyntheticEval(unittest.TestCase):
         win = [r for r in rows if lab[0] <= r[0] < lab[1]]
         ax = sum(r[1] for r in win) / len(win) * 0.000488
         self.assertLess(ax, -0.5)          # forearm raised: gravity mostly along -x
-        # stroke rate from zero crossings of the dominant linear motion
         with open(os.path.join(self.dir, "manifest.csv"), encoding="utf-8") as f:
             line = [l for l in f if l.startswith("brushing_vigorous_01.csv")][0]
         f_stated = float(line.split("'f': ")[1].split(",")[0])

@@ -1,12 +1,7 @@
 #!/usr/bin/env python3
-"""Validate the JSON status lines main_xiao.cpp printed in the end-to-end glue runs.
-
-    python3 -I check_json.py <file>...
-
-Format from docs/PART_B.md: {"newEvent":true,"state":"Alert","score":92,"valid":true,"t":24082},
-one object per line; state is one of the four detector states; score an integer 0-100;
-newEvent only together with state Alert; "t" (added 2026-12-07) is the IMU time in ms the
-detector ran at, a non-negative integer, last. Lines without "t" (older firmware) are valid.
+"""Validate main_xiao.cpp's JSON lines from the end-to-end glue runs, one compact object per line,
+e.g. {"newEvent":true,"state":"Alert","score":92,"valid":true,"t":24082}; "t" (IMU ms) is optional.
+Usage: python3 -I check_json.py <file>...
 """
 import json
 import sys
@@ -49,7 +44,7 @@ def main(paths):
             check(type(obj.get("score")) is int and 0 <= obj["score"] <= 100, where + " score 0..100")
             if obj.get("newEvent"):
                 check(obj.get("state") == "Alert", where + " newEvent only with Alert")
-            check(line == json.dumps(obj, separators=(",", ":")), where + " compact form as in PART_B.md")
+            check(line == json.dumps(obj, separators=(",", ":")), where + " compact form")
     print("json lines: %d checks, %d failures" % (checks, fails))
     return 0 if fails == 0 else 1
 

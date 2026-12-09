@@ -1,23 +1,7 @@
-"""Read and write SynapSense IMU recordings (the recorder's CSV format).
+"""Read and write SynapSense IMU recordings (the CSV format written by src/recorder.cpp).
 
-File format, as written by src/recorder.cpp (all non-data lines start with '#'):
-
-    # synapsense-imu-csv v1
-    # board=xiao-nrf52840-sense odr_hz=52 acc_ug_per_lsb=488 gyro_mdps_per_lsb=70 reset_cause=power-on imu_ok=1
-    # columns=t_ms,ax,ay,az,gx,gy,gz
-    123456,12,-40,2049,-3,0,7
-    # status t_ms=... ok=1 ... missed=0 ...
-    # skipped=N
-
-Values are raw sensor counts. Convert with the factors in the header:
-    acceleration [g]   = counts * acc_ug_per_lsb / 1e6     (0.000488 g per count)
-    angular rate [dps] = counts * gyro_mdps_per_lsb / 1e3  (0.070 dps per count)
-
-The header is repeated each time a computer (re)connects; each header starts a new
-segment (recording restarts from the newest sample, so the time jump between
-segments is not data loss).
-
-Pure Python 3 standard library.
+Data rows are raw counts t_ms,ax,ay,az,gx,gy,gz; '#' lines carry the header (with the scale
+factors), status and skip counts. Each header starts a new segment.
 """
 
 import re
@@ -29,24 +13,24 @@ _KV = re.compile(r"([A-Za-z0-9_]+)=(\S+)")
 
 
 def period_us(odr_hz):
-    """Sample period in whole microseconds, rounded like the firmware (52 Hz -> 19231)."""
+    """Sample period in whole microseconds, rounded like the firmware."""
     return (1000000 + odr_hz // 2) // odr_hz
 
 
-MAX_ODR_HZ = 10000   # far above anything the IMU can do (6.66 kHz); keeps the period >= 100 us
+MAX_ODR_HZ = 10000   # above the IMU's 6.66 kHz; keeps the period >= 100 us
 
 
 def missed_between(prev_t_ms, t_ms, per_us):
-    """Samples missing between two timestamps: same formula as imu_missed_between()."""
+    """Same formula as the firmware's imu_missed_between()."""
     if per_us <= 0:
-        return 0       # same guard as the C version
+        return 0
     dt_ms = (t_ms - prev_t_ms) & 0xFFFFFFFF
     periods = (dt_ms * 1000 + per_us // 2) // per_us
     return periods - 1 if periods > 1 else 0
 
 
 class HeaderError(ValueError):
-    """A header value is missing a sensible form (e.g. odr_hz=abc or odr_hz=0)."""
+    """An unusable header value (e.g. odr_hz=abc or odr_hz=0)."""
 
 
 def _positive_int(header, key, default, maximum=None):
@@ -69,7 +53,7 @@ class Segment:
         self.header = header          # dict of key -> str
         self.samples = []             # list of 7-tuples of ints
 
-    # These raise HeaderError if the header holds an unusable value.
+    # These raise HeaderError on an unusable header value.
     @property
     def odr_hz(self):
         return _positive_int(self.header, "odr_hz", "52", MAX_ODR_HZ)
@@ -96,7 +80,7 @@ class Recording:
         self.segments = []
         self.status_lines = []        # dicts from "# status ..." lines
         self.skipped = 0              # sum of "# skipped=N"
-        self.other_lines = 0          # lines that are neither data nor '#' (e.g. monitor banners)
+        self.other_lines = 0          # neither data nor '#', e.g. monitor banners
         self.bad_lines = 0            # lines that look like data but don't parse
 
 
@@ -126,8 +110,7 @@ def parse(lines):
             continue
         parts = line.split(",")
         if len(parts) != 7 or not all(re.fullmatch(r"-?\d+", p.strip()) for p in parts):
-            # Looks like a damaged data line (number then comma) or something else,
-            # e.g. the "--- Terminal on ..." banner printed by `pio device monitor`.
+            # A damaged data line, or other text such as the `pio device monitor` banner.
             if re.match(r"-?\d+,", line):
                 rec.bad_lines += 1
             else:
@@ -147,7 +130,7 @@ def read(path):
 
 
 def header_lines(board, odr_hz, reset_cause="none", imu_ok=1, extra=None):
-    """The three header lines, exactly as the firmware writes them (+ optional extras)."""
+    """The header lines exactly as the firmware writes them, plus optional extras."""
     out = [
         "# synapsense-imu-csv v1",
         f"# board={board} odr_hz={odr_hz} acc_ug_per_lsb=488 gyro_mdps_per_lsb=70"

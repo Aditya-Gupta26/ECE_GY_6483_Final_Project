@@ -12,7 +12,7 @@ void hil_motion_inject(ImuSample *w, uint32_t n)
     static uint32_t onset_ms[kMaxJerks];
     static float dir[kMaxJerks][3];
     static unsigned jerks = 0;
-    if (jerks == 0) {   // the jerk times and directions, once
+    if (jerks == 0) {
         float t = static_cast<float>(kStart), gap = 200.0f;
         uint32_t lcg = 12345u;
         while (t < static_cast<float>(kEnd) && jerks < kMaxJerks) {

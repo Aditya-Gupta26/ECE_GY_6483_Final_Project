@@ -1,17 +1,8 @@
 #!/usr/bin/env python3
-"""Cross-check every constant in lib/imu_core/src/lsm6_regs.h (and the range /
-sensitivity settings in imu_config.h) against ST's official drivers.
-
-    python3 -I check_regs.py --project <root> --refs <dir with ST files> --cxx c++ --work <tmpdir>
-
-The ST files (downloaded beforehand, never executed) are parsed as text:
-  lsm6ds3tr-c_reg.h / lsm6ds3tr-c_reg.c  (XIAO Sense: LSM6DS3TR-C)
-  lsm6dsl_reg.h     / lsm6dsl_reg.c      (course board: LSM6DSL)
-
-The project's values are obtained by compiling a generated program against
-lsm6_regs.h / imu_config.h and printing every macro and the constexpr helpers,
-so the compiler (not a regex) evaluates them. Every object-like LSM6_* macro in
-the header must be mapped to an ST-derived expectation, or the check fails.
+"""Cross-check lsm6_regs.h and imu_config.h's range and sensitivity settings against ST's drivers
+(lsm6ds3tr-c_reg.[ch], lsm6dsl_reg.[ch], parsed as text, never run). Project values come from a
+compiled program, and every LSM6_* macro must map to an ST-derived expectation.
+Usage: python3 -I check_regs.py --project <root> --refs <dir with ST files> --cxx c++ --work <tmpdir>
 """
 
 import argparse
@@ -138,7 +129,6 @@ def main():
     for up, low, stem in CHIPS:
         st = parse_st(a.refs, up, low, stem)
         sts[up] = st
-        # parser sanity: the things we need were found
         for reg in ("CTRL1_XL", "CTRL2_G", "CTRL3_C", "INT1_CTRL", "DRDY_PULSE_CFG_G", "STATUS_REG",
                     "WHO_AM_I", "OUTX_L_G", "OUTX_L_XL", "OUTZ_H_XL", "I2C_ADD_L", "I2C_ADD_H", "ID"):
             check(reg in st["defines"], "%s: #define %s_%s not found in ST header" % (up, up, reg))
@@ -178,7 +168,6 @@ def main():
             "LSM6_DRDY_LATCHED": 0,
             "LSM6_STATUS_XLDA": bit(st, "status_reg", "xlda"),
             "LSM6_STATUS_GDA": bit(st, "status_reg", "gda"),
-            # built-in functions and filters (docs/SENSOR_NATIVE.md)
             "LSM6_CTRL7_G": d["CTRL7_G"],
             "LSM6_CTRL10_C": d["CTRL10_C"],
             "LSM6_WAKE_UP_SRC": d["WAKE_UP_SRC"],
@@ -235,7 +224,6 @@ def main():
             check(n in exp, "%s: no ST reference mapping for project constant %s (unchecked)" % (up, n))
             if n in exp:
                 check(pv[n] == exp[n], "%s: %s = 0x%X, ST says 0x%X" % (up, n, pv[n], exp[n]))
-        # Register field layout used by the packing helpers.
         c1, c2 = st["structs"]["ctrl1_xl"], st["structs"]["ctrl2_g"]
         check(c1["odr_xl"] == (4, 4), "%s: CTRL1_XL.odr_xl at %s, project assumes bits [7:4]" % (up, c1["odr_xl"]))
         check(c1["fs_xl"] == (2, 2), "%s: CTRL1_XL.fs_xl at %s, project assumes bits [3:2]" % (up, c1["fs_xl"]))
@@ -251,13 +239,11 @@ def main():
                 got = pv["ctrl2_g(%d,%d)" % (o, f)]
                 check(got == want, "%s: lsm6_ctrl2_g(%d,%d) = 0x%02X, ST layout gives 0x%02X" % (up, o, f, got, want))
         en = st["enums"]
-        # lsm6_odr_code: Hz -> ST code for the four supported rates, 0 otherwise.
         hz_map = {26: en["odr_xl"]["XL_ODR_26Hz"], 52: en["odr_xl"]["XL_ODR_52Hz"],
                   104: en["odr_xl"]["XL_ODR_104Hz"], 208: en["odr_xl"]["XL_ODR_208Hz"]}
         for hz in (0, 1, 12, 13, 26, 52, 104, 208, 416, 833, 1660, 6660):
             check(pv["odr_code(%d)" % hz] == hz_map.get(hz, 0),
                   "%s: lsm6_odr_code(%d) = %d, expected %d" % (up, hz, pv["odr_code(%d)" % hz], hz_map.get(hz, 0)))
-        # The intended configuration: 52 Hz, +/-16 g, +/-2000 dps, BDU + IF_INC, pulsed DRDY on INT1.
         check(pv["kFsXl"] == en["fs_xl"]["16g"], "%s: imu::kFsXl is not ST's 16g code" % up)
         check(pv["kFsG"] == en["fs_g"]["2000dps"], "%s: imu::kFsG is not ST's 2000dps code" % up)
         want_c1 = (en["odr_xl"]["XL_ODR_52Hz"] << 4) | (en["fs_xl"]["16g"] << 2)
@@ -271,7 +257,6 @@ def main():
         check(pv.get("LSM6_DRDY_LATCHED", -1) & bit(st, "drdy_pulse_cfg_g", "drdy_pulsed") == 0,
               "%s: LSM6_DRDY_LATCHED must clear drdy_pulsed" % up)
         check(bit(st, "int1_ctrl", "int1_drdy_xl") == 0x01, "%s: INT1_DRDY_XL should be 0x01" % up)
-        # Sensitivities from ST's conversion functions.
         mg = st["sens"]["from_fs16g_to_mg"]
         mdps = st["sens"]["from_fs2000dps_to_mdps"]
         check(abs(mg - 0.488) < 1e-12, "%s: ST 16 g sensitivity is %g mg/LSB" % (up, mg))
@@ -281,7 +266,7 @@ def main():
         check(abs(pv["kAccGPerLsb"] - mg / 1000) < 1e-9, "%s: kAccGPerLsb %g vs ST %g g" % (up, pv["kAccGPerLsb"], mg / 1000))
         check(abs(pv["kGyroDpsPerLsb"] - mdps / 1000) < 1e-7, "%s: kGyroDpsPerLsb %g vs ST %g dps" % (up, pv["kGyroDpsPerLsb"], mdps / 1000))
 
-    # "The two chips are identical for everything used here."
+    # lsm6_regs.h says the two chips are identical for everything used here.
     e1, e2 = expectations(sts["LSM6DS3TR_C"]), expectations(sts["LSM6DSL"])
     for n in names:
         if n in e1 and n in e2:

@@ -2,16 +2,9 @@
 
     python dfu_upload_retry.py PORT -- <adafruit-nrfutil command ...>
 
-Why (measured on the XIAO, 2026-12-05; docs/INTEGRATION.md): with the hardware watchdog
-on, the firmware's watchdog keeps running into the bootloader, because the upload
-trigger is a soft reset and a soft reset does not stop the nRF52840 watchdog (Product
-Specification v1.1, 5.3.6.8). The bootloader feeds it while it handles USB, but not while
-it erases the flash for the new firmware (~7 s), so the first attempt is cut off by a
-watchdog reset ("write failed: Device not configured"). That reset stops the watchdog and
-leaves the board waiting in the bootloader (its old firmware is already erased), so the
-next attempt succeeds. adafruit-nrfutil also exits with status 0 when it fails, so this
-wrapper looks for "Device programmed." instead and fails loudly if it never appears.
-Used by tools/pio_upload_retry.py (extra_scripts in platformio.ini).
+A soft reset doesn't stop the nRF52840 watchdog (PS v1.1, 5.3.6.8), so it can reset the board
+during the flash erase; the retry then finds the bootloader waiting. adafruit-nrfutil exits 0
+even on failure, so success means seeing "Device programmed.".
 """
 import os
 import subprocess

@@ -1,8 +1,5 @@
-// test_lsm6.cpp - src/lsm6.cpp on the host, against a simulated LSM6 register file.
-//
-// Expected register values are derived from ST's drivers (see regs/check_regs.py):
-// CTRL3_C = BDU|IF_INC = 0x44, CTRL1_XL(52 Hz, 16 g) = 0x34, CTRL2_G(52 Hz, 2000 dps)
-// = 0x3C, DRDY_PULSE_CFG_G = 0x00 (LATCHED, spec update), INT1_CTRL = 0x01 (accel data-ready).
+// Tests src/lsm6.cpp on the host against a simulated LSM6 register file. Expected values follow
+// ST's drivers (regs/check_regs.py): CTRL3_C 0x44, CTRL1_XL 0x34, CTRL2_G 0x3C, INT1_CTRL 0x01.
 #include <cstring>
 #include <string>
 
@@ -23,11 +20,11 @@ static Lsm6Sim &fresh(int addr7 = 0x6A, uint8_t who = 0x6A)
     g_dev->power_on_reset();
     sim::i2c_dev = g_dev;
     sim::add_source(g_dev);
-    sim::now_us = 1000000;   // arbitrary start
+    sim::now_us = 1000000;
     return *g_dev;
 }
 
-// Index of the first logged txn matching pred at or after `from`, or -1.
+// First logged txn at or after `from` matching pred, or -1.
 template <typename P>
 static long find_txn(const Lsm6Sim &d, size_t from, P pred)
 {
@@ -49,21 +46,16 @@ static void test_configure_ok(uint32_t odr_hz, uint8_t odr_code)
     CHECK(lsm6_probe(&who));
     size_t mark = d.log.size();
     CHECK(lsm6_configure(odr_hz));
-    const uint8_t c1 = (uint8_t)((odr_code << 4) | (1 << 2));   // FS 16 g = code 1 at [3:2]
-    const uint8_t c2 = (uint8_t)((odr_code << 4) | (6 << 1));   // FS 2000 dps = code 6 at [3:1]
+    const uint8_t c1 = (uint8_t)((odr_code << 4) | (1 << 2));
+    const uint8_t c2 = (uint8_t)((odr_code << 4) | (6 << 1));
     CHECK_EQ((int)d.regs[R::CTRL1_XL], (int)c1);
     CHECK_EQ((int)d.regs[R::CTRL2_G], (int)c2);
     CHECK_EQ((int)d.regs[R::CTRL3_C], 0x44);
     CHECK_EQ((int)d.regs[R::DRDY_PULSE_CFG_G], 0x00);
     CHECK_EQ((int)d.regs[R::INT1_CTRL], 0x01);
     if (odr_hz == 52) { CHECK_EQ((int)c1, 0x34); CHECK_EQ((int)c2, 0x3C); }
-    // Built-in functions (docs/SENSOR_NATIVE.md), values written out from the datasheet,
-    // independently of lsm6_regs.h: CTRL7_G HP_EN_G (bit 6) + HPM_G 00 = 16 mHz;
-    // TAP_CFG INTERRUPTS_ENABLE (bit 7), no LIR (its latch needs a pin; AN5130 section 5);
-    // TAP_THS_6D SIXD_THS 60 deg = 10b at [6:5]; WAKE_UP_THS compares the slope
-    // (a(t) - a(t-1)) / 2 (AN5130 section 3.7.1), so a 3 g change = 1.5 g = 6 x (16 g / 64);
-    // FREE_FALL FF_DUR 6 at [7:3] + FF_THS 312 mg = 011b; CTRL10_C FUNC_EN (2) + TILT_EN (3)
-    // + PEDO_EN (4). INT1 still data-ready only; nothing routed to a pin (MD1_CFG, MD2_CFG).
+    // Built-in functions, values from the datasheet: gyro high-pass 16 mHz, functions on, no latch,
+    // 6D 60 deg, wake-up slope 1.5 g (a 3 g change, AN5130 3.7.1), free fall 312 mg, tilt, pedometer.
     CHECK_EQ((int)d.regs[0x16], 0x40);
     CHECK_EQ((int)d.regs[0x58], 0x80);
     CHECK_EQ((int)d.regs[0x59], 0x40);
@@ -95,13 +87,11 @@ static void test_configure_ok(uint32_t odr_hz, uint8_t odr_code)
     const uint8_t regs4[4] = {R::CTRL1_XL, R::CTRL2_G, R::DRDY_PULSE_CFG_G, R::INT1_CTRL};
     for (int ri = 0; ri < 4; ri++) {
         const uint8_t reg = regs4[ri];
-        // an explicit write of the final value must come after the reset completed
-        // (for DRDY_PULSE_CFG_G the spec requires writing 0x00 even though it is the default)
+        // The final value must be written after the reset, even DRDY_PULSE_CFG_G's default 0x00.
         long w = -1;
         for (size_t i = (size_t)(cleared < 0 ? (long)d.log.size() : cleared); i < d.log.size(); i++)
             if (is_reg_write(d.log[i], reg) && d.log[i].data[1] == final_val[ri]) w = (long)i;
         CHECK_MSG(w > cleared, "register 0x" + std::to_string(reg) + " configured before the reset finished");
-        // read back after the final write
         long rb = find_txn(d, (size_t)(w < 0 ? 0 : w) + 1, [reg](const Txn &t) { return !t.is_write && t.reg == reg && t.acked; });
         CHECK_MSG(w >= 0 && rb > w, "register 0x" + std::to_string(reg) + " not read back");
     }
@@ -109,7 +99,6 @@ static void test_configure_ok(uint32_t odr_hz, uint8_t odr_code)
     for (size_t i = mark; i < d.log.size(); i++) if (is_reg_write(d.log[i], R::CTRL3_C) && d.log[i].data[1] == 0x44) w3 = (long)i;
     CHECK(w3 > cleared);
     CHECK(find_txn(d, (size_t)(w3 < 0 ? 0 : w3) + 1, [](const Txn &t) { return !t.is_write && t.reg == R::CTRL3_C; }) > w3);
-    // Wait budget is bounded: configure() returns within ~100 ms of simulated time.
     CHECK(d.log.back().t_us - d.log[mark].t_us < 100000);
 }
 
@@ -135,14 +124,13 @@ static void test_probe()
         CHECK(lsm6_probe(&who));
         CHECK_EQ((int)who, 0x6A);
         CHECK_EQ((int)lsm6_addr7(), 0x6B);
-        CHECK(d.log.size() >= 1 && d.log[0].addr7 == 0x6A);   // 0x6A tried first
-        // And later register accesses go to 0x6B.
+        CHECK(d.log.size() >= 1 && d.log[0].addr7 == 0x6A);
         CHECK(lsm6_write_reg(R::INT1_CTRL, 0x01));
         CHECK_EQ(d.log.back().addr7, 0x6B);
         CHECK_EQ((int)d.regs[R::INT1_CTRL], 0x01);
     }
     {
-        Lsm6Sim &d = fresh(-1);   // nothing on the bus
+        Lsm6Sim &d = fresh(-1);
         uint8_t who = 0x55;
         CHECK(!lsm6_probe(&who));
         CHECK_EQ((int)who, 0);
@@ -169,7 +157,7 @@ static void test_probe()
         CHECK_EQ((int)who, 0);
     }
     {
-        // Probe after a failed probe at 0x6B still works when the chip returns at 0x6A.
+        // A failed probe does not stop a later one from finding the chip at 0x6A.
         fresh(-1);
         uint8_t who = 0;
         CHECK(!lsm6_probe(&who));
@@ -198,7 +186,7 @@ static void test_reg_access()
     CHECK_EQ((int)v, 0x6A);
     // Burst: one register-address write with repeated start, then one 12-byte read.
     CHECK(lsm6_configure(52));
-    sim::advance_to(sim::now_us + 25000);   // at least one sample produced
+    sim::advance_to(sim::now_us + 25000);
     CHECK(!d.produced.empty());
     d.log.clear();
     uint8_t raw[12];
@@ -224,7 +212,6 @@ static void test_reg_access()
     CHECK_EQ(reads, 0L);
     CHECK(!lsm6_read_reg(R::WHO_AM_I, &v));
     CHECK(!lsm6_write_reg(R::INT1_CTRL, 0x01));
-    // NACK on the data phase: false.
     d.nack_if = [](const Txn &t) { return !t.is_write; };
     CHECK(!lsm6_read_burst(R::OUTX_L_G, raw, 12));
     CHECK(!lsm6_read_reg(R::WHO_AM_I, &v));
@@ -243,7 +230,7 @@ static void test_bus_init()
     CHECK_EQ(sim::i2c_sda, 17);
     CHECK_EQ(sim::i2c_scl, 27);
     CHECK_EQ(sim::i2c_freq, 400000);
-    lsm6_bus_init(17, 27);   // second call is a no-op
+    lsm6_bus_init(17, 27);
     CHECK_EQ(sim::i2c_constructed, 1);
 }
 
@@ -297,13 +284,11 @@ static void test_configure_failures()
     }
 
     SECTION("configure read-back mismatch");
-    // (DRDY_PULSE_CFG_G is covered below: its target 0x00 equals the reset default.)
     for (uint8_t reg : {R::CTRL3_C, R::CTRL1_XL, R::CTRL2_G, R::INT1_CTRL}) {
         Lsm6Sim &d = fresh();
         uint8_t who;
         lsm6_probe(&who);
         if (reg == R::CTRL3_C) {
-            // CTRL3_C must still accept the reset: corrupt only the 0x44 write.
             d.nack_if = nullptr;
             d.stuck_regs.clear();
             // CTRL3_C must accept the reset; it gets stuck only for the later 0x44 write.
@@ -316,8 +301,7 @@ static void test_configure_failures()
         }
         CHECK_MSG(!lsm6_configure(52), "stuck register 0x" + std::to_string(reg));
     }
-    // DRDY_PULSE_CFG_G = 0x00 is also its reset default, so "ignored write" cannot be seen.
-    // A register that reads back pulsed mode (bit 7 stuck at 1) must be caught.
+    // 0x00 is DRDY_PULSE_CFG_G's reset default, so check a register stuck in pulsed mode instead.
     {
         Lsm6Sim &d = fresh();
         uint8_t who;
@@ -332,7 +316,6 @@ static void test_configure_failures()
 
     SECTION("configure NACK on each transaction");
     {
-        // Count the transactions of a healthy configure.
         Lsm6Sim &d0 = fresh();
         uint8_t who;
         lsm6_probe(&who);
@@ -353,8 +336,7 @@ static void test_configure_failures()
             const bool is_reset_poll = !v.is_write || (v.data.size() == 1 && v.data[0] == R::CTRL3_C);
             const bool poll_phase = is_reset_poll && victim > 2 && victim < n - 15;
             if (ok) {
-                // A true result is only acceptable when the final configuration is right
-                // (e.g. a failed reset poll that was retried).
+                // true is fine only if the final configuration is right (e.g. a retried reset poll).
                 bool regs_ok = d.regs[R::CTRL1_XL] == 0x34 && d.regs[R::CTRL2_G] == 0x3C &&
                                d.regs[R::CTRL3_C] == 0x44 && d.regs[R::DRDY_PULSE_CFG_G] == 0x00 &&
                                d.regs[R::INT1_CTRL] == 0x01;

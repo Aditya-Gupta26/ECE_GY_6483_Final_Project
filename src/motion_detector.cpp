@@ -7,11 +7,11 @@
 
 namespace synapsense {
 namespace {
-// Level 1 tuning (docs/INTEGRATION.md, "Detector revision").
-constexpr unsigned kCandidateScore = 70;   // a window scoring this much is a candidate match
-constexpr unsigned kQuietScore = 35;       // at or below: the motion has subsided
+// Level 1 tuning.
+constexpr unsigned kCandidateScore = 70;
+constexpr unsigned kQuietScore = 35;
 constexpr uint32_t kPersistMs = 3000;      // a candidate must hold this long to alert
-constexpr uint32_t kAlertMs = 2000;        // Alert lasts at least this long
+constexpr uint32_t kAlertMs = 2000;
 constexpr uint32_t kRearmQuietMs = 10000;  // quiet this long ends the episode (one alert per episode)
 constexpr int32_t kMaxAgeMs = 250;         // newest sample older than this: stale window
 
@@ -25,9 +25,7 @@ bool usable(const ImuSample* samples, unsigned count, uint32_t nowMs) {
     const int32_t age = static_cast<int32_t>(nowMs - samples[count - 1].t_ms);
     if (age > kMaxAgeMs || age < -kMaxAgeMs) return false;
     for (unsigned i = 1; i < count; ++i) {
-        // Clipped samples are kept: clipping only makes strong motion look a little
-        // weaker, and rejecting the window would turn the most violent shaking into a
-        // fault instead of an alert. (The acquisition still counts them.)
+        // Clipped samples are kept: rejecting them would turn the most violent shaking into a fault.
         if (samples[i].t_ms == samples[i - 1].t_ms ||
             imu_missed_between(samples[i - 1].t_ms, samples[i].t_ms,
                                1000000u / imu::kOdrHz)) return false;
@@ -35,8 +33,7 @@ bool usable(const ImuSample* samples, unsigned count, uint32_t nowMs) {
     return true;
 }
 
-// Intensity 0..1 of samples [first, count): acceleration and rotation RMS around the
-// window's means (removes gravity and the gyro offset).
+// Intensity 0..1 of samples [first, count): acc and gyro RMS about the window means.
 float intensity(const ImuSample* samples, unsigned first, unsigned count,
                 const float accMean[3], const float gyroMean[3]) {
     float accEnergy = 0;
@@ -81,9 +78,7 @@ unsigned matchScore(const ImuSample* samples, unsigned count) {
     const float accEnergy = correlation(samples, count, 0, accMean);
     if (accEnergy <= 0) return 0;
 
-    // Rhythm: the highest autocorrelation peak at a lag of 1/6 to 2/3 s (motion repeating
-    // at about 1.5-6 Hz). Only local maxima count: slow smooth motion correlates at every
-    // short lag without repeating.
+    // Rhythm: highest local autocorrelation peak at 1/6-2/3 s lags (1.5-6 Hz); smooth motion has none.
     const unsigned hz = (imu_rate_millihz(count, samples[0].t_ms,
                                           samples[count - 1].t_ms) + 500) / 1000;
     const unsigned low = (hz + 5) / 6;
@@ -98,8 +93,7 @@ unsigned matchScore(const ImuSample* samples, unsigned count) {
         current = next;
     }
 
-    // Both the whole 4 s and the newest second must be intense, so a short burst stops
-    // scoring as soon as it ends rather than while it is still in the window.
+    // The whole 4 s and the newest second must both be intense, so a burst stops scoring when it ends.
     const unsigned recentFrom = count > hz ? count - hz : 0;
     const float level = std::min(intensity(samples, 0, count, accMean, gyroMean),
                                  intensity(samples, recentFrom, count, accMean, gyroMean));
@@ -135,8 +129,7 @@ Result Detector::update(const ImuSample* samples, unsigned count, uint32_t nowMs
             if (elapsed >= kAlertMs) next = State::Cooldown;
             break;
         case State::Cooldown:
-            // The episode ends only after kRearmQuietMs of low scores, so a pause within an
-            // episode does not cause a second alert.
+            // Rearm only after kRearmQuietMs of low scores, so a pause can't cause a second alert.
             if (valid && score <= kQuietScore) {
                 if (!quiet_) {
                     quiet_ = true;
@@ -158,22 +151,20 @@ Result Detector::update(const ImuSample* samples, unsigned count, uint32_t nowMs
     return {newEvent, state_, score, valid};
 }
 
-// ---------------------------------------------------------------------------------------
 // Level 2 (see motion_detector.h)
 namespace {
 constexpr float kModelHit = 0.5f;
-constexpr unsigned kModelNeed = 8, kModelOf = 10;      // 8 of the last 10 runs
-constexpr unsigned kNetNeed = 16, kNetOf = 20;         // 16 of the last 20 runs
+constexpr unsigned kModelNeed = 8, kModelOf = 10;
+constexpr unsigned kNetNeed = 16, kNetOf = 20;
 constexpr unsigned kGiveUpRuns = 5;                    // Candidate -> Monitoring without hits
-// The safety net's sequence evidence (ablations/explore_sequence.py, docs/EVALUATION.md)
-constexpr unsigned kSlowMinRated = 12;                 // rated runs the slowing test needs
+// The safety net's sequence evidence (training/safety_net.py)
+constexpr unsigned kSlowMinRated = 12;
 constexpr float kSlowTau = -0.6f;                      // Kendall's tau at or below
 constexpr float kSlowChange = 0.85f;                   // fitted change over the history at or below
-constexpr unsigned kRatedMinOnsets = 4;                // a window's jerk rate needs 4 jerks ...
-constexpr float kRateAgree = 0.25f;                    // ... and to be within 25% of f_dom
+constexpr unsigned kRatedMinOnsets = 4;
+constexpr float kRateAgree = 0.25f;
 constexpr uint32_t kLongWaitMs = 300000;               // 5 minutes of rhythm: alert regardless
-constexpr uint32_t kWaitMs = 30000;                    // stillness may start this long after the
-                                                       // last net hit (the slow clonic tail)
+constexpr uint32_t kWaitMs = 30000;                    // stillness may start this long after the last net hit
 constexpr uint32_t kStillForMs = 20000;                // stillness that lasts this long: alert
 
 unsigned hits(uint32_t history, unsigned of)
@@ -186,7 +177,7 @@ unsigned hits(uint32_t history, unsigned of)
 }
 
 constexpr unsigned kMaxPairs = DetectorL2::kRateHistory * (DetectorL2::kRateHistory - 1) / 2;
-float g_slopes[kMaxPairs];   // jerk_rate_trend's pairwise slopes (static, off loop()'s stack)
+float g_slopes[kMaxPairs];   // static to keep it off loop()'s stack
 }
 
 RateTrend jerk_rate_trend(const float* rates, unsigned count) {
@@ -233,8 +224,8 @@ Result DetectorL2::update(const ImuSample* samples, unsigned count, uint32_t now
     const bool valid = usable(samples, count, nowMs);
     level1_ = valid ? matchScore(samples, count) : 0;
     probability_ = 0;
-    float rate = 0.0f;     // this run's jerk rate (0: none)
-    float fdom = 0.0f;     // this run's rhythm frequency (0: none)
+    float rate = 0.0f;
+    float fdom = 0.0f;
     bool still = false;
     features_ = WindowFeatures{};
     if (valid) {
@@ -242,9 +233,7 @@ Result DetectorL2::update(const ImuSample* samples, unsigned count, uint32_t now
         if (compute_features(samples, count, &f)) {
             probability_ = seizure_probability(f);
             if (f.f_dom > 0.0f) fdom = f.f_dom;
-            // The jerk rate counts only when it agrees with the rhythm frequency: on smooth
-            // shaking the onset counter can see two peaks per cycle, which would make a
-            // speeding-up cadence look like slowing.
+            // Use the jerk rate only if it agrees with f_dom; smooth shaking can double-count onsets.
             if (f.onsets >= kRatedMinOnsets && f.onset_rate > 0.0f && f.f_dom > 0.0f &&
                 std::fabs(f.onset_rate / f.f_dom - 1.0f) <= kRateAgree) {
                 rate = f.onset_rate;
@@ -308,7 +297,7 @@ Result DetectorL2::update(const ImuSample* samples, unsigned count, uint32_t now
                         next = State::Alert;
                         path_ = 4;
                     } else if (!stillAfter && nowMs - lastNetHit_ > kWaitMs) {
-                        waiting_ = false;    // the activity carried on in another form
+                        waiting_ = false;
                     }
                 }
             }
@@ -337,7 +326,7 @@ Result DetectorL2::update(const ImuSample* samples, unsigned count, uint32_t now
     if (next != state_) {
         since_ = nowMs;
         quiet_ = false;
-        if (next == State::Monitoring) {   // a new episode starts clean
+        if (next == State::Monitoring) {
             modelHits_ = 0;
             netHits_ = 0;
             waiting_ = false;

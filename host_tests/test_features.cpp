@@ -1,5 +1,4 @@
 // test_features.cpp - lib/imu_core/src/features.cpp on signals with known answers.
-//   built and run by host_tests/run_tests.sh (with the address and UB sanitizers)
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -74,14 +73,14 @@ static void test_pulse_train_not_doubled()
 {
     printf("sharp pulse train at 2 Hz: f_dom 2 Hz, not a harmonic\n");
     auto s = make(208, [](double t, double *a) {
-        const double x = fmod(t * 2.0, 1.0);                          // 2 pulses per second
+        const double x = fmod(t * 2.0, 1.0);
         a[0] = x < 0.1 ? 3.0 * sin(PI * x / 0.1) : 0.0;
         a[1] = 0; a[2] = 1;
     }, no_gyro);
     WindowFeatures r;
     compute_features(s.data(), 208, &r);
     NEAR(r.f_dom, 2.0, 0.2);
-    CHECK(r.jerk_peak > 20.0);                                       // sharp: large jerk
+    CHECK(r.jerk_peak > 20.0);
 }
 
 static void test_rest_and_gravity()
@@ -159,7 +158,7 @@ static void test_too_short()
     WindowFeatures r;
     CHECK(!compute_features(s.data(), 100, &r) && !r.ok);
     CHECK(!compute_features(nullptr, 208, &r));
-    for (auto &x : s) x.t_ms = 5;                                     // all the same time
+    for (auto &x : s) x.t_ms = 5;
     CHECK(!compute_features(s.data(), 208, &r));
 }
 
@@ -202,7 +201,6 @@ static void test_direction_independent_rhythm()
     CHECK(r.onset_regularity > 0.8);
     NEAR(r.onset_slope, 0.0, 0.03);
     CHECK(r.onsets >= 10 && r.onsets <= 13);
-    // the same jerks along ONE axis: the axis-summed rhythm sees them too (sanity)
     std::vector<std::array<double, 3>> same(t.size(), {1.0, 0.0, 0.0});
     auto s1 = pulses(t, same, 3.0);
     WindowFeatures r1;
@@ -217,9 +215,7 @@ static void test_slowing_jerks_stay_regular()
     std::mt19937 rng(5);
     std::vector<double> t;
     std::vector<std::array<double, 3>> d;
-    // gaps grow from 0.15 s by 0.02 s per jerk (about 6.7 Hz slowing to 2.6 Hz in 4 s): the
-    // raw gaps spread a lot (regularity ~0.74 without removing the trend), around the trend
-    // they are almost exact
+    // gaps growing by 0.02 s per jerk: scattered raw, almost exact around the trend
     double x = 0.05, gap = 0.15;
     while (x < 4.0) { t.push_back(x); d.push_back(random_dir(rng)); x += gap; gap += 0.02; }
     auto s = pulses(t, d, 3.0);

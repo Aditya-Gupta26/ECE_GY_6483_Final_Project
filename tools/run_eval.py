@@ -5,19 +5,8 @@
     python3 tools/run_eval.py --update-baseline  # accept the current results as the new baseline
     python3 tools/run_eval.py --verbose          # also one line per file
 
-What it does:
-  1. builds tools/replay/replay_detector from the same sources as the firmware's detector;
-  2. generates the synthetic set with tools/synth_eval.py (fixed seeds; cached until the
-     generator changes);
-  3. replays every synthetic file and every recording listed in data/eval/recordings.csv;
-  4. prints detection rate and latency for seizure sequences, false alarms per activity and
-     per 24 h of negative time, and alerts inside "check" labels;
-  5. compares each file with data/eval/baseline.json and fails (exit 1) on any regression:
-     a seizure that was detected and no longer is, a latency more than 1 s longer, or more
-     false alarms. Improvements are listed; accept them with --update-baseline.
-
-Synthetic results show whether the logic follows the published seizure pattern; they are
-not clinical sensitivity (see tools/synth_eval.py and docs/ROADMAP.md section 7).
+Replays every file through tools/replay/replay_detector (built from the firmware's sources)
+and exits 1 on any regression against the baseline. Synthetic results are not clinical sensitivity.
 """
 
 import argparse
@@ -32,16 +21,15 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASELINE = os.path.join(ROOT, "data", "eval", "baseline.json")              # Level 1
 BASELINE_L2 = os.path.join(ROOT, "data", "eval", "baseline_level2.json")    # Level 2
-# Real everyday-activity recordings (WISDM 2019, converted by ablations/import_wisdm.py). Not
-# committed: used when present, with their own baseline (summed per activity).
-EXTERNAL = os.path.join(ROOT, "ablations", "external", "wisdm2019", "converted")
+# WISDM 2019 recordings (training/import_wisdm.py): optional, with their own per-activity baseline.
+EXTERNAL = os.path.join(ROOT, "training", "external", "wisdm2019", "converted")
 BASELINE_EXT = os.path.join(ROOT, "data", "eval", "baseline_wisdm.json")
 BASELINE_EXT_L2 = os.path.join(ROOT, "data", "eval", "baseline_wisdm_level2.json")
 LEVEL = [2]   # set from --level
 RECORDINGS = os.path.join(ROOT, "data", "eval", "recordings.csv")
 CACHE = os.path.join(os.environ.get("TMPDIR", tempfile.gettempdir()), "synapsense_eval")
 
-# Detector sources: everything the firmware's detector is built from.
+# The sources the firmware's detector is built from.
 SOURCES = ["tools/replay/replay_detector.cpp", "src/motion_detector.cpp"]
 LIB = "lib/imu_core/src"
 
@@ -162,7 +150,7 @@ def report(results, verbose):
         files, n = kinds[kind]
         lines.append(f"  {kind:20s} {n} alert(s) in {files} file(s)")
     checks = sum(d["check_alerts"] for d in results.values())
-    lines.append(f"Check episodes (e.g. the team's hand shakes): {checks} alert(s)")
+    lines.append(f"Check episodes (our hand-shake tests): {checks} alert(s)")
     if verbose:
         lines.append("Per file:")
         for k in sorted(results):
@@ -246,7 +234,7 @@ def main(argv=None):
                     elif by.get(k, 0) < old_by.get(k, 0):
                         print(f"  better: WISDM {k}: false alarms {old_by.get(k, 0)} -> {by.get(k, 0)}")
     else:
-        print("Real recordings (WISDM): not present (see ablations/README.md); skipped")
+        print("Real recordings (WISDM): not present (see training/README.md); skipped")
     if args.json:
         with open(args.json, "w", encoding="utf-8") as f:
             json.dump(results, f, indent=1)

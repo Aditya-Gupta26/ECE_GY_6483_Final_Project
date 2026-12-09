@@ -1,29 +1,13 @@
 #!/usr/bin/env python3
-"""Sequence evidence for the Level 2 safety net: the design study behind DetectorL2's paths 2-4.
+"""Sequence evidence for the Level 2 safety net: the study behind DetectorL2's paths 2-4.
 
-    python3 ablations/explore_sequence.py                  # the study (about 2 minutes)
-    python3 ablations/explore_sequence.py --write-vectors  # also regenerate the C++ test vectors
-    python3 ablations/explore_sequence.py --check          # parity only, synthetic + team (verify.sh)
+    python3 training/safety_net.py                  # the study (about 2 minutes)
+    python3 training/safety_net.py --write-vectors  # also regenerate the C++ test vectors
+    python3 training/safety_net.py --check          # parity only, synthetic + our recordings (verify.sh)
 
-Before this work every false alarm of the Level 2 detector (synthetic activities and 45 h of
-real WISDM activity) came from its safety net, which alerted as soon as 16 of 20 seconds had
-a Level 1 score >= 70: steady strong rhythm such as a hand shake, jogging or dribbling. The
-fix uses what a convulsive seizure does next (research report, ROADMAP L2-3): the safety net
-waits, and alerts when
-  2  the jerks slow down (the clonic slowing healthy people can't fake),
-  3  the rhythm has gone on for 5 minutes (the emergency threshold), or
-  4  the movement stops and stillness starts within 30 s of the last strong window (the
-     clonic phase ends with jerks too slow for the Level 1 score) and lasts 20 s
-     (immobility after the seizure, about 9 in 10 convulsive seizures).
-This script replays every evaluation recording through the firmware's code (the replay tool
-gives, per second, the model's probability, the Level 1 score, the window features and the
-detector's own alerts), runs the same state machine in Python, and
-  * checks that the firmware's DetectorL2 raises exactly the alerts, at the same times and
-    by the same paths, as this Python copy, with the model on and with it off;
-  * compares the frequency signals the slowing test could use;
-  * sweeps the slowing test's two thresholds (they were fixed before the sweep was run);
-  * scores the rule before and after, with the model on and with it off (what the safety
-    net alone still catches: the "never silent" guarantee for seizures the model misses).
+After a strong rhythm the net alerts only when the jerks slow (path 2), the rhythm lasts
+5 minutes (3), or stillness starts within 30 s and lasts 20 s (4). Checks DetectorL2 against
+this Python copy of the rule and scores the rule on every evaluation recording.
 """
 
 import argparse
@@ -79,9 +63,7 @@ def load(exe, item, tmp, model_off_too=True):
     return key, kind, sec, labs
 
 
-# Vigorous activity followed by rest, from real data: each WISDM subject's recording of an
-# activity joined to the same subject's sitting or standing recording (the risk for the
-# stillness path: someone stops a run and sits still).
+# Vigorous WISDM activity joined to the same subject's sitting or standing (tests the stillness path).
 VIGOROUS = ["jogging", "dribbling", "clapping", "kicking", "playing_catch", "brushing_teeth",
             "folding_clothes", "walking", "stairs"]
 
@@ -132,10 +114,8 @@ STILL_FOR_MS = 20000      # stillness that lasts this long: alert
 
 
 def trend(rates):
-    """(n, tau, change) of the rated values among the last SLOW_WIN: Kendall's tau of rate
-    against time (-1 = every later value lower) and the Theil-Sen slope of log(rate) turned
-    into the fitted change over the window (0.8 = 20% slower at the end). Both are rank or
-    median based, so one odd value (a missed jerk) can't make or break the test."""
+    """(n, Kendall's tau, Theil-Sen fitted change) of the last SLOW_WIN rated values;
+    0.8 = 20% slower. Rank and median based, so one odd value can't make or break the test."""
     pts = [(i, r) for i, r in enumerate(rates[-SLOW_WIN:]) if r is not None and r > 0]
     n = len(pts)
     if n < 2:
@@ -170,11 +150,8 @@ def confirmed(fdoms, confirm):
 
 
 def run_rule(sec, gate, model_on=True, tau_max=SLOW_TAU, change_max=SLOW_CHANGE, confirm="direction"):
-    """The Level 2 state machine over one recording, step for step as DetectorL2 runs it.
-    Returns ([(index, path)] of alerts, seconds the safety net had been waiting if it still
-    was when the recording ended). gate=False: the rule before the sequence work (the net
-    alerts as soon as 16 of 20 runs are strong). gate=True: the net then waits for slowing
-    (path 2), 5 minutes (3) or stillness right after the rhythm (4)."""
+    """DetectorL2's state machine over one recording: returns ([(index, path)], open wait s).
+    gate=False alerts at 16 of 20 strong runs; gate=True then waits for paths 2-4."""
     alerts = []
     mh, nh = [], []
     state, since, quiet_since = "mon", 0, None
@@ -252,7 +229,7 @@ GRACE_MS = 40000   # an alert up to 40 s after a labelled event still belongs to
 
 def score(data, gate, model_on=True, **kw):
     det, lats, seiz, checks, paths = 0, [], 0, 0, {}
-    fa = {"synthetic": [], "wisdm": [], "team": [], "joined": []}
+    fa = {"synthetic": [], "wisdm": [], "own": [], "joined": []}
     long_open = []
     for key, kind, sec, labs in data:
         al, open_len = run_rule(sec, gate, model_on, **kw)
@@ -273,7 +250,7 @@ def score(data, gate, model_on=True, **kw):
             if any(a <= t[k] <= b + GRACE_MS for a, b, n in labs if n.startswith("check")):
                 checks += 1
             else:
-                group = key.split("/")[0] if key.split("/")[0] in ("wisdm", "synthetic", "joined") else "team"
+                group = key.split("/")[0] if key.split("/")[0] in ("wisdm", "synthetic", "joined") else "own"
                 fa[group].append(f"{os.path.basename(key)[:-4]}@{t[k] // 1000}s:p{p}")
     lats.sort()
     med = lats[len(lats) // 2] if lats else float("nan")
@@ -285,12 +262,11 @@ def score(data, gate, model_on=True, **kw):
 def line(r):
     return (f"{r['det']:2d}/{r['seiz']} seizures (latency median {r['med']:5.1f} s, max {r['max']:5.1f} s, "
             f"by path {r['paths']}) | false alarms: synthetic {len(r['fa']['synthetic'])}, "
-            f"real WISDM {len(r['fa']['wisdm'])}, team {len(r['fa']['team'])} | hand-shake checks {r['checks']}")
+            f"real WISDM {len(r['fa']['wisdm'])}, our recordings {len(r['fa']['own'])} | hand-shake checks {r['checks']}")
 
 
 def clonic_study(data, tau_max=SLOW_TAU, change_max=SLOW_CHANGE, confirm="direction"):
-    """Independent of the model and of Level 1: in how many clonic phases does the slowing
-    test pass at all, and how many seconds after the clonic phase starts?"""
+    """In how many clonic phases the slowing test alone passes, and how soon after the start."""
     passed, delays, total = 0, [], 0
     for key, kind, sec, labs in data:
         c0 = [l[0] for l in labs if l[2] == "clonic_start"]
@@ -322,8 +298,7 @@ SIGNALS = [
 
 
 def write_vectors(data, path):
-    """Jerk-rate and f_dom histories from the real replays, with the trend and decisions the
-    Python gives, for the host test of jerk_rate_trend() and the two tests built on it."""
+    """Rate and f_dom histories with the Python trend and decisions, for the C++ parity test."""
     rng = random.Random(7)
     yes, near, other, fd = [], [], [], []
     for key, kind, sec, labs in data:
@@ -343,7 +318,7 @@ def write_vectors(data, path):
     pick = (rng.sample(yes, min(80, len(yes))) + rng.sample(near, min(60, len(near))) +
             rng.sample(other, min(30, len(other))) + rng.sample(fd, min(50, len(fd))))
     with open(path, "w", encoding="utf-8") as f:
-        f.write("// rate_trend_vectors.h - GENERATED by ablations/explore_sequence.py --write-vectors:\n"
+        f.write("// rate_trend_vectors.h - GENERATED by training/safety_net.py --write-vectors:\n"
                 "// jerk-rate and f_dom histories (Hz per run, oldest first, 0 = none) from the evaluation\n"
                 "// replays, with the Kendall tau, fitted change and the two decisions (slowing; falling)\n"
                 "// the Python prototype gives.\n#pragma once\n")
@@ -362,7 +337,7 @@ def main(argv=None):
     ap.add_argument("--write-vectors", action="store_true",
                     help="also write host_tests/rate_trend_vectors.h for the C++ parity test")
     ap.add_argument("--check", action="store_true",
-                    help="only the firmware-vs-Python check on the synthetic set and the team's "
+                    help="only the firmware-vs-Python check on the synthetic set and our "
                          "recordings (fast; verify.sh runs it)")
     args = ap.parse_args(argv)
     exe = run_eval.build_replay()
@@ -371,8 +346,7 @@ def main(argv=None):
         data = list(ex.map(lambda it: load(exe, it, tmp), files))
         joined = [] if args.check else list(ex.map(lambda it: load(exe, it, tmp, model_off_too=False),
                                                      joined_recordings(tmp)))
-    # The firmware's DetectorL2 (run by the replay) must raise exactly the alerts, by the same
-    # paths, that this Python copy of its state machine raises.
+    # The firmware's DetectorL2 must raise exactly this Python copy's alerts, by the same paths.
     bad = {True: [], False: []}
     for key, kind, sec, labs in data:
         for model_on, a, p in ((True, "cxx_alert", "cxx_path"), (False, "cxx_off_alert", "cxx_off_path")):

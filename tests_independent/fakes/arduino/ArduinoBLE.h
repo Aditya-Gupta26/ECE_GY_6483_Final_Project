@@ -1,7 +1,4 @@
-// ArduinoBLE.h (host fake) - the subset of ArduinoBLE 1.4.1 used by src/Alerts.cpp.
-// Signatures and property values copied from the library's public headers
-// (BLEProperty.h, BLECharacteristic.h, BLEService.h, local/BLELocalDevice.h).
-// Behaviour is scripted / recorded through arduino_fake.h.
+// Host fake of the ArduinoBLE 1.4.1 subset used by src/Alerts.cpp, signatures from its public headers.
 #pragma once
 #include <stdint.h>
 

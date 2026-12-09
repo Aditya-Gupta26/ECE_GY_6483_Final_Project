@@ -1,11 +1,11 @@
-// lsm6.cpp - see lsm6.h
+// lsm6.cpp - LSM6DS3TR-C / LSM6DSL driver over Mbed I2C (see lsm6.h).
 #include <new>
 #include "lsm6.h"
 #include "imu_config.h"
 
 using namespace std::chrono_literals;
 
-// Created only after the IMU is powered: placement new into static memory, no heap.
+// Created only after the IMU is powered; placement new, no heap.
 alignas(mbed::I2C) static unsigned char s_i2c_mem[sizeof(mbed::I2C)];
 static mbed::I2C *s_i2c = nullptr;
 static uint8_t s_addr7 = LSM6_ADDR7_SA0_LOW;
@@ -48,7 +48,7 @@ bool lsm6_probe(uint8_t *who_am_i)
     for (int i = 0; i < 2; i++) {
         s_addr7 = candidates[i];
         uint8_t id = 0;
-        if (lsm6_read_reg(LSM6_WHO_AM_I, &id)) {   // this address answered
+        if (lsm6_read_reg(LSM6_WHO_AM_I, &id)) {
             *who_am_i = id;
             return id == LSM6_WHO_AM_I_VALUE;
         }
@@ -69,8 +69,7 @@ bool lsm6_configure(uint32_t odr_hz)
     const uint8_t odr = lsm6_odr_code(odr_hz);
     if (odr == 0) return false;
 
-    // 1. Power both sensors down, software reset, wait for the reset bit to clear
-    //    (ST's sequence). Needed when recovering, harmless at boot.
+    // 1. Power down and software reset (ST's sequence); needed for recovery, harmless at boot.
     if (!lsm6_write_reg(LSM6_CTRL1_XL, 0) || !lsm6_write_reg(LSM6_CTRL2_G, 0)) return false;
     if (!lsm6_write_reg(LSM6_CTRL3_C, LSM6_CTRL3_C_SW_RESET)) return false;
     bool reset_done = false;
@@ -81,22 +80,20 @@ bool lsm6_configure(uint32_t odr_hz)
     }
     if (!reset_done) return false;
 
-    // 2. Configure, reading each register back. Data-ready is latched, not pulsed as in
-    //    Recitation 6 (see imu_acquisition.cpp); only accel data-ready drives INT1.
-    return write_and_verify(LSM6_CTRL3_C, LSM6_CTRL3_C_BDU | LSM6_CTRL3_C_IF_INC)    // 0x44
-        && write_and_verify(LSM6_CTRL1_XL, lsm6_ctrl1_xl(odr, imu::kFsXl))          // 0x34 at 52 Hz
-        && write_and_verify(LSM6_CTRL2_G, lsm6_ctrl2_g(odr, imu::kFsG))             // 0x3C at 52 Hz
-        && write_and_verify(LSM6_DRDY_PULSE_CFG_G, LSM6_DRDY_LATCHED)               // 0x00
-        && write_and_verify(LSM6_INT1_CTRL, LSM6_INT1_DRDY_XL)                      // 0x01
-        // 3. The chip's built-in functions (docs/SENSOR_NATIVE.md): the gyro high-pass
-        //    filter (removes its offset), free-fall, wake-up (impacts), 6D, pedometer
-        //    and tilt. Their flags are polled every sample, so INT1 stays data-ready.
-        && write_and_verify(LSM6_CTRL7_G, lsm6_ctrl7_g_hpf_16mhz())                 // 0x40
-        && write_and_verify(LSM6_TAP_CFG, LSM6_TAP_CFG_INTERRUPTS_EN)               // 0x80
-        && write_and_verify(LSM6_TAP_THS_6D, LSM6_SIXD_THS_60DEG << LSM6_SIXD_THS_SHIFT)  // 0x40
-        && write_and_verify(LSM6_WAKE_UP_THS, imu::kWakeUpThsCode)                  // 6: a 3 g change
+    // 2. Configure and read back. Data-ready is latched, not pulsed as in Recitation 6.
+    return write_and_verify(LSM6_CTRL3_C, LSM6_CTRL3_C_BDU | LSM6_CTRL3_C_IF_INC)
+        && write_and_verify(LSM6_CTRL1_XL, lsm6_ctrl1_xl(odr, imu::kFsXl))
+        && write_and_verify(LSM6_CTRL2_G, lsm6_ctrl2_g(odr, imu::kFsG))
+        && write_and_verify(LSM6_DRDY_PULSE_CFG_G, LSM6_DRDY_LATCHED)
+        && write_and_verify(LSM6_INT1_CTRL, LSM6_INT1_DRDY_XL)
+        // 3. Built-in functions (gyro high-pass, free-fall, wake-up, 6D, pedometer, tilt);
+        //    their flags are polled every sample, so INT1 carries only accel data-ready.
+        && write_and_verify(LSM6_CTRL7_G, lsm6_ctrl7_g_hpf_16mhz())
+        && write_and_verify(LSM6_TAP_CFG, LSM6_TAP_CFG_INTERRUPTS_EN)
+        && write_and_verify(LSM6_TAP_THS_6D, LSM6_SIXD_THS_60DEG << LSM6_SIXD_THS_SHIFT)
+        && write_and_verify(LSM6_WAKE_UP_THS, imu::kWakeUpThsCode)                  // 3 g change
         && write_and_verify(LSM6_WAKE_UP_DUR, 0)
-        && write_and_verify(LSM6_FREE_FALL, imu::kFreeFallCode)                     // 0x33
+        && write_and_verify(LSM6_FREE_FALL, imu::kFreeFallCode)
         && write_and_verify(LSM6_CTRL10_C, LSM6_CTRL10_C_FUNC_EN | LSM6_CTRL10_C_TILT_EN |
-                                               LSM6_CTRL10_C_PEDO_EN);              // 0x1C
+                                               LSM6_CTRL10_C_PEDO_EN);
 }

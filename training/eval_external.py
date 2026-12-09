@@ -1,19 +1,9 @@
 #!/usr/bin/env python3
-"""False alarms on REAL recordings: the Level 1 detector and the synthetic-trained models on
-the converted WISDM 2019 smartwatch data (45 h, 51 people, 18 activities).
+"""False alarms of the Level 1 detector and the synthetic-trained models on the converted
+WISDM 2019 smartwatch recordings, where every alert is a false alarm.
 
-    .venv/bin/python -I ablations/eval_external.py                     # newest synthetic dataset
-    .venv/bin/python -I ablations/eval_external.py --dataset cc741c00bb
-
-Every converted recording (ablations/import_wisdm.py) is replayed through the real detector
-(replay_detector --features). The Level 1 detector's alerts come from that replay. The
-models are trained on the synthetic training set (as in train_sklearn.py) and run on the
-replayed features with the same persistence rule (8 of the last 10 runs) at the threshold
-each one used on the synthetic test set (0.5). Every alert here is a false alarm: nobody
-in WISDM had a seizure.
-
-Caveat: WISDM was sampled at 20 Hz and resampled to 52 Hz, so features of fast detail
-(jerk) are weaker than the board would measure; a smartwatch, not our watch.
+    .venv/bin/python -I training/eval_external.py                     # newest synthetic dataset
+    .venv/bin/python -I training/eval_external.py --dataset cc741c00bb
 """
 
 import argparse

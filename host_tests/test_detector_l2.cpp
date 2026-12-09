@@ -1,5 +1,4 @@
-// test_detector_l2.cpp - the Level 2 detector (synapsense::DetectorL2) end to end on
-// synthetic motion: windows of 208 samples every second, as loop() runs it.
+// test_detector_l2.cpp - DetectorL2 end to end on synthetic motion, run as loop() runs it.
 #include <math.h>
 #include <stdio.h>
 
@@ -77,7 +76,7 @@ static std::function<void(double, double *, double *)> jerking(double t0, double
         for (auto &c : d) c /= n;
         dirs->push_back(d);
         x += gap;
-        gap *= 1.02;   // slowing down
+        gap *= 1.02;
     }
     return [=](double t, double *a, double *w) {
         for (size_t k = 0; k < times->size(); k++) {
@@ -118,8 +117,7 @@ int main()
         auto r = run(record(50, [&](double t, double *a, double *w) { j(t, a, w); }));
         CHECK(r.events_s.empty());
     }
-    // Steady strong shaking: the model doesn't take it for a seizure, the safety net does
-    // (16 of 20 runs), and then waits for sequence evidence (motion_detector.h).
+    // Steady strong shaking: the model ignores it; the safety net waits for sequence evidence.
     auto shaking = [](double t0, double t1, double hz) {
         return [=](double t, double *a, double *w) {
             if (t >= t0 && t < t1) {
@@ -158,8 +156,8 @@ int main()
             waited = waited || d.netWaiting();
             alerted = alerted || res.newEvent;
         }
-        CHECK(waited);                      // the safety net was reached ...
-        CHECK(!alerted);                    // ... but nothing a seizure does followed
+        CHECK(waited);
+        CHECK(!alerted);
         CHECK(!d.netWaiting());             // it gave up 30 s after the shaking
         CHECK(d.update(&s[s.size() - imu::kWindowLen], imu::kWindowLen, s.back().t_ms).state == State::Monitoring);
     }
@@ -176,9 +174,7 @@ int main()
     }
     printf("smooth shaking speeding up from 3.5 to 5.5 Hz: not mistaken for slowing jerks\n");
     {
-        // Below ~4.5 Hz the jerk-onset counter sees two peaks per cycle, above it one, so its
-        // rate falls while the shaking speeds up. Without the f_dom checks this alerted by
-        // path 2 at 34 s (measured while designing them).
+        // The onset counter sees two peaks per cycle below ~4.5 Hz, one above: its rate falls here.
         auto r = run(record(50, [](double t, double *a, double *w) {
             if (t >= 10 && t < 40) {
                 const double u = t - 10;
@@ -190,7 +186,6 @@ int main()
         }));
         CHECK(r.events_s.empty());
     }
-    // A run with the model switched off: the safety net alone ("never silent").
     auto run_net_only = [](const std::vector<ImuSample> &s) {
         DetectorL2 d(false);
         Run r{{}, {}, State::Monitoring, true};
@@ -206,10 +201,8 @@ int main()
     };
     printf("model off: strong jerks that slow down, a slow tail, then stillness: one alert\n");
     {
-        // 5 g pulses from 10 s, 5 per second at first, each gap 2%% longer, until 50 s. Below
-        // 1.5 Hz (from ~35 s) the Level 1 score is 0 although the jerks go on: stillness starts
-        // ~16 s after the last Level 1 hit, as at the end of a real clonic phase, and the net
-        // must not give up (30 s after that hit) while the wrist is lying still.
+        // Below 1.5 Hz (from ~35 s) Level 1 goes quiet while the jerks go on; the net must not
+        // give up while the wrist then lies still.
         std::vector<double> times;
         for (double x = 10, gap = 1.0 / 5.0; x < 50; x += gap, gap *= 1.02) times.push_back(x);
         auto r = run_net_only(record(90, [&](double t, double *a, double *w) {
@@ -243,10 +236,10 @@ int main()
         CHECK(jerk_rate_slowing(v, n));
         for (unsigned i = 0; i < 9; i++) v[i] = 0.0f;  // only 11 rated values: not enough
         CHECK(!jerk_rate_slowing(v, n));
-        for (unsigned i = 0; i < n; i++) v[i] = 4.0f;  // steady
+        for (unsigned i = 0; i < n; i++) v[i] = 4.0f;
         t = jerk_rate_trend(v, n);
         CHECK(t.tau == 0.0f && t.change == 1.0f && !jerk_rate_slowing(v, n));
-        for (unsigned i = 0; i < n; i++) v[i] = 3.0f + 0.1f * static_cast<float>(i);   // speeding up
+        for (unsigned i = 0; i < n; i++) v[i] = 3.0f + 0.1f * static_cast<float>(i);
         CHECK(!jerk_rate_slowing(v, n));
         for (unsigned i = 0; i < n; i++) v[i] = 4.0f - 0.02f * static_cast<float>(i);  // a slow drift: 10%
         CHECK(!jerk_rate_slowing(v, n));
@@ -301,8 +294,7 @@ int main()
     }
     printf("the hardware self-test motion (xiao_hil): one alert, as the board will see it\n");
     {
-        // a still IMU from t = 1 s to 90 s; every second loop() copies the newest 208 samples
-        // and the self-test replaces them with its motion before the detector runs
+        // a still IMU; the self-test replaces each copied window with its motion
         std::vector<ImuSample> still(90 * 52);
         for (size_t i = 0; i < still.size(); i++) {
             still[i].t_ms = 1000u + static_cast<uint32_t>(static_cast<double>(i) * 1000.0 / 52.0);

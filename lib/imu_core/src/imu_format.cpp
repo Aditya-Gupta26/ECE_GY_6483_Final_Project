@@ -1,12 +1,9 @@
-// imu_format.cpp - see imu_format.h
-//
-// Format strings avoid field widths, precision and floats so they behave the same
-// under Mbed's minimal-printf (course board) and newlib (XIAO).
+// imu_format.cpp - see imu_format.h. No field widths, precision or floats, so the output is
+// the same under Mbed's minimal-printf (course board) and newlib (XIAO).
 #include <stdio.h>
 #include "imu_format.h"
 #include "imu_config.h"
 
-// snprintf returns the length it wanted to write; anything >= cap means truncated.
 static int finish(char *buf, size_t cap, int n)
 {
     if (n < 0 || (size_t)n >= cap) {
@@ -116,6 +113,6 @@ bool ImuLineReader::push(char c, const char **line)
         *line = buf;
         return true;
     }
-    if (len < sizeof(buf) - 1) buf[len++] = c;   // longer lines are cut to fit
+    if (len < sizeof(buf) - 1) buf[len++] = c;
     return false;
 }

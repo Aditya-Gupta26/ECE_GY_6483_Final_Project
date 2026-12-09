@@ -1,21 +1,11 @@
 #!/usr/bin/env python3
-"""Check a SynapSense IMU recording and print a report.
+"""Check a SynapSense IMU recording: timestamps, rate, missed, clipped and frozen samples.
 
     python3 tools/check_recording.py recording.csv
     python3 tools/check_recording.py rest.csv --rest            # also check it was still
     python3 tools/check_recording.py run.csv --max-missed 2 --rate-tol 0.05
 
-Checks, per segment (each header starts a new segment):
-  * timestamps always increase (no duplicated or reordered lines)
-  * measured sample rate is within --rate-tol of the header's odr_hz
-  * missed samples from timestamp gaps (same formula as the firmware) <= --max-missed
-  * no clipped samples (an axis at +32767 / -32768) unless --allow-saturation
-  * no frozen stretch (all six values identical for >= 3 s)
-  * with --rest: |acceleration| averages 1 g (+/-0.1 g) and the gyro is quiet
-    (mean within +/-10 dps, standard deviation under 1 dps)
-
-Exit code: 0 all checks passed, 1 a check failed, 2 the file has no usable data.
-Pure Python 3 standard library.
+Exit code: 0 pass, 1 a check failed, 2 no usable data.
 """
 
 import argparse
@@ -39,7 +29,7 @@ def mean_std(xs):
 
 
 def analyse_segment(seg):
-    """Return a dict of measurements for one segment."""
+    """Measurements for one segment, as a dict."""
     s = seg.samples
     odr = seg.odr_hz
     per = imu_csv.period_us(odr)
@@ -80,7 +70,6 @@ def analyse_segment(seg):
             r["longest_frozen_s"] = max(r["longest_frozen_s"], run / odr)
         else:
             run = 0
-    # Physical-unit statistics
     ka, kg = seg.acc_g_per_lsb, seg.gyro_dps_per_lsb
     r["acc_g"] = [mean_std([row[1 + k] * ka for row in s]) for k in range(3)]
     r["gyro_dps"] = [mean_std([row[4 + k] * kg for row in s]) for k in range(3)]

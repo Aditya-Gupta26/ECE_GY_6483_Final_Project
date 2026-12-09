@@ -1,11 +1,7 @@
-// diff_harness.cpp - exposes lib/imu_core functions to the Python differential tests.
-// Reads one command per line on stdin, answers on stdout:
-//   M prev t per                 -> imu_missed_between
-//   R n first last               -> imu_rate_millihz
-//   C t ax ay az gx gy gz        -> imu_format_csv (line as produced, ends with \n)
-//   H board odr cause ok         -> imu_format_header, then a line "END"
-//   S now ok addr who total missed sat polled i2c stalls rec frozen spur glate pulses rate skipped
-//                                -> imu_format_status
+// Serves lib/imu_core to the Python differential tests, one command per stdin line:
+//   M prev t per -> imu_missed_between; R n first last -> imu_rate_millihz;
+//   C t ax ay az gx gy gz -> imu_format_csv; H board odr cause ok -> imu_format_header, then END;
+//   S now ok addr who total missed sat polled i2c stalls rec frozen spur glate pulses rate skipped -> imu_format_status
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

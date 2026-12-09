@@ -1,16 +1,7 @@
-// characterize.cpp - characterise the Task B detector with independently generated
-// signals, and replay data/synthetic/*.csv, through the firmware's own flow (newest
-// 208 samples copied once per 1000 ms of imu time, update(window, count, now)).
-//
-//   characterize <csv files...>
-//
-// Prints tables. The few checks that can fail come from documented claims:
-//   * PART_B.md: the supplied synthetic files give one event for the seizure file and
-//     zero for rest / walking / brushing / clapping (checked at every phase of the 1 s
-//     detection grid, since the firmware's grid phase relative to the motion is arbitrary);
-//   * brief section 5: an isolated impact must not alert;
-//   * README: one event per sustained episode; sustained rhythmic shaking is detected.
-// Everything else is reported as characterisation (RISK / NOTE in the summary).
+// Characterises the detector with generated signals and replays data/synthetic/*.csv the way the
+// firmware runs it. Checks: one event for the seizure file and none for the others at every grid
+// phase, no alert on an isolated impact, one event per sustained episode. The rest is tables.
+// Usage: characterize <csv files...>
 #include "check.h"
 #include "gen.h"
 #include "imu_config.h"
@@ -39,8 +30,7 @@ struct Outcome {
     std::vector<double> event_times_s;
 };
 
-// Simulate `seconds` of motion m (onset at onset_s) sampled at `rate`; the detection
-// grid is offset from the stream start by phase_ms.
+// Simulates `seconds` of m (onset at onset_s), with the detection grid offset by phase_ms.
 static Outcome simulate(const gen::Motion &m, double seconds, double onset_s, uint32_t phase_ms, uint32_t seed,
                         double rate = 52.64)
 {
@@ -190,8 +180,7 @@ static void freq_amp_table(bool matched)
     std::printf("('!' = more than one event during one 30 s episode)\n");
 }
 
-// Fine sweep of the slow end, where clonic jerking ends up (brief: rhythmic jerking
-// that slows). Displacement amplitude A*g/w^2 shows which cells are physically plausible.
+// Fine sweep of the slow end, where clonic jerking ends up as it slows down.
 static void low_freq_table()
 {
     std::printf("\n### Slow shaking, fine sweep (matched rotation, 30 s): onset-to-alert s or '-' [max score]\n\n");
@@ -255,7 +244,7 @@ struct Activity {
     double seconds;
     double onset;
     gen::Motion m;
-    int must_not_alert;   // 1 = documented requirement (brief: isolated impacts / rest)
+    int must_not_alert;
 };
 
 static gen::Motion arm_swing(double f, double deg, double lin_g, double step_g)
@@ -365,8 +354,7 @@ static gen::Motion bursts(double f, double a, double on_s, double off_s, double 
     };
 }
 
-// Tonic-clonic-like: tonic stiffening with a fine 9 Hz tremor, then clonic jerks whose
-// rate falls f0 -> f1 and amplitude a0 -> a1 (g), with matched rotation.
+// Tonic-clonic-like: 9 Hz tremor, then clonic jerks slowing f0 -> f1 and fading a0 -> a1 (g).
 static gen::Motion tonic_clonic(double t_tonic, double t_clonic, double t_end, double f0, double f1, double a0, double a1)
 {
     return [=](double t) {

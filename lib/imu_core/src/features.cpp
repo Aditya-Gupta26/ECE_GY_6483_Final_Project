@@ -10,20 +10,18 @@
 namespace synapsense {
 namespace {
 
-constexpr float kG = imu::kAccGPerLsb;        // g per count
-constexpr float kDps = imu::kGyroDpsPerLsb;   // deg/s per count
+constexpr float kG = imu::kAccGPerLsb;
+constexpr float kDps = imu::kGyroDpsPerLsb;
 
 inline bool at_rail(int16_t v) { return v == 32767 || v == -32768; }
 
-// Envelopes for the acc/gyro coupling: the magnitude of each sample around the window mean,
-// smoothed over about 0.25 s. Static: one window at a time, never on the stack.
+// Per-sample magnitudes around the window mean; static to keep them off the stack.
 constexpr unsigned kMaxN = imu::kRingLen;
 float g_env_a[kMaxN], g_env_g[kMaxN];
 
 float g_tmp[kMaxN];
 
-// Direction-independent rhythm from the magnitude series g_env_a[0..n): autocorrelation
-// peak at lags for 0.75..6 Hz, and the jerk-timing measures. Fills the fields of f.
+// Magnitude autocorrelation peak (0.75-6 Hz) and jerk timing, from g_env_a[0..n).
 void magnitude_rhythm(unsigned n, float hz, WindowFeatures *f)
 {
     float m = 0;
@@ -56,7 +54,6 @@ void magnitude_rhythm(unsigned n, float hz, WindowFeatures *f)
             }
         }
     }
-    // jerk timing
     for (unsigned i = 0; i < n; i++) g_tmp[i] = g_env_a[i];
     const unsigned k95 = (n * 95) / 100;
     std::nth_element(g_tmp, g_tmp + k95, g_tmp + n);
@@ -71,7 +68,7 @@ void magnitude_rhythm(unsigned n, float hz, WindowFeatures *f)
         if (v <= th || v <= g_env_a[i - 1] || v < g_env_a[i + 1]) continue;
         const float t = static_cast<float>(i) / hz;
         if (count > 0 && (t - times[count - 1]) * hz < static_cast<float>(sep)) {
-            if (v > heights[count - 1]) { times[count - 1] = t; heights[count - 1] = v; }   // keep the larger
+            if (v > heights[count - 1]) { times[count - 1] = t; heights[count - 1] = v; }
             continue;
         }
         if (count < 64) { times[count] = t; heights[count] = v; count++; }
@@ -102,7 +99,7 @@ void magnitude_rhythm(unsigned n, float hz, WindowFeatures *f)
     }
 }
 
-// Pearson correlation of the two series after a trailing moving average of w samples.
+// Pearson correlation of the two envelopes after a w-sample moving average.
 float envelope_correlation(unsigned n, unsigned w)
 {
     float sa = 0, sg = 0, saa = 0, sgg = 0, sag = 0, run_a = 0, run_g = 0;
@@ -123,8 +120,7 @@ float envelope_correlation(unsigned n, unsigned w)
     return (va > 1e-12f && vg > 1e-12f) ? cov / sqrtf(va * vg) : 0.0f;
 }
 
-// Normalised autocorrelation of the mean-removed acceleration at `lag` samples, summed over
-// the three axes, divided by the lag-0 energy.
+// Normalised autocorrelation of the mean-removed acceleration at lag, summed over axes.
 float autocorr(const ImuSample *s, unsigned n, unsigned lag, const float m[3], float energy)
 {
     float cross = 0;
@@ -134,9 +130,7 @@ float autocorr(const ImuSample *s, unsigned n, unsigned lag, const float m[3], f
     return cross / energy;
 }
 
-// The stillness check (features.h `still`): | |a| - ref | < 0.05 g and every gyro sample
-// under the limit. The defaults are what the model was trained with; the wearer's
-// calibration (rest_calibration.h) may move them, within its bounds.
+// Stillness limits (features.h still); the defaults are what the model was trained with.
 float g_still_ref_g = 1.0f;
 float g_still_gyro2 = 64.0f;   // (8 deg/s)^2
 }  // namespace
@@ -165,7 +159,6 @@ bool compute_features(const ImuSample *s, unsigned n, WindowFeatures *out)
     const unsigned recent = hz_round < n ? hz_round : n;                // the newest second
     const unsigned r0 = n - recent;
 
-    // means (counts) and rails
     float am[3] = {0, 0, 0}, gm[3] = {0, 0, 0};
     for (unsigned i = 0; i < n; i++) {
         bool rail = false;
@@ -174,11 +167,10 @@ bool compute_features(const ImuSample *s, unsigned n, WindowFeatures *out)
             gm[k] += s[i].gyro[k];
             rail = rail || at_rail(s[i].acc[k]) || at_rail(s[i].gyro[k]);
         }
-        if (rail) f.clipped++;   // samples with at least one axis at a rail
+        if (rail) f.clipped++;
     }
     for (unsigned k = 0; k < 3; k++) { am[k] /= n; gm[k] /= n; }
 
-    // energy, peak-to-peak, variance, covariance, jerk, envelopes
     float acc_e = 0, gyro_e = 0, acc_e1 = 0, gyro_e1 = 0;
     float amin[3], amax[3], gmin[3], gmax[3], var[3] = {0, 0, 0};
     float C[3][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
@@ -230,15 +222,15 @@ bool compute_features(const ImuSample *s, unsigned n, WindowFeatures *out)
     }
     f.jerk_rms = sqrtf(jerk_e / (n - 1));
     f.jerk_peak = jerk_pk;
-    {   // correlation of the two envelopes, smoothed over about 0.25 s
+    {
         const unsigned w = hz_round / 4 > 0 ? hz_round / 4 : 1;
         f.acc_gyro_coupling = envelope_correlation(n, w);
     }
 
-    // direction-independent rhythm and jerk timing (uses g_env_a, filled above)
+    // uses g_env_a, filled above
     magnitude_rhythm(n, f.hz, &f);
 
-    // axis relationships: principal axis of the acceleration covariance (power iteration)
+    // principal axis of the acceleration covariance (power iteration)
     C[1][0] = C[0][1]; C[2][0] = C[0][2]; C[2][1] = C[1][2];
     const float trace = C[0][0] + C[1][1] + C[2][2];
     if (trace > 1e-9f) {
@@ -259,8 +251,8 @@ bool compute_features(const ImuSample *s, unsigned n, WindowFeatures *out)
         for (unsigned r = 0; r < 3; r++) f.axis_dir[r] = sign * v[r];
     }
 
-    // periodicity and dominant frequency (same lag range as the detector)
-    const float energy = acc_e / (kG * kG);   // lag-0 autocorrelation in counts^2
+    // periodicity and dominant frequency
+    const float energy = acc_e / (kG * kG);
     const unsigned low = (hz_round + 5) / 6, high = 2 * hz_round / 3;
     if (energy > 0 && low >= 2 && high + 1 < n) {
         float prev = autocorr(s, n, low - 1, am, energy);
@@ -282,8 +274,6 @@ bool compute_features(const ImuSample *s, unsigned n, WindowFeatures *out)
         if (f.rhythm < 0) f.rhythm = 0;
     }
 
-    // orientation and stillness over the newest second (the IMU's high-pass filter has
-    // already removed the gyroscope's offset)
     float gsum[3] = {0, 0, 0}, mag_sum = 0;
     bool still = true;
     for (unsigned i = r0; i < n; i++) {

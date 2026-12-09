@@ -1,35 +1,25 @@
-// imu_acquisition.h - Task A's interface for B (detection) and C (alerts).
-//
-// See docs/INTERFACE.md for how to use it.
+// imu_acquisition.h - the sensor acquisition's interface for the detector and the alerts.
 #pragma once
 #include <stdint.h>
 #include "imu_config.h"
 #include "imu_sample.h"
 #include "imu_status.h"
 
-// Power the IMU, configure it and start the acquisition thread. Call once at start-up.
-// Returns true if the IMU was found and configured. If it returns false the thread
-// still runs and keeps retrying (watch ImuStatus.sensor_ok), so the device stays up
-// and can report the fault.
+// Start the IMU and its thread. False if the IMU was not found; the thread keeps retrying.
 bool imu_start(void);
 
-// Copy the newest n samples into dst, oldest first. Returns how many were copied
-// (fewer than n during the first seconds after boot).
-// Thread-safe; never call from an ISR. Holds the lock only while copying.
-// B: once per second, n = imu::kWindowLen (the latest 4 s), then compute on the copy.
+// Copy the newest n samples into dst, oldest first; returns how many. Not from an ISR.
 uint32_t imu_get_latest(ImuSample *dst, uint32_t n);
 
-// For readers that must see every sample exactly once (the recorder): copy up to
-// `max` samples starting at global index first_index. See ring_copy_from() for details.
+// For readers that need every sample once (the recorder); see ring_copy_from().
 uint32_t imu_copy_from(uint32_t first_index, ImuSample *dst, uint32_t max,
                        uint32_t *actual_first);
 
-// Number of samples stored since boot (= global index of the next sample).
+// Samples stored since boot (the global index of the next one).
 uint32_t imu_total_samples(void);
 
-// Milliseconds since imu_start(): the same clock as ImuSample.t_ms. Thread-safe.
+// Milliseconds since imu_start(), the clock of ImuSample.t_ms. Thread-safe.
 uint32_t imu_now_ms(void);
 
-// Snapshot of the health counters (Lecture 12: report faults separately from alerts).
-// Thread-safe; never call from an ISR.
+// Snapshot of the health counters (Lecture 12). Not from an ISR.
 ImuStatus imu_get_status(void);

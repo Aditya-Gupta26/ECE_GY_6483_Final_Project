@@ -212,20 +212,18 @@
 
     const SERVICE_UUID = 'c6b1d0e0-3c2a-4b7f-92bc-4a5f35d60a11';
     const NOTIFY_UUID = 'c6b1d0e1-3c2a-4b7f-92bc-4a5f35d60a11';
-    // Live values (firmware lib/imu_core/src/live_values.h): their own characteristic, optional.
+    // Optional live-values characteristic (firmware live_values.h).
     const LIVE_UUID = 'c6b1d0e3-3c2a-4b7f-92bc-4a5f35d60a11';
-    // Phone -> watch commands (firmware: Alerts::takeCommand), e.g. "K,start": optional.
+    // Optional phone -> watch commands (firmware Alerts::takeCommand).
     const COMMAND_UUID = 'c6b1d0e2-3c2a-4b7f-92bc-4a5f35d60a11';
     const NAME_PREFIX = 'SynapSense';
     const $ = id => document.getElementById(id);
     let device = null, notifyChar = null, liveChar = null, commandChar = null, connected = false, busy = false;
     let deviceState = 'disconnected', demoSession = false;
     const history = [], seenPackets = new Set(), maxHistory = 100;
-    // Two-stage alert (docs/ROADMAP.md L2-8): sequence numbers the wearer cancelled on the watch,
-    // so an alert that still comes for one of them can say so.
+    // Alert sequence numbers the wearer cancelled on the watch.
     const cancelledSeqs = new Set();
-    // ... and the ones the watch asked about (P): an alert with one of these numbers came after
-    // an unanswered question; any other alert came from the model at once (no question).
+    // Sequence numbers the watch asked about (P); other alerts came from the model at once.
     const promptedSeqs = new Set();
     const stateMap = { 0:'monitoring', 1:'candidate', 2:'alert', 3:'cooldown', 4:'fault' };
     const descriptions = {
@@ -239,8 +237,7 @@
       demo: ['Demo alert','This is test'],
       responded: ['Wearer answered on the watch', 'The wearer made the "I\'m all right" gesture, so no alert was sent']
     };
-    // A cancel on the watch (C) shows this for 30 s over the ordinary states (not over an
-    // alert or a fault), so it is seen at a glance; deviceState keeps the board's real state.
+    // A cancel (C) shows 'responded' for 30 s over ordinary states; deviceState keeps the real one.
     const RESPONDED_MS = 30000;
     let respondedUntil = 0, respondedTimer = null;
     const timestamp = () => new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'});
@@ -519,7 +516,7 @@
       log('RX ' + raw);
       try { parsePacket(raw); } catch(err) { log('Bad BLE packet: ' + err.message); }
     }
-    // ---- live values: D, M, H, U, G lines (see LIVE_UUID); every field checked before use
+    // ---- live values: D, M, H, U, G, B lines; every field checked before use
     const live = { at: 0, D: null, M: null, H: null, U: null, G: null, B: null };
     const liveHistory = [];   // the last 60 D lines: {score, prob}
     const LIVE_FIELDS = { D: 6, M: 5, H: 5, U: 5, G: 4, B: 4 };
@@ -587,8 +584,7 @@
       drawLiveChart();
       updateLiveAge();
     }
-    // The battery (firmware lib/imu_core/src/battery.h): the percentage is approximate, and
-    // reads high while charging.
+    // The battery percentage is approximate and reads high while charging (firmware battery.h).
     function renderBattery() {
       const B = live.B;
       if (!B || !connected || B.mv === 0) {

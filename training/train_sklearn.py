@@ -1,19 +1,11 @@
 #!/usr/bin/env python3
-"""The ML experiments with numpy and scikit-learn (run with the project environment):
+"""Compare models with numpy and scikit-learn (set up .venv as in training/README.md):
 
-    .venv/bin/python ablations/train_sklearn.py            # all models, ablations, unseen activities
-    .venv/bin/python ablations/train_sklearn.py --quick    # fewer rows and trees
+    .venv/bin/python training/train_sklearn.py            # all models, ablations, unseen activities
+    .venv/bin/python training/train_sklearn.py --quick    # fewer rows and trees
 
-Same data, targets and evaluation as ablations/train.py (which needs no libraries), so the
-numbers compare directly; this one trains on far more rows and adds stronger models:
-  * logistic regression, a depth-4 decision tree (both small enough for the board);
-  * a random forest, histogram gradient boosting, a small neural network (MLP);
-and reports, per model: window AUC, and the event-level result on held-out test
-occurrences at the lowest threshold that keeps false alarms at or below --fa-per-hour,
-next to the Level 1 detector. Then the ablations (each feature group removed) and the
-unseen-activity tests, with gradient boosting.
-
-SYNTHETIC DATA: compares features and models with each other; not clinical sensitivity.
+Same data and evaluation as training/train.py, with more rows and stronger models.
+Synthetic data: compares features and models, not clinical sensitivity.
 """
 
 import argparse
@@ -73,7 +65,7 @@ def main(argv=None):
     if args.dataset:
         trains = [t for t in trains if args.dataset in t]
     if not trains:
-        raise SystemExit("no dataset: run python3 ablations/build_dataset.py first")
+        raise SystemExit("no dataset: run python3 training/build_dataset.py first")
     train_path = trains[-1]
     test_path = train_path.replace("train_", "test_")
     tag = os.path.basename(train_path)[6:-7]
@@ -84,7 +76,7 @@ def main(argv=None):
     keys = list(seqs)
     print(f"dataset {tag}: {len(y)} training windows ({int(y.sum())} clonic), {len(keys)} test occurrences "
           f"[{time.time() - t0:.0f} s]", flush=True)
-    # test windows, flattened once (for AUC and for scoring every model in one call)
+    # test windows, flattened once for AUC and scoring
     flat_x = np.array([x for k in keys for x in seqs[k]["x"]], dtype=np.float64)
     flat_cls = [c for k in keys for c in seqs[k]["cls"]]
     lens = [len(seqs[k]["x"]) for k in keys]
@@ -124,7 +116,7 @@ def main(argv=None):
     out_dir = os.path.join(HERE, "results", tag)
     os.makedirs(out_dir, exist_ok=True)
     lines = [f"# ML results (scikit-learn), dataset {tag}", "",
-             "Synthetic, randomised data (ablations/build_dataset.py). **Not clinical data**: these "
+             "Synthetic, randomised data (training/build_dataset.py). **Not clinical data**: these "
              "numbers compare features and models with each other.", "",
              f"Training: {len(y)} windows ({int(y.sum())} clonic). Test: {len(keys)} held-out occurrences. "
              f"Event rule: alert when the probability is at or above the threshold in {P} of the last {M} "

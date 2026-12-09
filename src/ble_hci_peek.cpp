@@ -1,12 +1,10 @@
-// ble_hci_peek.cpp - see ble_hci_peek.h.
+// ble_hci_peek.cpp - reads ArduinoBLE's private HCI buffer counts (_pendingPkt, _maxPkt).
 #if defined(SYNAPSENSE_BLE)
 #include <ArduinoBLE.h>
 #include "utility/HCI.h"
 #include "ble_hci_peek.h"
 
-// HCIClass keeps the in-flight count (_pendingPkt) and buffer total (_maxPkt) private.
-// An explicit template instantiation may name private members (C++14 [temp.explicit]/12),
-// which gives member pointers to both without editing the library.
+// An explicit instantiation may name private members (C++14 [temp.explicit]/12): no library edit.
 namespace {
 template <typename Tag, typename Tag::type Member>
 struct Grant {

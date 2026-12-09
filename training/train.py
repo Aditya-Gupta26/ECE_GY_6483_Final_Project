@@ -1,33 +1,12 @@
 #!/usr/bin/env python3
-"""Train seizure-window classifiers on the ablation dataset, evaluate them as detectors,
-and run the ablations.
+"""Train seizure-window classifiers (pure Python), evaluate them as detectors, run the ablations.
 
-    python3 ablations/train.py                 # everything; writes ablations/results/<tag>/report.md
-    python3 ablations/train.py --quick         # smaller subsample, fewer rounds
+    python3 training/train.py                 # everything; writes training/results/<tag>/report.md
+    python3 training/train.py --quick         # smaller subsample, fewer rounds
 
-Pure Python 3 standard library (no numpy available yet), so the models are small:
-  * logistic regression on standardised features (mini-batch SGD, class-balanced);
-  * a depth-4 decision tree (CART, Gini, on 32 quantile bins);
-  * boosted depth-2 trees (gradient boosting on the logistic loss, 60 rounds).
-All three are small enough to export as C for the board.
-
-Targets: a window is positive when it lies in the clonic phase (cls == "clonic"); every
-everyday-activity window, idle, rest, tonic and post window is negative; "clonic_onset"
-windows (mostly tonic samples) are left out of training.
-
-Evaluation, on the held-out test occurrences (never trained on):
-  * window level: AUC;
-  * event level: the model's probability is run through a persistence rule like the
-    detector's (alert when p >= threshold in at least P of the last M runs; one alert per
-    episode, re-armed after 10 s below the threshold). A seizure is detected if an alert
-    falls inside its label; latency is measured from the start of the jerking. Any alert in
-    an activity file is a false alarm. The operating threshold is the lowest one that keeps
-    false alarms at or below --fa-per-hour on the test negatives.
-  * the current (Level 1) detector on the same test set, for comparison;
-  * ablations: each feature group removed in turn (logistic regression and boosted trees);
-  * unseen activities: train without one activity, count false alarms on it.
-
-SYNTHETIC DATA: results compare features and models; they are not clinical sensitivity.
+Models small enough for the board: logistic regression, a depth-4 tree, boosted depth-2 trees.
+Clonic windows are positive; held-out occurrences are scored with a P-of-M persistence rule.
+Synthetic data: compares features and models, not clinical sensitivity.
 """
 
 import argparse
@@ -86,7 +65,7 @@ def derive(ix, row):
         "jerk_ratio": g("jerk_peak") / (g("jerk_rms") + 1e-3),
         "axis_share": g("axis_share"), "coupling": g("coupling"),
         "acc_mag_mean": g("acc_mag_mean"), "still": g("still"),
-        # Level 2 rhythm features (0 in datasets built before they existed)
+        # Level 2 rhythm features (0 in older datasets)
         "rhythm_mag": g0("rhythm_mag"), "f_mag": g0("f_mag"),
         "onset_regularity": g0("onset_regularity"), "onset_rate": g0("onset_rate"),
         "onset_slope": g0("onset_slope"), "onsets": g0("onsets"),
@@ -153,8 +132,7 @@ def to_bins(X, edges):
 
 
 class Tree:
-    """CART on binned features. For classification (Gini, weighted) or for regression of
-    gradients (boosting). Leaves store a value."""
+    """CART on binned features, for classification (Gini) or regression of boosting gradients."""
 
     def __init__(self, depth, min_leaf=50):
         self.depth, self.min_leaf = depth, min_leaf
@@ -298,8 +276,7 @@ def auc(scores, labels):
 
 
 def sequences(ix, rows):
-    """Test occurrences, in time order: key -> dict of feature rows (all features), classes,
-    times and the Level 1 detector's states."""
+    """Test occurrences in time order: key -> feature rows, classes, times, Level 1 states."""
     seqs = {}
     for r in rows:
         seqs.setdefault((r[ix["kind"]], r[ix["occ"]]), []).append(r)
@@ -368,7 +345,7 @@ def operating_point(seqs, probs_by_key, fa_target, P, M):
 
 
 def level1_metrics(seqs):
-    """The current detector on the same test set: an alert when its state enters Alert."""
+    """The Level 1 detector: an alert when its state enters Alert."""
     al = {}
     for key, sq in seqs.items():
         st = sq["state"]
@@ -404,7 +381,7 @@ def main(argv=None):
     p.add_argument("--train-rows", type=int, default=60000)
     p.add_argument("--fa-per-hour", type=float, default=0.5)
     p.add_argument("--persist", default="8/10", help="P/M: alert when P of the last M runs are positive")
-    p.add_argument("--dataset", help="tag of the dataset in ablations/cache (default: newest)")
+    p.add_argument("--dataset", help="tag of the dataset in training/cache (default: newest)")
     args = p.parse_args(argv)
     P, M = (int(v) for v in args.persist.split("/"))
     if args.quick:
@@ -415,7 +392,7 @@ def main(argv=None):
     if args.dataset:
         trains = [t for t in trains if args.dataset in t]
     if not trains:
-        raise SystemExit("no dataset: run python3 ablations/build_dataset.py first")
+        raise SystemExit("no dataset: run python3 training/build_dataset.py first")
     train_path = trains[-1]
     test_path = train_path.replace("train_", "test_")
     tag = os.path.basename(train_path)[6:-7]
@@ -430,7 +407,7 @@ def main(argv=None):
     os.makedirs(out_dir, exist_ok=True)
     lines = [f"# Ablation and ML results, dataset {tag}", "",
              "Synthetic data from tools/synth_eval.py, randomised (watch angle, offsets) by "
-             "ablations/build_dataset.py. **Not clinical data**: these numbers compare features and "
+             "training/build_dataset.py. **Not clinical data**: these numbers compare features and "
              "models with each other.", "",
              f"Training: {len(train_rows)} windows (subsample). Test: {len(test_seqs)} held-out occurrences. "
              f"Event rule: alert when the probability is at or above the threshold in {P} of the last "

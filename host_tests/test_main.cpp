@@ -1,6 +1,4 @@
 // Host unit tests for lib/imu_core (Lecture 12: unit testing, the first test level).
-//
-// Runs on a laptop with no board attached. Build and run with host_tests/run_tests.sh.
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -67,11 +65,9 @@ static ImuSample labelled(uint32_t label)
     return make_sample(label, (int16_t)(label & 0x7FFF), 0, 0, 0, 0, 0);
 }
 
-// ---------------------------------------------------------------------------------
 static void test_register_config()
 {
     printf("register configuration\n");
-    // Same checks as the static_asserts, at run time, plus the ODR mapping.
     CHECK_EQ(lsm6_ctrl1_xl(LSM6_ODR_52HZ, LSM6_FS_XL_16G), 0x34);
     CHECK_EQ(lsm6_ctrl2_g(LSM6_ODR_52HZ, LSM6_FS_G_2000DPS), 0x3C);
     CHECK_EQ(lsm6_ctrl1_xl(LSM6_ODR_104HZ, LSM6_FS_XL_16G), 0x44);
@@ -87,27 +83,23 @@ static void test_register_config()
         for (int fs : {0, 1, 2, 4, 6}) CHECK_EQ(lsm6_ctrl2_g((uint8_t)odr, (uint8_t)fs) & 0x01, 0);
         for (int fs = 0; fs <= 3; fs++) CHECK_EQ(lsm6_ctrl1_xl((uint8_t)odr, (uint8_t)fs) & 0x03, 0);
     }
-    // Derived configuration.
     CHECK_EQ(imu::kOdrHz, 52);
     CHECK_EQ(imu::kPeriodUs, 19231);
     CHECK_EQ(imu::kRingLen, 520);
     CHECK_EQ(imu::kWindowLen, 208);
     CHECK_EQ(imu::kFrozenRunLen, 156);
-    // Fallback poll timeout: between 1 and 1.5 periods (24 ms = 1.25 periods at 52 Hz)
+    // Poll timeout: between 1 and 1.5 periods
     CHECK_EQ(imu::kPollTimeoutMs, 24);
     CHECK(imu::kPollTimeoutMs * 1000u > imu::kPeriodUs);
     CHECK(imu::kPollTimeoutMs * 2000u < 3u * imu::kPeriodUs);
-    // A polled sample is late by up to 1.25 periods: that must not count as "missed",
-    // and the following on-time sample (0.75 periods later) neither.
+    // A sample polled 1.25 periods late, and the next on-time one, are not "missed".
     CHECK_EQ(imu_missed_between(1000, 1000 + imu::kPollTimeoutMs, imu::kPeriodUs), 0);
     CHECK_EQ(imu_missed_between(1000 + imu::kPollTimeoutMs, 1000 + 2 * 19, imu::kPeriodUs), 0);
     CHECK_EQ(LSM6_DRDY_LATCHED, 0x00);
     CHECK_EQ(imu::kRecoveryBackoffSteps, 3);
-    // Fast polling when interrupts seem dead: 7 ms at 52 Hz (0.36 periods). Every read
-    // spacing it can produce, from (period - 7 ms) to (period + 7 ms + 1 ms of
-    // processing), must count as zero missed samples.
+    // No read spacing that fast polling (7 ms) can produce counts as missed.
     CHECK_EQ(imu::kFastPollMs, 7);
-    const uint32_t P_ms_lo = imu::kPeriodUs / 1000u;          // 19
+    const uint32_t P_ms_lo = imu::kPeriodUs / 1000u;
     for (uint32_t dt = P_ms_lo - imu::kFastPollMs; dt <= P_ms_lo + 1u + imu::kFastPollMs + 1u; dt++) {
         CHECK_EQ(imu_missed_between(5000, 5000 + dt, imu::kPeriodUs), 0);
     }
@@ -116,7 +108,6 @@ static void test_register_config()
 static void test_decode()
 {
     printf("decode 12-byte burst\n");
-    // gyro: 1, -1, 0x1234 ; accel: 128 (low byte 0x80!), -128, -32768
     const uint8_t raw[12] = {
         0x01, 0x00,  0xFF, 0xFF,  0x34, 0x12,   // gyro X, Y, Z
         0x80, 0x00,  0x80, 0xFF,  0x00, 0x80,   // accel X, Y, Z
@@ -138,7 +129,6 @@ static void test_decode()
     CHECK_EQ(s.acc[1], 0);
     CHECK_EQ(s.acc[2], -32767);
 
-    // Exhaustive round trip for one axis: every 16-bit value decodes to itself.
     int mismatches = 0;
     for (int32_t v = -32768; v <= 32767; v++) {
         uint16_t u = (uint16_t)(int16_t)v;
@@ -185,17 +175,15 @@ static void test_ring_basic()
     ring_init(&r, mem, 8);
     uint32_t first = 0;
 
-    // Empty
     CHECK_EQ(ring_copy_latest(&r, out, 4), 0);
     CHECK_EQ(ring_copy_from(&r, 0, out, 4, &first), 0);
     ImuSample o, n;
     CHECK(!ring_oldest_newest(&r, &o, &n));
 
-    // Partial fill: 3 samples
     for (uint32_t i = 0; i < 3; i++) { ImuSample s = labelled(i); ring_push(&r, &s); }
     CHECK_EQ(r.count, 3);
     CHECK_EQ(r.total, 3);
-    CHECK_EQ(ring_copy_latest(&r, out, 5), 3);           // asks for more than stored
+    CHECK_EQ(ring_copy_latest(&r, out, 5), 3);
     CHECK_EQ(out[0].t_ms, 0); CHECK_EQ(out[1].t_ms, 1); CHECK_EQ(out[2].t_ms, 2);
     CHECK_EQ(ring_copy_latest(&r, out, 2), 2);
     CHECK_EQ(out[0].t_ms, 1); CHECK_EQ(out[1].t_ms, 2);
@@ -210,31 +198,26 @@ static void test_ring_basic()
     CHECK_EQ(r.head, 3);
     CHECK_EQ(ring_copy_latest(&r, out, 8), 8);
     for (uint32_t i = 0; i < 8; i++) CHECK_EQ(out[i].t_ms, 3 + i);
-    CHECK_EQ(ring_copy_latest(&r, out, 4), 4);           // window across the wrap point
+    CHECK_EQ(ring_copy_latest(&r, out, 4), 4);
     for (uint32_t i = 0; i < 4; i++) CHECK_EQ(out[i].t_ms, 7 + i);
     CHECK(ring_oldest_newest(&r, &o, &n));
     CHECK_EQ(o.t_ms, 3); CHECK_EQ(n.t_ms, 10);
 
-    // copy_from: a stored index
     CHECK_EQ(ring_copy_from(&r, 5, out, 16, &first), 6);
     CHECK_EQ(first, 5);
     for (uint32_t i = 0; i < 6; i++) CHECK_EQ(out[i].t_ms, 5 + i);
-    // copy_from: limited by max
     CHECK_EQ(ring_copy_from(&r, 5, out, 2, &first), 2);
     CHECK_EQ(out[0].t_ms, 5); CHECK_EQ(out[1].t_ms, 6);
     // copy_from: too old -> starts at the oldest stored (3), caller sees the skip
     CHECK_EQ(ring_copy_from(&r, 0, out, 16, &first), 8);
     CHECK_EQ(first, 3);
     CHECK_EQ(out[0].t_ms, 3); CHECK_EQ(out[7].t_ms, 10);
-    // copy_from: caught up and "future" indices -> nothing
     CHECK_EQ(ring_copy_from(&r, 11, out, 16, &first), 0);
     CHECK_EQ(first, 11);
     CHECK_EQ(ring_copy_from(&r, 500, out, 16, &first), 0);
-    // copy_from: the newest only
     CHECK_EQ(ring_copy_from(&r, 10, out, 16, &first), 1);
     CHECK_EQ(out[0].t_ms, 10);
 
-    // Capacity 1 still works
     ImuSample one[1];
     SampleRing r1;
     ring_init(&r1, one, 1);
@@ -255,19 +238,16 @@ static void test_ring_wraparound_of_counter()
     const uint32_t start = 0xFFFFFFF6u;   // pretend ~2.6 years of samples already happened
     r.total = start;
     for (uint32_t i = 0; i < 20; i++) { ImuSample s = labelled(start + i); ring_push(&r, &s); }
-    CHECK_EQ(r.total, (uint32_t)(start + 20u));   // wrapped to 0x0000000A
+    CHECK_EQ(r.total, (uint32_t)(start + 20u));
     CHECK_EQ(r.total, 0x0Au);
     uint32_t first = 0;
-    // Oldest stored is start + 12 = 0x00000002; ask from before the wrap -> skip to it
     CHECK_EQ(ring_copy_from(&r, 0xFFFFFFFEu, out, 16, &first), 8);
     CHECK_EQ(first, 0x02u);
     CHECK_EQ(out[0].t_ms, 0x02u);
     CHECK_EQ(out[7].t_ms, 0x09u);
-    // A stored index just after the wrap
     CHECK_EQ(ring_copy_from(&r, 0x05u, out, 16, &first), 5);
     CHECK_EQ(first, 0x05u);
     CHECK_EQ(out[0].t_ms, 0x05u);
-    // Caught up
     CHECK_EQ(ring_copy_from(&r, 0x0Au, out, 16, &first), 0);
 }
 
@@ -314,7 +294,6 @@ static void test_ring_randomized()
                     if (out[i].t_ms != exp_first + i) errors++;
                 }
             }
-            // Invariants
             if (r.count != (r.total < cap ? r.total : cap)) errors++;
             if (r.head != r.total % cap) errors++;
         }
@@ -325,24 +304,22 @@ static void test_ring_randomized()
 static void test_missed_between()
 {
     printf("gap counting (missed samples)\n");
-    const uint32_t P = imu::kPeriodUs;   // 19231 us at 52 Hz
-    CHECK_EQ(imu_missed_between(1000, 1019, P), 0);   // normal
-    CHECK_EQ(imu_missed_between(1000, 1020, P), 0);   // normal
+    const uint32_t P = imu::kPeriodUs;
+    CHECK_EQ(imu_missed_between(1000, 1019, P), 0);
+    CHECK_EQ(imu_missed_between(1000, 1020, P), 0);
     CHECK_EQ(imu_missed_between(1000, 1028, P), 0);   // 1.46 periods: jitter, not a loss
     CHECK_EQ(imu_missed_between(1000, 1029, P), 1);   // 1.51 periods: one lost
-    CHECK_EQ(imu_missed_between(1000, 1038, P), 1);   // two periods: one lost
+    CHECK_EQ(imu_missed_between(1000, 1038, P), 1);
     CHECK_EQ(imu_missed_between(1000, 1039, P), 1);
-    CHECK_EQ(imu_missed_between(1000, 1000 + 192, P), 9);   // ten periods
+    CHECK_EQ(imu_missed_between(1000, 1000 + 192, P), 9);
     CHECK_EQ(imu_missed_between(1000, 1009, P), 0);   // early (after a late one): not negative
     CHECK_EQ(imu_missed_between(1000, 1000, P), 0);
     CHECK_EQ(imu_missed_between(0xFFFFFFF0u, 0x00000003u, P), 0);   // clock wrap: dt = 19
-    CHECK_EQ(imu_missed_between(0xFFFFFFF0u, 0x00000016u, P), 1);   // clock wrap: dt = 38
-    CHECK_EQ(imu_missed_between(0, 1000, 0), 0);      // guard against a zero period
-    // 104 Hz period
+    CHECK_EQ(imu_missed_between(0xFFFFFFF0u, 0x00000016u, P), 1);
+    CHECK_EQ(imu_missed_between(0, 1000, 0), 0);
     CHECK_EQ(imu_missed_between(0, 10, 9615), 0);
     CHECK_EQ(imu_missed_between(0, 19, 9615), 1);
-    // Huge gap does not overflow
-    CHECK_EQ(imu_missed_between(0, 0xFFFFFFFFu, P), 223335618);   // checked in Python
+    CHECK_EQ(imu_missed_between(0, 0xFFFFFFFFu, P), 223335618);   // no overflow (checked in Python)
 }
 
 static void test_rate()
@@ -355,7 +332,6 @@ static void test_rate()
     CHECK_EQ(imu_rate_millihz(10, 500, 500), 0);
     CHECK_EQ(imu_rate_millihz(521, 0xFFFFFF00u, 0xFFFFFF00u + 10000u), 52000);  // wrap
     CHECK_EQ(imu_rate_millihz(1041, 0, 10000), 104000);
-    // Out of range (found by the independent tests): can't be computed -> 0
     CHECK_EQ(imu_rate_millihz(5000, 0, 1), 0);
     CHECK_EQ(imu_rate_millihz(0xFFFFFFFFu, 0, 1), 0);
     CHECK_EQ(imu_rate_millihz(4295, 0, 1), 4294000000u);   // largest that still fits
@@ -369,13 +345,12 @@ static void test_frozen()
     ImuSample same = make_sample(0, 1, 2, 3, 4, 5, 6);
     ImuSample other = make_sample(0, 1, 2, 3, 4, 5, 7);
     const uint32_t L = 5;
-    // 1 first sample + 4 repeats: not yet
     for (int i = 0; i < 5; i++) CHECK(!frozen_update(&f, &same, L));
     CHECK(frozen_update(&f, &same, L));       // 5th repeat: fires
-    for (int i = 0; i < 10; i++) CHECK(!frozen_update(&f, &same, L));   // only once
+    for (int i = 0; i < 10; i++) CHECK(!frozen_update(&f, &same, L));
     CHECK(!frozen_update(&f, &other, L));     // change resets
     for (int i = 0; i < 4; i++) CHECK(!frozen_update(&f, &other, L));
-    CHECK(frozen_update(&f, &other, L));      // a new frozen run fires again
+    CHECK(frozen_update(&f, &other, L));
     // Noise-like data never fires
     frozen_init(&f);
     int fired = 0;
@@ -408,12 +383,11 @@ static void test_format()
     CHECK_EQ(imu_format_csv(buf, 26, &s), -1);   // needs 27 bytes with the NUL
     CHECK_EQ(imu_format_csv(buf, 27, &s), 26);
 
-    // Unit conversions used by Teleplot
     CHECK_EQ(imu_acc_counts_to_mg(2049), 1000);      // 999.912 mg -> 1000
     CHECK_EQ(imu_acc_counts_to_mg(-2049), -1000);
-    CHECK_EQ(imu_acc_counts_to_mg(1), 0);            // 0.488 -> 0
-    CHECK_EQ(imu_acc_counts_to_mg(2), 1);            // 0.976 -> 1
-    CHECK_EQ(imu_acc_counts_to_mg(INT16_MAX), 15990);    // 15990.296 mg (checked in Python)
+    CHECK_EQ(imu_acc_counts_to_mg(1), 0);
+    CHECK_EQ(imu_acc_counts_to_mg(2), 1);
+    CHECK_EQ(imu_acc_counts_to_mg(INT16_MAX), 15990);
     CHECK_EQ(imu_acc_counts_to_mg(INT16_MIN), -15991);
     CHECK_EQ(imu_gyro_counts_to_mdps(1), 70);
     CHECK_EQ(imu_gyro_counts_to_mdps(INT16_MIN), -2293760);
@@ -448,8 +422,7 @@ static void test_format()
               " saturated=0 polled=0 i2c_errors=0 stalls=0 recoveries=0 frozen=0 spurious=0"
               " gyro_late=0 int1_pulses=0 rate_mhz=52000 recorder_skipped=0 free_falls=0"
               " impacts=3 orient=0x20 orient_changes=7 tilts=0 steps=1234 gestures=0\n");
-    // Worst case (448 bytes with the built-in function and gesture counters) fits the recorder's
-    // 512-byte status buffer
+    // The worst case (448 bytes) fits the recorder's 512-byte status buffer
     memset(&st, 0xFF, sizeof st);
     st.sensor_ok = true;
     n = imu_format_status(buf, sizeof buf, 0xFFFFFFFFu, &st, 0xFFFFFFFFu);

@@ -1,19 +1,6 @@
-// recorder.cpp - see recorder.h
-//
-// Output (all non-data lines start with '#'):
-//   # synapsense-imu-csv v1
-//   # board=... odr_hz=52 acc_ug_per_lsb=488 gyro_mdps_per_lsb=70 reset_cause=... imu_ok=1
-//   # columns=t_ms,ax,ay,az,gx,gy,gz
-//   123456,12,-40,2049,-3,0,7          <- one line per sample, raw counts
-//   # status t_ms=... ok=1 ... missed=0 saturated=0 ...   <- every 5 s
-//   # skipped=N                        <- only if the recorder fell more than 10 s behind
-//
-// The header is rewritten whenever a computer (re)connects, and recording restarts from
-// the newest sample. Boards that can't tell whether a computer is listening repeat it
-// every 60 s instead.
-//
-// All output goes through console_write() (console.h), so no other message can land
-// in the middle of a CSV line.
+// recorder.cpp - streams every IMU sample to the console as CSV (or Teleplot); other lines start with '#'.
+// The header is rewritten on each (re)connect, or every 60 s on boards that can't detect one.
+// All output goes through console_write(), so no other message lands mid-line.
 #include <stdio.h>
 #include <string.h>
 #include "mbed.h"
@@ -32,18 +19,17 @@ static bool        s_imu_ok = false;
 MBED_ALIGN(8) static unsigned char s_stack[4096];
 static rtos::Thread s_thread(osPriorityBelowNormal, sizeof(s_stack), s_stack, "recorder");
 
-// Static buffers, sized so a whole batch always fits (line limits are host-tested).
-static const uint32_t kBatch = 16;                // samples copied per pass
+static const uint32_t kBatch = 16;
 static const size_t   kLineMax = 128;             // longest line: Teleplot, 96 chars
 static ImuSample      s_batch[kBatch];
 static char           s_out[kBatch * kLineMax];
 static char           s_line[kLineMax];
 static char           s_text[512];                // header (< 256) or status line (worst case 448)
 
-// Write all of buf. False if nobody is listening (XIAO USB port closed).
+// False if nobody is listening (XIAO USB port closed).
 static bool emit(const char *buf, int len)
 {
-    if (len <= 0) return true;   // nothing to write
+    if (len <= 0) return true;
     return console_write(buf, (size_t)len);
 }
 
@@ -55,32 +41,31 @@ static int format_header(void)
 
 static void recorder_task(void)
 {
-    bool need_header = true;       // (re)connected: header, then start from the newest sample
+    bool need_header = true;
     uint32_t cursor = 0;           // global index of the next sample to print
-    uint32_t skipped_total = 0;    // samples lost because the recorder fell behind
+    uint32_t skipped_total = 0;
     const bool repeat_header = !board_console_detects_connection();
     auto next_status = rtos::Kernel::Clock::now();
     auto next_header = next_status + 60s;
 
     while (true) {
-        rtos::ThisThread::sleep_for(50ms);   // ~2.6 samples per pass at 52 Hz, 5.2 at 104 Hz
+        rtos::ThisThread::sleep_for(50ms);
         auto now = rtos::Kernel::Clock::now();
 
         if (need_header) {
-            if (!emit(s_text, format_header())) continue;   // not connected yet: try later
+            if (!emit(s_text, format_header())) continue;
             need_header = false;
-            cursor = imu_total_samples();             // start from the newest sample
-            next_status = now;                        // and print a status line right away
+            cursor = imu_total_samples();
+            next_status = now;
             next_header = now + 60s;
         } else if (repeat_header && now >= next_header) {
-            // Periodic repeat; the cursor stays, so no sample is skipped.
             if (!emit(s_text, format_header())) { need_header = true; continue; }
             next_header = now + 60s;
         }
 
         if (now >= next_status) {
             ImuStatus st = imu_get_status();
-            // t_ms is the current time on the samples' clock, so it stays right during an outage.
+            // IMU clock, so t_ms stays right during a sensor outage.
             int n = imu_format_status(s_text, sizeof s_text, imu_now_ms(), &st, skipped_total);
             if (!emit(s_text, n)) { need_header = true; continue; }
             next_status = now + 5s;
@@ -108,7 +93,7 @@ static void recorder_task(void)
             used += (size_t)n;
         }
         if (used > 0) {
-            if (!emit(s_out, (int)used)) { need_header = true; continue; }   // retry later
+            if (!emit(s_out, (int)used)) { need_header = true; continue; }
             cursor = first + got;
         }
     }

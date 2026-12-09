@@ -1,9 +1,5 @@
 // main_xiao.cpp - entry point on the XIAO nRF52840 Sense ("mbed" Arduino core).
-//
-// setup() runs once, then loop() is called back-to-back at normal priority, so loop() must
-// sleep or it starves lower-priority threads. printf() is not redirected to USB: Mbed prints
-// fatal errors with interrupts off, which USB serial can't do, and stray output would break
-// the recorder's CSV. Use console_printf() (console.h).
+// loop() must sleep or it starves lower-priority threads. printf() doesn't reach USB: use console_printf().
 #include <Arduino.h>
 #include "mbed.h"
 #include "app_config.h"
@@ -37,18 +33,17 @@
 // Level 2: the seizure model, with the Level 1 score as a safety net
 static synapsense::DetectorL2 s_detector;
 #else
-static synapsense::Detector s_detector;   // Level 1: the rule-based score alone
+static synapsense::Detector s_detector;
 #endif
 static ImuSample s_window[imu::kWindowLen];
 
 #if SYNAPSENSE_CALIBRATION
-// First-wear calibration (rest_calibration.h), started from the dashboard or with "K" on the
-// serial monitor. It only adjusts the stillness check, within fixed bounds, and is saved to flash.
+// First-wear calibration (rest_calibration.h): adjusts only the stillness check, saved to flash.
 #include "calibration_store.h"
 #include "features.h"
 #include "rest_calibration.h"
 static cal::Calibrator s_cal;
-static bool s_cal_stored = false;   // the values in use are stored in flash
+static bool s_cal_stored = false;
 
 static void apply_calibration(const cal::Values &v)
 {
@@ -113,25 +108,21 @@ static void finish_calibration(cal::Result r, const cal::Values &v)
 #endif
 
 #if SYNAPSENSE_TWO_STAGE
-// What the two-stage alert needs from the detector; only Level 2 has a model.
 #if SYNAPSENSE_DETECTOR_LEVEL >= 2
 static bool detector_hit(const synapsense::Result &) { return s_detector.lastHit(); }
 static float detector_probability(void) { return s_detector.probability(); }
 static unsigned detector_path(void) { return s_detector.alertPath(); }
 #else
-static bool detector_hit(const synapsense::Result &r) { return r.valid && r.score >= 70u; }   // Level 1's threshold
+static bool detector_hit(const synapsense::Result &r) { return r.valid && r.score >= 70u; }
 static float detector_probability(void) { return -1.0f; }   // no model
 static unsigned detector_path(void) { return 0; }
 #endif
 #include "two_stage.h"
 static synapsense::TwoStage s_stage;
-static uint32_t s_gestures_seen = 0;   // gesture count last seen
+static uint32_t s_gestures_seen = 0;
 #endif
 
-// Project brief section 4, step 6: save the sensor window behind each event. The 4 s window
-// is written to the console as "# ev,<csv>" lines (the recording tools skip them), after the
-// alert has gone out: with a computer listening, 208 lines take about 90 ms.
-// detected_ms is on the IMU clock, like the rows.
+// Writes the event's window as "# ev,<csv>" lines, which the recording tools skip (project brief 4.6).
 static ImuSample s_event_window[imu::kWindowLen];
 static void save_event_window(const ImuSample *window, uint32_t count, unsigned score,
                               uint32_t detected_ms)
@@ -164,8 +155,6 @@ static Alerts::State mapDetectorState(synapsense::State value)
     return Alerts::State::Fault;
 }
 
-// Battery: read every 10 s (it changes slowly), logged every minute and when charging
-// starts or stops.
 static uint32_t s_bat_mv = 0;
 static bool s_bat_charging = false;
 static uint32_t s_bat_read_ms = 0, s_bat_logged_ms = 0;
@@ -188,8 +177,6 @@ static void battery_update(uint32_t now)
     }
 }
 
-// Live values for the dashboard, once a second (live_values.h), sent best effort on their
-// own characteristic.
 static void send_live_values(const synapsense::Result &result, const ImuStatus &status)
 {
     live::Values v;
@@ -208,7 +195,7 @@ static void send_live_values(const synapsense::Result &result, const ImuStatus &
     }
     if (s_detector.netWaiting()) v.flags |= live::kLiveNetWaiting;
 #else
-    v.level1 = v.score;   // Level 1: no model, the score is the rule's
+    v.level1 = v.score;
 #endif
 #if SYNAPSENSE_TWO_STAGE
     if (s_stage.promptActive(imu_now_ms())) v.flags |= live::kLivePrompt;
@@ -241,8 +228,7 @@ static void send_live_values(const synapsense::Result &result, const ImuStatus &
 #endif
 
 #if SYNAPSENSE_TEST_POWER_CUT || SYNAPSENSE_TEST_HIL
-// Bring-up test 8: cut the IMU's power at 20 s, restore it at 22 s (self-test: 60 s / 62 s).
-// Timeout callbacks run in interrupt context (Recitation 5); one GPIO register write is fine.
+// IMU power-cut fault test. Timeout callbacks run in interrupt context (Recitation 5).
 static mbed::Timeout s_cut;
 static mbed::Timeout s_restore;
 static void cut_power(void)     { board_imu_power_set(false); }
@@ -250,13 +236,12 @@ static void restore_power(void) { board_imu_power_set(true); }
 #endif
 
 #if SYNAPSENSE_TEST_STARVE
-// Test 9b: a thread above the acquisition thread's priority that never sleeps.
 MBED_ALIGN(8) static unsigned char s_starve_stack[1024];
 static rtos::Thread s_starve(osPriorityRealtime, sizeof(s_starve_stack), s_starve_stack, "starve");
 static void starve_task(void)
 {
     rtos::ThisThread::sleep_for(30s);
-    volatile uint32_t spin = 0;   // volatile: the busy loop is not optimised away
+    volatile uint32_t spin = 0;
     while (true) {
         spin = spin + 1u;
     }
@@ -264,7 +249,6 @@ static void starve_task(void)
 #endif
 
 #if SYNAPSENSE_TEST_HIL
-// Hardware self-test (env xiao_hil; see app_config.h and docs/INTEGRATION.md).
 static uint32_t s_boot_entry_ms, s_boot_imu_ms, s_boot_ble_ms, s_boot_end_ms;
 static uint32_t s_boot_resetreas, s_boot_wdt_crv;
 static bool s_boot_wdt_running;
@@ -280,13 +264,10 @@ static void hil_sample_led(void)
     s_led_passes++;
 }
 
-// Self-test motion, written into the detector's copy of the window only. Timestamps stay
-// real, so freshness and gap checks still see the real acquisition.
+// Self-test motion, written into the detector's copy only; timestamps stay real.
 #if SYNAPSENSE_DETECTOR_LEVEL >= 2
-// Level 2: 30 s of seizure-like jerking (hil_motion.h).
 static void hil_inject(ImuSample *w, uint32_t n) { hil_motion_inject(w, n); }
 #else
-// Level 1: a vigorous 3 Hz motion from 20 to 35 s (1.5 g and 300 dps peaks).
 static void hil_inject(ImuSample *w, uint32_t n)
 {
     const float kTwoPi = 6.2831853f;
@@ -335,10 +316,9 @@ void setup()
     s_boot_wdt_crv = NRF_WDT->CRV;
 #endif
     const char *cause = board_reset_cause();   // read first, before anything can change it
-    // A watchdog left running by the previous firmware survives a soft reset (nRF52840 PS
-    // 5.3.6.8), so feed it from the start and between the slow start-up steps.
+    // A running watchdog survives a soft reset (nRF52840 PS 5.3.6.8): feed it from the start.
     board_watchdog_kick_all();
-    board_battery_init();   // battery divider pin LOW as early as possible (board_xiao.cpp)
+    board_battery_init();   // drive the divider pin LOW early (board_xiao.cpp)
     board_console_init();
 #if SYNAPSENSE_TEST_STALL
     stall_monitor_start();
@@ -390,13 +370,11 @@ void setup()
 
 void loop()
 {
-    // The loop's own watchdog channel: if the loop hangs, the board resets even while the
-    // acquisition thread keeps running.
+    // The loop's own watchdog channel: a hung loop resets the board even if acquisition runs.
     board_watchdog_kick_loop();
     STALL_MARK(1);
 #if SYNAPSENSE_TEST_STALL
-    // 'W': stop feeding the watchdog (forces a watchdog reset).
-    // 'B': 300 test notifications back to back, to fill the BLE buffers.
+    // Test keys: W stops feeding the watchdog, B floods BLE, F fakes full buffers, E fires an event.
     if (Serial.available()) {
         const int cmd = Serial.read();
         if (cmd == 'W') {
@@ -409,8 +387,6 @@ void loop()
             for (int i = 0; i < 300; i++) Alerts::sendTestEvent(1);
             console_printf("stall: burst done");
         }
-        // 'F': mark every controller buffer as in flight, as a badly timed disconnect can.
-        // 'E': a suspected event, as if the detector fired.
         if (cmd == 'F') {
             ble_hci_set_in_flight(ble_hci_buffers());
             console_printf("stall: %u of %u BLE buffers marked in flight", ble_hci_in_flight(),
@@ -445,8 +421,7 @@ void loop()
     }
 #elif defined(SYNAPSENSE_DETECTION)
 #if SYNAPSENSE_RECORDER && !SYNAPSENSE_TEST_STALL
-    // Serial commands, one per line, at most 64 characters per pass (never waits).
-    // "M<text>" writes a "# mark" line into the recording, to label activities.
+    // Serial commands, one per line, max 64 chars per pass: M<text> mark, K calibrate, P test prompt.
     static ImuLineReader s_serial_line{};
     for (int i = 0; i < 64 && Serial.available(); i++) {
         const char *cmd = nullptr;
@@ -457,12 +432,10 @@ void loop()
             if (n > 0) console_write(mark, static_cast<size_t>(n));
         }
 #if SYNAPSENSE_CALIBRATION
-        // "K": start the calibration; "K,get" and "K,clear" as the dashboard sends them.
         if ((cmd[0] == 'K' || cmd[0] == 'k') && cmd[1] == '\0') handle_command("K,start", imu_now_ms());
         else if (cmd[0] == 'K' && cmd[1] == ',') handle_command(cmd, imu_now_ms());
 #endif
 #if SYNAPSENSE_TWO_STAGE
-        // "P": a test prompt, to practise the gesture; unanswered, it ends in a test event.
         if ((cmd[0] == 'P' || cmd[0] == 'p') && cmd[1] == '\0') {
             s_stage.startTestPrompt(imu_now_ms());
             Alerts::sendPrompt();
@@ -473,8 +446,6 @@ void loop()
     }
 #endif
 #if SYNAPSENSE_TWO_STAGE
-    // The acquisition thread counts flip gestures (flip_gesture.h); a new one is passed on
-    // here and judged at the next detector run.
     {
         const ImuStatus st = imu_get_status();
         const uint32_t at = imu_now_ms();
@@ -501,8 +472,7 @@ void loop()
         hil_inject(s_window, count);
         hil_report();
 #endif
-        // Read the clock after the copy: a sample stored in between would otherwise look
-        // newer than "now" and the window would be judged stale (a false Fault).
+        // Read the clock after the copy, or a sample stored meanwhile looks newer than now.
         const uint32_t windowNow = imu_now_ms();
         const auto result = s_detector.update(status.sensor_ok ? s_window : nullptr,
                                                count, windowNow);
@@ -517,8 +487,7 @@ void loop()
 #endif
 #if defined(SYNAPSENSE_BLE)
 #if SYNAPSENSE_TWO_STAGE
-        // Two-stage alert (two_stage.h). Runs on every detector run, valid or not, so a held
-        // alert still goes out if the sensor fails during the window.
+        // Runs on every detector run, valid or not, so a held alert still goes out on a sensor fault.
         const synapsense::StageOut stage =
             s_stage.onRun(result, detector_hit(result), detector_probability(), detector_path(), windowNow);
         if (stage.prompt) Alerts::sendPrompt();
@@ -562,10 +531,9 @@ void loop()
         send_live_values(result, status);
 #endif
         STALL_MARK(12);
-        // The alert (LED, BLE) is out first; then the slower write-out of the window.
+        // The alert goes out first; the window write-out is slow.
         if (result.newEvent) save_event_window(s_window, count, result.score, windowNow);
         STALL_MARK(13);
-        // "t" is the IMU time of this run, so the replay tool can use the same windows.
         char line[96];
         const int length = std::snprintf(
             line, sizeof(line),

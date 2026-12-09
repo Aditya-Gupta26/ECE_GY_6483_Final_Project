@@ -1,20 +1,10 @@
 #!/bin/sh
-# Re-run every check that doesn't need a board:
-#   1. C++ unit tests for lib/imu_core (strict warnings + sanitizers)
-#   2. Python tests for the recording tools
-#   3. Part B replay test: the detector on every file in data/synthetic/
-#   4. The independent test suite in tests_independent/ (if present)
-#   5. The evaluation: the detector replayed on the synthetic set and the labelled
-#      recordings, compared with data/eval/baseline.json (tools/run_eval.py)
-#   6. Level 2's safety net: the firmware's DetectorL2 gives exactly the alerts of the
-#      Python prototype of its rule, with the model on and off
-#      (ablations/explore_sequence.py --check)
-#   7. Build every PlatformIO environment and make sure none of OUR files has a warning
-#      (warnings inside the framework or downloaded libraries such as ArduinoBLE are
-#      not ours and are ignored)
+# Run every check that doesn't need a board: unit and tool tests, the detector replay, the
+# independent suite (if present), the evaluation against its baselines, the Level 2 safety-net
+# parity check, and a build of every environment with no warnings in our own files.
 #
 #   sh verify.sh            # everything
-#   sh verify.sh quick      # skip the slow course-board (disco) build
+#   sh verify.sh quick      # skip the slow disco build
 set -u
 cd "$(dirname "$0")"
 PIO="$(command -v pio || echo "$HOME/.platformio/penv/bin/pio")"
@@ -38,7 +28,7 @@ else
     cat "$LOGDIR/tools.log"; fail=1
 fi
 
-step "Part B replay test (host_tests/test_motion_detector.cpp on data/synthetic)"
+step "Detector replay test (host_tests/test_motion_detector.cpp on data/synthetic)"
 if c++ -std=c++14 -Wall -Wextra -Werror -Iinclude -Ilib/imu_core/src \
         host_tests/test_motion_detector.cpp src/motion_detector.cpp \
         lib/imu_core/src/sample_checks.cpp lib/imu_core/src/imu_sample.cpp \
@@ -68,8 +58,8 @@ for level in 1 2; do
     fi
 done
 
-step "Level 2 safety net: firmware vs Python prototype (ablations/explore_sequence.py --check)"
-if python3 ablations/explore_sequence.py --check > "$LOGDIR/sequence.log" 2>&1; then
+step "Level 2 safety net: firmware vs Python prototype (training/safety_net.py --check)"
+if python3 training/safety_net.py --check > "$LOGDIR/sequence.log" 2>&1; then
     cat "$LOGDIR/sequence.log"
 else
     cat "$LOGDIR/sequence.log"; fail=1

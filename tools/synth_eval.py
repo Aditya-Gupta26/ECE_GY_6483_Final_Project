@@ -4,36 +4,8 @@
     python3 tools/synth_eval.py OUTDIR            # the standard set (fixed seeds)
     python3 tools/synth_eval.py OUTDIR --quick    # a smaller set for quick checks
 
-Every file is a recording in the firmware's CSV format plus a label file
-(<name>.labels.csv: start_ms,end_ms,label) for tools/replay/replay_detector.
-
-THESE ARE SYNTHETIC SIGNALS, NOT CLINICAL DATA. They follow the ranges in
-reports/Strengthening tonic clonic detection.md so that the detector logic can be
-checked against the published pattern; they cannot show clinical sensitivity.
-
-Seizure sequences (one per seed; ranges from the report's "Validation" section):
-  * optional quiet lead-in, then a tonic phase of 4-60 s, absent in about a quarter of
-    cases: an orientation step of 20-70 degrees, then a hold with fine trembling;
-  * a clonic phase of 15-90 s: jerks whose rate falls from 3.5-6 Hz to 0.7-2 Hz with
-    exponentially growing gaps, each jerk a short pulse, wrist amplitude 0.3-3 g RMS;
-  * in about a third of cases the jerking stops early on the sensor arm;
-  * afterwards stillness for 30-120 s in about nine in ten cases, otherwise agitation.
-
-Everyday activities, the negatives (from the report's brushing and false-alarm sections):
-  * brushing: forearm raised, strokes at one rate in 3.4-5.9 Hz with 26% stroke-to-stroke
-    spread (230 +/- 60 ms), main axis and wrist angle switching every 2-5 s, pauses to
-    rinse; gentle, normal and vigorous amplitudes;
-  * a steady hand shake at 4-6 Hz like the team's 2026-12-06 test (voluntary: no tonic
-    step, no slowing, normal movement afterwards);
-  * clapping bursts, shaking water off the hands, walking, running, hair brushing,
-    typing, wrist drops onto a table, rest, scrubbing dishes, stirring, eating (hand to
-    mouth), hammering, cycling (handlebar vibration), a car or bus ride, and sleep with
-    turning over.
-
-Model: orientation is roll/pitch of the wrist; gravity rotates with it and the gyro reads
-the angle rates, so the two sensors agree. Linear acceleration is added in the sensor
-frame. Offsets, noise, quantization (0.488 mg, 70 mdps) and 16-bit clipping as the chip.
-Pure Python 3 standard library.
+Each file is a recording in the firmware's CSV format plus <name>.labels.csv
+(start_ms,end_ms,label). Synthetic signals within published ranges, not clinical data.
 """
 
 import argparse
@@ -53,11 +25,8 @@ GYRO_NOISE_DPS = 0.15
 T0_MS = 100000          # recordings start at board time 100 s
 
 
-# ---------------------------------------------------------------------------------------
-# A timeline is a list of segments. Each segment knows its duration and returns, for a
-# local time u (seconds from its start), (roll_deg, pitch_deg, (lx, ly, lz) g) where the
-# angles are ABSOLUTE wrist angles. Segments are joined in order.
-# ---------------------------------------------------------------------------------------
+# A timeline is a list of segments, each mapping local time u (s) to
+# (roll_deg, pitch_deg, (lx, ly, lz) g) with absolute wrist angles.
 
 def smoothstep(x):
     x = min(max(x, 0.0), 1.0)
@@ -94,22 +63,21 @@ def unit(v):
 
 
 def perpendicular(v, rng):
-    """A random unit vector perpendicular to the unit vector v."""
+    """A random unit vector perpendicular to unit vector v."""
     r = unit([rng.gauss(0, 1) for _ in range(3)])
     d = sum(a * b for a, b in zip(r, v))
     return unit([a - d * b for a, b in zip(r, v)])
 
 
 def pulse(x):
-    """One jerk over x in [0, 1): the wrist is pushed one way and then brought back, so the
-    acceleration is biphasic (a sharp positive lobe, then a weaker negative one)."""
+    """One biphasic jerk over x in [0, 1): a sharp push, then a weaker return."""
     if x < 0.0 or x >= 1.0:
         return 0.0
     return math.sin(2 * math.pi * x) * math.exp(-2.0 * x)
 
 
 def seizure_timeline(rng):
-    """One seizure sequence. Returns (segments, info)."""
+    """One seizure sequence: returns (segments, info, clonic segment)."""
     info = {}
     roll0, pitch0 = rng.uniform(-20, 20), rng.uniform(-15, 15)
     segs = [still(rng.uniform(20, 40), roll0, pitch0, rng, label="rest")]
@@ -128,7 +96,7 @@ def seizure_timeline(rng):
         f_tr = rng.uniform(6, 9)
 
         def tonic_fn(u, r1=r1, p1=p1, tremor_g=tremor_g, f_tr=f_tr, t_dur=t_dur):
-            f = f_tr - (f_tr - 4.0) * (u / t_dur)          # vibratory build-up, 8 -> 4 Hz
+            f = f_tr - (f_tr - 4.0) * (u / t_dur)          # tremor slowing to 4 Hz
             w = 2 * math.pi * f * u
             a = tremor_g * smoothstep(u / 3.0)
             return (r1 + 0.6 * math.sin(w), p1 + 0.4 * math.sin(w + 1.0),
@@ -147,13 +115,9 @@ def seizure_timeline(rng):
     target_rms = math.exp(rng.uniform(math.log(0.3), math.log(3.0)))
     truncated = rng.random() < 1.0 / 3.0
     stop_at = c_dur * rng.uniform(0.6, 0.8) if truncated else c_dur
-    # A whole arm jerks: every jerk has its own direction, spread around a main axis, plus a
-    # smaller sideways part a quarter of a jerk later (the limb also rotates). Not a perfectly
-    # one-axis motion, which no real limb makes.
+    # Each jerk has its own direction around a main axis, plus a smaller, later sideways part.
     axis = unit([rng.gauss(0, 1) for _ in range(3)])
-    # How much real jerks vary in direction is not published; this covers near-identical
-    # (0.05) to clearly varying (0.3) directions. Level 1's rhythm measure depends on it a
-    # lot (docs/EVALUATION.md), which is why Level 2 needs a direction-independent rhythm.
+    # Direction spread is unpublished: cover near-identical (0.05) to clearly varying (0.3).
     spread = rng.uniform(0.05, 0.3)
     side = rng.uniform(0.1, 0.35)
     dirs = [unit([a + rng.gauss(0, spread) for a in axis]) for _ in onsets]
@@ -163,7 +127,7 @@ def seizure_timeline(rng):
     width = 0.12
 
     def raw_jerk(u):
-        """(vector acceleration before scaling, the main-axis component)"""
+        """Returns (unscaled acceleration vector, main-axis component)."""
         v = [0.0, 0.0, 0.0]
         main = 0.0
         for i, o in enumerate(onsets):
@@ -205,7 +169,7 @@ def seizure_timeline(rng):
             return (roll + 25 * math.sin(0.7 * u + ph), pitch + 15 * math.sin(0.4 * u),
                     (0.3 * math.sin(1.3 * u + ph), 0.2 * math.sin(0.9 * u), 0.15 * math.sin(2.1 * u)))
         seizure_segs.append(Segment(agit_dur, agit))
-    # one label over the whole seizure, and the clonic start point
+    # one label over the whole seizure; make_seizure adds the clonic points
     seizure_segs[0].label = "seizure"
     segs.extend(seizure_segs)
     segs.append(still(10, roll, pitch, rng))     # tail so the episode can close
@@ -218,7 +182,7 @@ def brushing_timeline(rng, level):
     f = rng.uniform(3.4, 5.9)
     dur = rng.uniform(90, 180)
     roll0, pitch0 = rng.uniform(-30, 30), rng.uniform(45, 75)     # forearm raised
-    # plan of surfaces: each 2-5 s with a new axis and wrist angle; pauses every 30-40 s
+    # strokes on changing surfaces (axis and wrist angle), with rinse pauses
     plan, t = [], 0.0
     next_pause = rng.uniform(30, 40)
     while t < dur:
@@ -363,8 +327,7 @@ def drops_timeline(rng, count):
 
 
 def irregular_timeline(name, rng, f_lo, f_hi, peak_g, dur, roll, pitch, axis_jitter=0.6, rot=12.0):
-    """Rhythmic but irregular hand work (scrubbing dishes, stirring): the rate wanders inside
-    [f_lo, f_hi], the direction wanders, with short pauses."""
+    """Irregular hand work (scrubbing, stirring): wandering rate and direction, short pauses."""
     knots = [(0.0, rng.uniform(f_lo, f_hi))]
     while knots[-1][0] < dur:
         knots.append((knots[-1][0] + rng.uniform(1.0, 3.0), rng.uniform(f_lo, f_hi)))
@@ -386,7 +349,7 @@ def irregular_timeline(name, rng, f_lo, f_hi, peak_g, dur, roll, pitch, axis_jit
         phase[0] += 2 * math.pi * rate(u) * (u - last[0])
         last[0] = u
         e = smoothstep(u / 0.5) * smoothstep((dur - u) / 0.5)
-        for pz in pauses:   # a 1.5 s pause, faded in and out (no instant jump of the wrist)
+        for pz in pauses:   # 1.5 s pauses, faded in and out
             if pz - 0.3 <= u < pz + 1.8:
                 fade = max(smoothstep((pz - u) / 0.3), smoothstep((u - pz - 1.5) / 0.3))
                 e *= 0.1 + 0.9 * fade
@@ -440,7 +403,7 @@ def hammering_timeline(rng, dur):
 
 
 def vibration_timeline(name, rng, f_lo, f_hi, g_rms, dur, roll, pitch, bumps=0.0):
-    """Vehicle or handlebar vibration: broadband 8-25 Hz shaking plus occasional bumps."""
+    """Vehicle or handlebar vibration plus occasional bumps."""
     comps = [(rng.uniform(f_lo, f_hi), rng.uniform(0, 6), [rng.gauss(0, 1) for _ in range(3)]) for _ in range(6)]
     bump_t = sorted(rng.uniform(0, dur) for _ in range(int(dur * bumps)))
 
@@ -458,7 +421,7 @@ def vibration_timeline(name, rng, f_lo, f_hi, g_rms, dur, roll, pitch, bumps=0.0
 
 
 def cycling_timeline(rng, dur):
-    cad = rng.uniform(1.0, 1.6)   # pedal cadence, Hz: the hands on the bars rock a little
+    cad = rng.uniform(1.0, 1.6)   # pedal cadence, Hz
     vib = vibration_timeline("cycling", rng, 8, 20, rng.uniform(0.1, 0.4), dur, 10, -30, bumps=0.2)
     seg = vib[1]
 
@@ -483,9 +446,7 @@ def sleep_turns_timeline(rng, dur):
     return segs
 
 
-# ---------------------------------------------------------------------------------------
-# Rendering a timeline into samples and labels
-# ---------------------------------------------------------------------------------------
+# ---- Rendering a timeline into samples and labels
 
 def render(segments, seed):
     rng = random.Random(seed * 7919 + 17)
@@ -529,8 +490,7 @@ def _q(v, per):
     return max(imu_csv.INT16_MIN, min(imu_csv.INT16_MAX, c))
 
 
-# Optional hook: a function rows -> rows applied just before a file is written (the
-# ablation dataset builder uses it to rotate the watch on the wrist, add offsets, ...).
+# Optional rows -> rows hook applied before writing (used by training/build_dataset.py).
 ROW_TRANSFORM = None
 
 
@@ -556,7 +516,7 @@ def make_seizure(outdir, seed):
     rng = random.Random(seed)
     segs, info, clonic = seizure_timeline(rng)
     rows, labs, starts, total = render(segs, seed)
-    # the seizure label spans from its first segment to the end of the stillness/agitation
+    # the seizure label runs to the end of the postictal phase
     idx0 = next(i for i, s in enumerate(segs) if s.label == "seizure")
     idx_c = segs.index(clonic)
     t_start = T0_MS + int(starts[idx0] * 1000)
@@ -595,9 +555,9 @@ def make_negative(outdir, kind, seed):
         segs, info = drops_timeline(rng, 6), {}
     elif kind == "rest":
         segs, info = [still(300, 3, -5, rng, label="rest")], {}
-    elif kind == "scrubbing":           # washing dishes, scrubbing a surface
+    elif kind == "scrubbing":
         segs, info = irregular_timeline("scrubbing", rng, 2.0, 4.5, rng.uniform(0.5, 1.5), 90, 0, 10), {}
-    elif kind == "stirring":            # stirring or whisking in a bowl
+    elif kind == "stirring":
         segs, info = irregular_timeline("stirring", rng, 1.5, 4.0, rng.uniform(0.3, 1.2), 60, 0, 0,
                                         axis_jitter=1.5, rot=20), {}
     elif kind == "eating":

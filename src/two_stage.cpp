@@ -1,4 +1,4 @@
-// two_stage.cpp - see two_stage.h.
+// two_stage.cpp - two-stage alert: prompt the wearer first, alert if there is no answer.
 #include "two_stage.h"
 
 namespace synapsense {
@@ -25,10 +25,10 @@ void TwoStage::setGestureProgress(unsigned progress, uint32_t nowMs)
 {
     underway_ = progress >= cfg_.graceProgress;
     if (!underway_) {
-        underwayInWindow_ = false;   // stalled, expired or finished: no more extra time
+        underwayInWindow_ = false;
     } else if (progress > lastProgress_ && prompted_ &&
                static_cast<uint32_t>(nowMs - promptSince_) < cfg_.windowMs) {
-        underwayInWindow_ = true;    // it moved on while the prompt was showing
+        underwayInWindow_ = true;
     }
     lastProgress_ = progress;
 }
@@ -37,7 +37,7 @@ bool TwoStage::promptActive(uint32_t nowMs) const { return promptWindowOpen(nowM
 
 void TwoStage::onGesture(uint32_t nowMs)
 {
-    if (promptWindowOpen(nowMs)) {   // only a gesture made while the prompt shows
+    if (promptWindowOpen(nowMs)) {
         gesturePending_ = true;
         gestureAt_ = nowMs;
     }
@@ -50,7 +50,7 @@ void TwoStage::startTestPrompt(uint32_t nowMs)
     prompted_ = true;
     promptSince_ = nowMs;
     test_ = true;
-    holding_ = true;     // the test event waits for the window to end, like an alert
+    holding_ = true;
     heldScore_ = 0;
 }
 
@@ -78,25 +78,22 @@ StageOut TwoStage::onRun(const Result &r, bool hit, float probability, unsigned 
     const bool direct = r.newEvent && cfg_.modelAlertsDirect && path == 1u;
     const bool earlyPrompt = !cfg_.modelAlertsDirect && hitRun_ >= cfg_.promptAfterHits;
 
-    // Stage 1: the prompt, once per episode - early (roadmap design) or when an alert that
-    // asks first arrives.
+    // Stage 1: one prompt per episode, early or when an alert that asks first arrives.
     if (inEpisode_ && !prompted_ && !alerted_ && !direct && (earlyPrompt || r.newEvent)) {
         prompted_ = true;
         promptSince_ = nowMs;
         out.prompt = true;
     }
 
-    // The detector's alert: held while the wearer can still answer.
     if (r.newEvent) {
-        test_ = false;   // a real alert during a test prompt is a real alert
+        test_ = false;
         if (direct) {
-            // a model alert goes out at once, whatever was answered before
             holding_ = false;
             alerted_ = true;
             out.alert = true;
             out.score = r.score;
         } else if (cancelled_) {
-            // the wearer answered: no alert (the re-alert rule below still applies)
+            // answered: no alert (the re-alert rule below still applies)
         } else if (promptWindowOpen(nowMs)) {
             holding_ = true;
             heldScore_ = r.score;
@@ -122,7 +119,7 @@ StageOut TwoStage::onRun(const Result &r, bool hit, float probability, unsigned 
         }
     }
 
-    // Window over (including any extra time for a gesture under way) with no answer: stage 2.
+    // Stage 2: the window (and any gesture grace time) is over with no answer.
     if (holding_ && !gesturePending_ && !promptWindowOpen(nowMs) &&
         static_cast<uint32_t>(nowMs - promptSince_) >= cfg_.windowMs) {
         holding_ = false;
@@ -147,7 +144,6 @@ StageOut TwoStage::onRun(const Result &r, bool hit, float probability, unsigned 
         }
     }
 
-    // The episode ends when the detector is back to Monitoring and nothing is pending.
     if (inEpisode_ && r.state == State::Monitoring && !holding_ && !gesturePending_) {
         endEpisode();
         out.episodeOver = true;

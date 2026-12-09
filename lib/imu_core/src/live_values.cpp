@@ -7,7 +7,6 @@ namespace live {
 namespace {
 uint32_t cap(uint32_t v, uint32_t max) { return v > max ? max : v; }
 
-// A non-negative float rounded to a whole number, capped.
 uint32_t rounded(float v, float scale, uint32_t max)
 {
     if (!(v > 0.0f)) return 0;   // also NaN

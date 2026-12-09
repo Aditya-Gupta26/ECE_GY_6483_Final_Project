@@ -1,27 +1,10 @@
 #!/usr/bin/env python3
-"""Convert the WISDM 2019 smartwatch recordings into SynapSense recordings.
+"""Convert the WISDM 2019 smartwatch recordings (UCI dataset 507, CC BY 4.0; Weiss, Fordham
+University) into SynapSense recordings, resampled from 20 Hz to 52 Hz, one label per file.
 
-    .venv/bin/python -I ablations/import_wisdm.py     # reads ablations/external/wisdm2019/
+    .venv/bin/python -I training/import_wisdm.py     # reads training/external/wisdm2019/
 
-WISDM 2019 (UCI dataset 507, CC BY 4.0; Weiss, Fordham University): 51 people, 18 activities
-of about 3 minutes each, a smartwatch on the dominant wrist, accelerometer (m/s^2) and
-gyroscope (rad/s) at 20 Hz, lines "subject,activity,timestamp_ns,x,y,z;".
-
-For every (subject, activity) this writes ablations/external/wisdm2019/converted/
-wisdm_<subject>_<activity>.csv in the firmware's CSV format plus a label file:
-  * accelerometer and gyroscope aligned on their common time span and resampled to 52 Hz
-    by linear interpolation (stretches with a gap over 0.5 s are cut out);
-  * units converted to the LSM6DS3TR-C's counts (0.488 mg, 70 mdps), clipped to 16 bits;
-  * one label over the whole file, "wisdm_<activity name>".
-
-Caveats when using these as negatives:
-  * they were sampled at 20 Hz, so nothing above 10 Hz survives, and jerk-type features are
-    smaller than at the board's 52 Hz;
-  * a different watch, worn in a different way.
-They are real human activity, which no synthetic generator is.
-
-Downloaded data is untrusted: this script only parses numbers, skips any malformed line,
-and is meant to be run with python -I.
+Downloaded data is untrusted: only numbers are parsed, so run it with python -I.
 """
 
 import math
