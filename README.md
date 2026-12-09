@@ -101,8 +101,9 @@ python3 tools/check_recording.py recording.csv
 ## Using the dashboard
 
 The dashboard is a single web page, [web/index.html](web/index.html), that talks to the
-watch over Web Bluetooth. Browsers only allow Bluetooth on secure pages, so serve it from
-your own computer:
+watch over Web Bluetooth. It is published with the website at
+<https://aditya-gupta26.github.io/ECE_GY_6483_Final_Project/dashboard/>. Browsers only allow
+Bluetooth on secure pages, so to run it from your own computer, serve it locally:
 
 ```sh
 cd web

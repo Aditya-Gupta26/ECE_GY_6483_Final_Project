@@ -45,7 +45,8 @@ The slot names are listed next to the `MEDIA` entries, with the tab each one app
 ## Publishing on GitHub Pages (free)
 
 1. On GitHub: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
-2. Merge to `main`. The workflow `.github/workflows/pages.yml` publishes `website/` on
+2. Merge to `main`. The workflow `.github/workflows/pages.yml` publishes `website/`, with
+   the dashboard `web/index.html` copied to `dashboard/`, on
    every change to it (or run it by hand from the **Actions** tab).
 3. The address is shown in the workflow run and under Settings → Pages, usually
    `https://<owner>.github.io/<repository>/`.
