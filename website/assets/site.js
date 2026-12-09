@@ -8,19 +8,11 @@
 //                  GitHub refuses files over 100 MB, so long videos are better on YouTube)
 // ---------------------------------------------------------------------------------------
 const MEDIA = {
-  'demo': '',             // Product specifications: the main demo video
-  'phone-alert': '',      // Product specifications: the alert arriving on the phone
-  'everyday': '',         // Product specifications: everyday movements, no alert
-  'assembly': '',         // Product specifications: putting the watch together
-  'photo-wrist': '',      // Product specifications: photo on the wrist
-  'photo-inside': '',     // Product specifications: photo inside the case
-  'photo-parts': '',      // Design decisions: photo of the printed parts
-  'photo-assembled': '',  // Design decisions: photo of the assembled watch
-  'two-step-answer': '',  // Technical overview: the watch asks and the wearer answers
-  'two-step-alert': '',   // Technical overview: the watch asks and nobody answers
-  'test-shake': '',       // Testing: shake test video
-  'test-selftest': '',    // Testing: hardware self-test video
-  'test-worn': '',        // Testing, physical testing: shaking with the watch worn on the wrist
+  'demo': 'media/demo.mp4',                          // Product specifications: the demo video
+  'photo-watch': 'media/watch.jpg',                  // Product specifications: the assembled watch
+  'photo-inside': 'media/inside.jpg',                // Product specifications: inside the case
+  'two-step-alert': 'media/two-step-alert.mp4',      // Technical overview: the backup rule, no answer
+  'two-step-answer': 'media/two-step-answer.mp4',    // Technical overview: the backup rule, answered
 };
 
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -44,6 +36,9 @@ function embedFor(src, label) {
     v.controls = true;
     v.preload = 'metadata';
     v.playsInline = true;
+    v.defaultPlaybackRate = 2;                       // videos start at 2x; the controls can change it
+    v.playbackRate = 2;
+    v.addEventListener('loadedmetadata', () => { v.playbackRate = v.defaultPlaybackRate; }, { once: true });
     v.setAttribute('aria-label', label);
     return v;
   }
@@ -175,51 +170,32 @@ const heroObserver = new ResizeObserver(drawHero);
 heroObserver.observe(heroSvg);
 
 // ---------------------------------------------------------------------------------------
-// One real alert, second by second (Technical overview)
+// Simulated tests, second by second (Technical overview): one chart per .trace[data-sim]
 // ---------------------------------------------------------------------------------------
-const svg = document.getElementById('trace-svg');
-if (T && svg) {
-  const acc = T.acc_g;
-  const N = acc.length;
-  const t0 = (T.first_ms - T.t0_ms) / 1000;
-  const DUR = 34;
-  const tAt = i => t0 + i / T.hz;
-  const STATES = ['Monitoring', 'Candidate', 'Alert', 'Cooldown'];
-  const COLOR = { Monitoring: 'var(--mon)', Candidate: 'var(--cand)', Alert: 'var(--alert)', Cooldown: 'var(--cool)' };
-  const evT = T.event[0], evMsg = T.event[1];
-  const onset = T.onset_s;
-  const calmT = (T.states.find(s => s[0] > evT && s[1] === 'Monitoring') || [DUR])[0];
-  const aMax = Math.ceil(Math.max(...acc) / 2) * 2;
+const SIMS = window.SYNAPSENSE_SIMS || {};
+const STATE_COLOR = { Monitoring: 'var(--mon)', Candidate: 'var(--cand)', Alert: 'var(--alert)', Cooldown: 'var(--cool)' };
+const LED = { ask: ['var(--ask)', 'Blue: asking', 'asking'], alert: ['var(--alert)', 'Red: alert', 'alert'] };
 
-  // State segments [from, to, name]
+function mountSim(root, D) {
+  const svg = root.querySelector('.fig svg');
+  const q = c => root.querySelector('.' + c);
+  const ro = { time: q('ro-time'), state: q('ro-state'), value: q('ro-value'), acc: q('ro-acc'), led: q('ro-led'), phone: q('ro-phone') };
+  const acc = D.acc, N = acc.length, DUR = D.dur, L = D.lane;
+  const tAt = i => D.first + i / D.hz;
+  const idxAt = t => Math.max(0, Math.min(N - 1, Math.round((t - D.first) * D.hz)));
+  const aMax = Math.max(2, Math.ceil(Math.max(...acc) / 2) * 2);
   const segs = [];
-  T.states.forEach((s, i) => {
-    const from = i === 0 ? 0 : s[0];
-    if (segs.length && segs[segs.length - 1][2] === s[1]) return;
+  D.runs.forEach((r, i) => {
+    const from = i === 0 ? 0 : r[0];
+    if (segs.length && segs[segs.length - 1][2] === r[1]) return;
     if (segs.length) segs[segs.length - 1][1] = from;
-    segs.push([from, DUR, s[1]]);
+    segs.push([from, DUR, r[1]]);
   });
-  // What the phone has last received at time t (state changes, then the event).
-  const msgs = [];
-  let prev = null;
-  for (const s of T.states) {
-    if (s[1] !== prev) {
-      msgs.push([prev === null ? 0 : s[0], 'S,' + STATES.indexOf(s[1])]);
-      if (s[1] === 'Alert') msgs.push([s[0], evMsg]);
-      prev = s[1];
-    }
-  }
-  const stateAt = t => { let s = T.states[0]; for (const x of T.states) if (x[0] <= t) s = x; return s; };
-  const msgAt = t => { let m = msgs[0][1]; for (const x of msgs) if (x[0] <= t) m = x[1]; return m; };
-  const idxAt = t => Math.max(0, Math.min(N - 1, Math.round((t - t0) * T.hz)));
-
-  const ro = {
-    time: document.getElementById('ro-time'), state: document.getElementById('ro-state'),
-    score: document.getElementById('ro-score'), acc: document.getElementById('ro-acc'),
-    phone: document.getElementById('ro-phone'),
-  };
-  let cur = evT;
-  let geo = null;
+  const runAt = t => { let s = D.runs[0]; for (const x of D.runs) if (x[0] <= t) s = x; return s; };
+  const msgAt = t => { let m = D.msgs[0][1]; for (const x of D.msgs) if (x[0] <= t) m = x[1]; return m; };
+  const ledAt = t => { for (const l of D.led) if (t >= l[0] && t < l[1]) return l[2]; return null; };
+  const fmt = v => v + L.unit;
+  let cur = D.focus, geo = null;
 
   function draw() {
     const W = svg.clientWidth, H = svg.clientHeight;
@@ -227,79 +203,80 @@ if (T && svg) {
     const narrow = W < 560;
     const m = { l: 40, r: 10, t: 30, b: 24 };
     const pw = W - m.l - m.r;
-    const band = 24, gap = 22;
-    const inner = H - m.t - m.b - band - 2 * gap;
-    const scH = Math.max(56, inner * 0.3);
+    const band = 22, gap = 20, bgap = 6;
+    const inner = H - m.t - m.b - 2 * band - 2 * gap - bgap;
+    const scH = Math.max(52, inner * 0.32);
     const aH = inner - scH;
-    const aTop = m.t, aBot = aTop + aH, sTop = aBot + gap, sBot = sTop + scH, bTop = sBot + gap, bBot = bTop + band;
+    const aTop = m.t, aBot = aTop + aH, sTop = aBot + gap, sBot = sTop + scH;
+    const bTop = sBot + gap, bBot = bTop + band, lTop = bBot + bgap, lBot = lTop + band;
     const x = t => m.l + Math.max(0, Math.min(DUR, t)) / DUR * pw;
     const yA = v => aBot - v / aMax * aH;
     const yS = v => sBot - v / 100 * scH;
-    geo = { x, yA, yS, aTop, bBot, m, pw };
+    geo = { x, yA, yS, m, pw };
 
     let s = '';
-    // gridlines and y labels
     for (const v of [0, aMax / 2, aMax]) {
       s += '<line x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + yA(v) + '" y2="' + yA(v) + '" stroke="var(--line)"/>';
       s += '<text x="' + (m.l - 8) + '" y="' + (yA(v) + 4) + '" text-anchor="end">' + v + (v === aMax ? ' g' : '') + '</text>';
     }
     s += '<line x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + sBot + '" y2="' + sBot + '" stroke="var(--line)"/>';
     s += '<text x="' + (m.l - 8) + '" y="' + (sBot + 4) + '" text-anchor="end">0</text>';
-    s += '<text x="' + (m.l - 8) + '" y="' + (sTop + 4) + '" text-anchor="end">100</text>';
-    s += '<line x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + yS(70) + '" y2="' + yS(70) + '" stroke="var(--muted)" stroke-dasharray="4 4"/>';
-    if (narrow) s += '<text x="' + (m.l - 8) + '" y="' + (yS(70) + 4) + '" text-anchor="end">70</text>';
-    else s += '<text x="' + (W - m.r) + '" y="' + (yS(70) - 6) + '" text-anchor="end">threshold 70</text>';
+    s += '<text x="' + (m.l - 8) + '" y="' + (sTop + 4) + '" text-anchor="end">' + fmt(100) + '</text>';
+    s += '<line x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + yS(L.threshold) + '" y2="' + yS(L.threshold) + '" stroke="var(--muted)" stroke-dasharray="4 4"/>';
+    if (narrow) s += '<text x="' + (m.l - 8) + '" y="' + (yS(L.threshold) + 4) + '" text-anchor="end">' + fmt(L.threshold) + '</text>';
+    else s += '<text x="' + (W - m.r) + '" y="' + (yS(L.threshold) - 6) + '" text-anchor="end">' + L.thrLabel + '</text>';
 
-    // acceleration trace
     let d = '';
     for (let i = 0; i < N; i++) d += (i ? 'L' : 'M') + x(tAt(i)).toFixed(1) + ' ' + yA(acc[i]).toFixed(1);
     s += '<path d="' + d + '" fill="none" stroke="var(--blue)" stroke-width="1.2" stroke-linejoin="round"/>';
 
-    // score, stepped
-    let sd = '', sa = '';
-    T.states.forEach((st, i) => {
-      const xa = x(i === 0 ? 0 : st[0]);
-      const xb = x(i + 1 < T.states.length ? T.states[i + 1][0] : DUR);
-      sd += (i ? 'L' : 'M') + xa.toFixed(1) + ' ' + yS(st[2]).toFixed(1) + 'L' + xb.toFixed(1) + ' ' + yS(st[2]).toFixed(1);
+    let sd = '';
+    D.runs.forEach((r, i) => {
+      const xa = x(i === 0 ? 0 : r[0]);
+      const xb = x(i + 1 < D.runs.length ? D.runs[i + 1][0] : DUR);
+      sd += (i ? 'L' : 'M') + xa.toFixed(1) + ' ' + yS(r[2]).toFixed(1) + 'L' + xb.toFixed(1) + ' ' + yS(r[2]).toFixed(1);
     });
-    sa = sd + 'L' + x(DUR) + ' ' + sBot + 'L' + x(0) + ' ' + sBot + 'Z';
-    s += '<path d="' + sa + '" fill="color-mix(in srgb, var(--ink) 8%, transparent)"/>';
+    s += '<path d="' + sd + 'L' + x(DUR) + ' ' + sBot + 'L' + x(0) + ' ' + sBot + 'Z" fill="color-mix(in srgb, var(--ink) 8%, transparent)"/>';
     s += '<path d="' + sd + '" fill="none" stroke="var(--ink)" stroke-width="1.6"/>';
 
-    // state band
     for (const g of segs) {
       const xa = x(g[0]), xb = x(g[1]);
-      s += '<rect x="' + xa + '" y="' + bTop + '" width="' + Math.max(0, xb - xa - 1) + '" height="' + band + '" rx="3" fill="' + COLOR[g[2]] + '"/>';
-      const label = g[2];
-      if (xb - xa > label.length * 7.6 + 12) {
-        s += '<text x="' + (xa + 6) + '" y="' + (bTop + 16) + '" style="fill:' + (g[2] === 'Alert' ? '#fff' : 'var(--ink)') + ';stroke:none">' + label + '</text>';
+      s += '<rect x="' + xa + '" y="' + bTop + '" width="' + Math.max(0, xb - xa - 1) + '" height="' + band + '" rx="3" fill="' + STATE_COLOR[g[2]] + '"/>';
+      if (xb - xa > g[2].length * 7.6 + 12) {
+        s += '<text x="' + (xa + 6) + '" y="' + (bTop + 15) + '" style="fill:' + (g[2] === 'Alert' ? '#fff' : 'var(--ink)') + ';stroke:none">' + g[2] + '</text>';
+      }
+    }
+    s += '<rect x="' + m.l + '" y="' + lTop + '" width="' + pw + '" height="' + band + '" rx="3" fill="none" stroke="var(--line)"/>';
+    const firstLed = D.led.length ? x(D.led[0][0]) : W;
+    if (firstLed - m.l > 90) s += '<text x="' + (m.l + 6) + '" y="' + (lTop + 15) + '" style="stroke:none">Watch LED off</text>';
+    for (const l of D.led) {
+      const xa = x(l[0]), xb = x(l[1]);
+      s += '<rect x="' + xa + '" y="' + lTop + '" width="' + Math.max(0, xb - xa - 1) + '" height="' + band + '" rx="3" fill="' + LED[l[2]][0] + '"/>';
+      if (xb - xa > LED[l[2]][2].length * 7.6 + 12) {
+        s += '<text x="' + (xa + 6) + '" y="' + (lTop + 15) + '" style="fill:#fff;stroke:none">' + LED[l[2]][2] + '</text>';
       }
     }
 
-    // markers: shaking starts, alert, calm again
-    const mark = (t, color, text, anchor, cls) => {
+    const mark = (t, kind, text) => {
       const xx = x(t);
-      s += '<line x1="' + xx + '" x2="' + xx + '" y1="' + (aTop - 8) + '" y2="' + bBot + '" stroke="' + color + '" stroke-width="' + (cls === 'hot' ? 2 : 1) + '"' + (cls === 'hot' ? '' : ' stroke-dasharray="3 3"') + '/>';
-      s += '<text class="' + (cls || '') + '" x="' + (xx + (anchor === 'end' ? -6 : 6)) + '" y="' + (aTop - 12) + '" text-anchor="' + anchor + '">' + text + '</text>';
+      const color = kind === 'hot' ? 'var(--alert)' : kind === 'ask' ? 'var(--ask)' : 'var(--muted)';
+      const anchor = xx > m.l + pw * 0.72 ? 'end' : (xx < m.l + pw * 0.25 || kind !== 'muted') ? 'start' : 'end';
+      const solid = kind !== 'muted';
+      s += '<line x1="' + xx + '" x2="' + xx + '" y1="' + (aTop - 8) + '" y2="' + lBot + '" stroke="' + color + '" stroke-width="' + (solid ? 2 : 1) + '"' + (solid ? '' : ' stroke-dasharray="3 3"') + '/>';
+      s += '<text class="' + (kind === 'hot' ? 'hot' : '') + '" x="' + (xx + (anchor === 'end' ? -6 : 6)) + '" y="' + (aTop - 12) + '" text-anchor="' + anchor + '"' + (kind === 'ask' ? ' style="fill:var(--ask)"' : '') + '>' + text + '</text>';
     };
-    mark(onset, 'var(--muted)', narrow ? 'shaking' : 'shaking starts', 'end');
-    mark(evT, 'var(--alert)', narrow ? 'alert' : 'alert sent, ' + (evT - onset).toFixed(1) + ' s later', 'start', 'hot');
-    mark(calmT, 'var(--muted)', narrow ? 'calm' : 'monitoring again', 'end');
+    for (const mk of D.markers) mark(mk[0], mk[3], narrow ? mk[2] : mk[1]);
 
-    // lane titles last, so their outline masks the lines behind them; on a phone they go
-    // to the right, where the recording is calm and the cursor doesn't start
     const tx = narrow ? W - m.r : m.l + 8, ta = narrow ? 'end' : 'start';
     s += '<text class="strong" x="' + tx + '" y="' + (aTop + 4) + '" text-anchor="' + ta + '">Acceleration</text>';
-    s += '<text class="strong" x="' + tx + '" y="' + (sTop + 4) + '" text-anchor="' + ta + '">' + (narrow ? 'Score' : 'Detector score') + '</text>';
-    // time axis
-    const step = narrow ? 10 : 5;
+    s += '<text class="strong" x="' + tx + '" y="' + (sTop + 4) + '" text-anchor="' + ta + '">' + (narrow ? L.short : L.title) + '</text>';
+    const step = DUR > 60 ? (narrow ? 30 : 10) : (narrow ? 10 : 5);
     for (let t = 0; t <= DUR; t += step) {
-      s += '<text x="' + x(t) + '" y="' + (bBot + 18) + '" text-anchor="' + (t === 0 ? 'start' : 'middle') + '">' + t + (t === 0 ? ' s' : '') + '</text>';
+      s += '<text x="' + x(t) + '" y="' + (lBot + 18) + '" text-anchor="' + (t === 0 ? 'start' : 'middle') + '">' + t + (t === 0 ? ' s' : '') + '</text>';
     }
-    // cursor
-    s += '<g id="cursor"><line id="cur-line" y1="' + (aTop - 4) + '" y2="' + bBot + '" stroke="var(--ink)" stroke-width="1.5"/>' +
-      '<circle id="cur-a" r="4.5" fill="var(--panel)" stroke="var(--blue)" stroke-width="2"/>' +
-      '<circle id="cur-s" r="4.5" fill="var(--panel)" stroke="var(--ink)" stroke-width="2"/></g>';
+    s += '<g><line class="cur-line" y1="' + (aTop - 4) + '" y2="' + lBot + '" stroke="var(--ink)" stroke-width="1.5"/>' +
+      '<circle class="cur-a" r="4.5" fill="var(--panel)" stroke="var(--blue)" stroke-width="2"/>' +
+      '<circle class="cur-s" r="4.5" fill="var(--panel)" stroke="var(--ink)" stroke-width="2"/></g>';
     svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
     svg.innerHTML = s;
     setCursor(cur);
@@ -307,34 +284,36 @@ if (T && svg) {
 
   function setCursor(t) {
     cur = Math.max(0, Math.min(DUR, t));
-    const st = stateAt(cur);
+    const r = runAt(cur);
     const a = acc[idxAt(cur)];
+    const led = ledAt(cur);
     ro.time.textContent = cur.toFixed(1) + ' s';
-    ro.state.textContent = st[1];
-    ro.state.style.color = st[1] === 'Alert' ? 'var(--alert)' : '';
-    ro.score.textContent = st[2];
+    ro.state.textContent = r[1];
+    ro.state.style.color = r[1] === 'Alert' ? 'var(--alert)' : '';
+    ro.value.textContent = fmt(r[2]);
     ro.acc.textContent = a.toFixed(1) + ' g';
-    ro.phone.textContent = msgAt(cur);
-    ro.phone.style.color = ro.phone.textContent.startsWith('E,') ? 'var(--alert)' : '';
+    ro.led.textContent = led ? LED[led][1] : 'Off';
+    ro.led.style.color = led ? LED[led][0] : '';
+    const msg = msgAt(cur);
+    ro.phone.textContent = msg;
+    ro.phone.style.color = msg.startsWith('E,') ? 'var(--alert)' : msg.startsWith('P,') ? 'var(--ask)' : '';
     if (!geo) return;
     const xx = geo.x(cur);
-    const line = svg.querySelector('#cur-line');
+    const line = svg.querySelector('.cur-line');
     if (!line) return;
     line.setAttribute('x1', xx); line.setAttribute('x2', xx);
-    const ca = svg.querySelector('#cur-a'), cs = svg.querySelector('#cur-s');
+    const ca = svg.querySelector('.cur-a'), cs = svg.querySelector('.cur-s');
     ca.setAttribute('cx', xx); ca.setAttribute('cy', geo.yA(a));
-    cs.setAttribute('cx', xx); cs.setAttribute('cy', geo.yS(st[2]));
+    cs.setAttribute('cx', xx); cs.setAttribute('cy', geo.yS(r[2]));
   }
 
-  const traceObserver = new ResizeObserver(draw);
-  traceObserver.observe(svg);
+  new ResizeObserver(draw).observe(svg);
 
-  // Dragging, hovering and keys move the cursor.
   let dragging = false;
   const fromEvent = e => {
     if (!geo) return;
-    const r = svg.getBoundingClientRect();
-    setCursor((e.clientX - r.left - geo.m.l) / geo.pw * DUR);
+    const rect = svg.getBoundingClientRect();
+    setCursor((e.clientX - rect.left - geo.m.l) / geo.pw * DUR);
   };
   svg.addEventListener('pointerdown', e => { stop(); dragging = true; svg.setPointerCapture(e.pointerId); fromEvent(e); });
   svg.addEventListener('pointermove', e => { if (dragging || (e.pointerType === 'mouse' && !playing)) fromEvent(e); });
@@ -347,31 +326,36 @@ if (T && svg) {
     else if (e.key === 'End') { e.preventDefault(); stop(); setCursor(DUR); }
   });
 
-  // Replay at 3x
-  const btn = document.getElementById('replay');
+  const btn = root.querySelector('.replay');
   const btnLabel = btn.querySelector('span');
+  const label = 'Replay at ' + D.speed + '× speed';
+  btnLabel.textContent = label;
   let playing = false, last = 0, raf = 0;
   function frame(now) {
     if (!playing) return;
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    setCursor(cur + dt * 3);
+    setCursor(cur + dt * D.speed);
     if (cur >= DUR) { stop(); return; }
     raf = requestAnimationFrame(frame);
   }
   function stop() {
     playing = false;
     cancelAnimationFrame(raf);
-    btnLabel.textContent = 'Replay at 3× speed';
+    btnLabel.textContent = label;
   }
   btn.addEventListener('click', () => {
     if (playing) { stop(); return; }
-    if (reduceMotion) { setCursor(evT); return; }
+    if (reduceMotion) { setCursor(D.focus); return; }
     playing = true;
     btnLabel.textContent = 'Pause';
-    if (cur >= DUR - 0.05 || cur === evT) setCursor(0);
+    if (cur >= DUR - 0.05 || cur === D.focus) setCursor(0);
     last = performance.now();
     raf = requestAnimationFrame(frame);
   });
 }
+document.querySelectorAll('.trace[data-sim]').forEach(root => {
+  const D = SIMS[root.dataset.sim];
+  if (D) mountSim(root, D);
+});
 }

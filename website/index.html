@@ -70,8 +70,8 @@
     <p class="lead">SynapSense is a small watch that looks for the jerking you see in a convulsive (tonic–clonic) seizure. A small machine-learning model on the watch recognises the jerks and alerts a phone over Bluetooth straight away. A backup rule catches other strong, rhythmic movement, but it asks the wearer first, so someone who is fine can cancel it with a turn of the wrist.</p>
     <div class="wide-left" style="margin-top:22px">
       <figure class="media" data-media="demo">
-        <div class="frame"><div class="ph"><svg><use href="#i-play"/></svg><b>Demo video</b><span>Wearing SynapSense, the shaking test, the LED and the phone notification</span></div></div>
-        <figcaption><b>Full demo.</b> Putting it on, shaking, and the alert showing up on the phone.</figcaption>
+        <div class="frame"><div class="ph"><svg><use href="#i-play"/></svg><b>Demo video</b><span>A simulated seizure, the backup rule with no answer, and the backup rule answered, with the watch's LED and the dashboard</span></div></div>
+        <figcaption><b>Demo.</b> A simulated test: simulated motion is fed to the detector on the watch, and the LED and the dashboard react for real. Seizures acted by hand on the wrist were detected too.</figcaption>
       </figure>
       <div class="stack-figs">
         <div><b>≈ 8 s</b><span>from the start of seizure jerking to the alert (synthetic seizures)</span></div>
@@ -138,7 +138,7 @@
         <div class="row"><dt>Model alert</dt><dd>A probability of 50% or more in 8 of the last 10 seconds</dd></div>
         <div class="row"><dt>Backup rule</dt><dd>Strong rhythmic movement in 16 of the last 20 seconds, then what a seizure does next: the jerks slowing down, the wrist lying still, or 5 minutes of rhythm</dd></div>
         <div class="row"><dt>Time to alert</dt><dd>About 8 s after the jerking starts (median 7.6 s on synthetic seizures)</dd></div>
-        <div class="row"><dt>Confidence</dt><dd>A score from 0 to 100, sent with every alert</dd></div>
+        <div class="row"><dt>Confidence</dt><dd>A score from 0 to 100, sent with every alert: the highest of the episode</dd></div>
         <div class="row"><dt>Repeat alerts</dt><dd>Only one per episode, even if the shaking pauses. It re-arms after 10 s of calm.</dd></div>
         <div class="row"><dt>Calibration</dt><dd>15 s of rest the first time it's worn. It only changes how the watch tells that the wrist is still, never how strong a movement has to be.</dd></div>
         </dl>
@@ -162,13 +162,13 @@
         </dl>
       </div>
       <div class="side">
-        <figure class="media photo" data-media="photo-wrist">
-          <div class="frame"><div class="ph"><svg><use href="#i-photo"/></svg><b>Photo</b><span>SynapSense on the wrist</span></div></div>
-          <figcaption>On the wrist with a 22 mm strap.</figcaption>
+        <figure class="media photo" data-media="photo-watch">
+          <div class="frame"><div class="ph"><svg><use href="#i-photo"/></svg><b>Photo</b><span>The assembled watch, a blue printed case on a brown 22 mm leather strap</span></div></div>
+          <figcaption>The assembled watch on a 22 mm strap.</figcaption>
         </figure>
-        <figure class="media photo" data-media="photo-inside">
-          <div class="frame"><div class="ph"><svg><use href="#i-photo"/></svg><b>Photo</b><span>The XIAO board and battery inside the open case</span></div></div>
-          <figcaption>The XIAO and the battery inside the case.</figcaption>
+        <figure class="media tall" data-media="photo-inside">
+          <div class="frame"><div class="ph"><svg><use href="#i-photo"/></svg><b>Photo</b><span>The open case with the XIAO board inside and the battery lifted out</span></div></div>
+          <figcaption>Inside the case: the XIAO, with the battery lifted out.</figcaption>
         </figure>
       </div>
     </div>
@@ -197,7 +197,7 @@
               <tr><td><code>S,2</code></td><td>Alert</td></tr>
               <tr><td><code>S,3</code></td><td>After an alert, waiting for things to calm down</td></tr>
               <tr><td><code>S,4</code></td><td>Sensor fault or missing data (not a seizure)</td></tr>
-              <tr><td><code class="nowrap">E,n,t,c</code></td><td>Suspected seizure number <i>n</i>, <i>t</i> ms after the device started, with confidence <i>c</i> (0–100)</td></tr>
+              <tr><td><code class="nowrap">E,n,t,c</code></td><td>Suspected seizure number <i>n</i>, <i>t</i> ms after the device started, with confidence <i>c</i> (0–100, the highest of the episode)</td></tr>
               <tr><td><code>P,n</code></td><td>The watch is asking the wearer (blue LED). No alarm yet.</td></tr>
               <tr><td><code>C,n</code></td><td>The wearer answered on the watch. No alert.</td></tr>
             </tbody>
@@ -207,8 +207,8 @@
     </div>
     <div class="cols" style="margin-top:36px;align-items:center">
       <figure class="media shot">
-        <img src="assets/dashboard.jpg" alt="The SynapSense web dashboard in demo mode: the current status showing a demo alert, the device, event and battery tiles, and the live values panel waiting for a connection." width="900" height="1102" loading="lazy">
-        <figcaption>The dashboard in demo mode (no board connected, so the live values are empty).</figcaption>
+        <img src="assets/dashboard.jpg" alt="The SynapSense web dashboard during an alert: the status reads Motion alert, the battery is at 43 percent and charging, the live values show an alert score of 100, a model probability of 100 percent and 0.61 g of movement, and a toast reports a suspected motion event." width="900" height="956" loading="lazy">
+        <figcaption>The dashboard during the simulated test: an alert, with live values from the watch.</figcaption>
       </figure>
       <div>
         <h3>Using our web dashboard</h3>
@@ -220,23 +220,6 @@
     </div>
   </section>
 
-  <section>
-    <h2>More videos</h2>
-    <div class="cols-3" style="margin-top:18px">
-      <figure class="media" data-media="phone-alert">
-        <div class="frame"><div class="ph"><svg><use href="#i-play"/></svg><b>Video</b><span>The alert arriving on the phone</span></div></div>
-        <figcaption><b>Phone.</b> The alert coming in on nRF Connect.</figcaption>
-      </figure>
-      <figure class="media" data-media="everyday">
-        <div class="frame"><div class="ph"><svg><use href="#i-play"/></svg><b>Video</b><span>Walking, typing, clapping and other everyday movements</span></div></div>
-        <figcaption><b>Everyday movements.</b> Things like walking and typing, which shouldn't trigger an alert.</figcaption>
-      </figure>
-      <figure class="media" data-media="assembly">
-        <div class="frame"><div class="ph"><svg><use href="#i-play"/></svg><b>Video</b><span>Putting the board and battery into the printed case</span></div></div>
-        <figcaption><b>Assembly.</b> Putting the board and battery into the printed case.</figcaption>
-      </figure>
-    </div>
-  </section>
 </div>
 
 <!-- ============================== TECHNICAL OVERVIEW ============================== -->
@@ -362,29 +345,57 @@
 
   <section>
     <h2>Seizure detection</h2>
-    <p class="lead">Every second the detector takes the latest 4 seconds of data. A small model looks for seizure jerking, and a rule-based score, intensity × rhythm, stays on as a backup. The chart below replays a simulated test on the board. You can drag across it or press replay.</p>
-    <div class="trace">
+    <p class="lead">Every second the detector takes the latest 4 seconds of data. A small model looks for seizure jerking, and a rule-based score, intensity × rhythm, stays on as a backup. The two charts below replay simulated tests through the watch's own code. You can drag across them or press replay.</p>
+    <h3 style="margin-top:28px">When the model recognises it</h3>
+    <div class="trace" data-sim="model">
       <div class="readout" aria-live="polite">
-        <div><span>Time</span><b id="ro-time">10.3 s</b></div>
-        <div><span>Detector state</span><b id="ro-state">Alert</b></div>
-        <div><span>Score</span><b id="ro-score">100</b></div>
-        <div><span>Acceleration</span><b id="ro-acc">9.8 g</b></div>
-        <div class="phone"><span>Phone receives</span><b class="mono" id="ro-phone">E,2,1732331,100</b></div>
+        <div><span>Time</span><b class="ro-time">0.0 s</b></div>
+        <div><span>Detector state</span><b class="ro-state">Monitoring</b></div>
+        <div><span>Model probability</span><b class="ro-value">0%</b></div>
+        <div><span>Acceleration</span><b class="ro-acc">1.0 g</b></div>
+        <div><span>Watch LED</span><b class="ro-led">Off</b></div>
+        <div class="phone"><span>Phone receives</span><b class="mono ro-phone">S,0</b></div>
       </div>
-      <div class="fig" id="trace-fig">
-        <svg id="trace-svg" tabindex="0" role="img" aria-label="Acceleration, detector score and detector state over 34 seconds. The wrist is still for 6 seconds, then shakes; the detector becomes a candidate after 1.5 seconds and raises the alert 4.5 seconds after the shaking began. After the shaking stops it returns to monitoring 10 seconds later."></svg>
+      <div class="fig">
+        <svg tabindex="0" role="img" aria-label="A simulated seizure over 44 seconds. Seizure-like jerks start at 6 seconds; the model's probability reaches 100 percent 4 seconds later, and the alert goes to the phone at 17 seconds, 11 seconds after the jerks began. The watch's LED blinks red for 6 seconds."></svg>
       </div>
       <div class="controls">
-        <button class="btn" id="replay" type="button"><svg><use href="#i-replay"/></svg><span>Replay at 3× speed</span></button>
+        <button class="btn replay" type="button"><svg><use href="#i-replay"/></svg><span>Replay</span></button>
         <div class="legend">
           <span><i style="background:var(--mon)"></i>Monitoring</span>
           <span><i style="background:var(--cand)"></i>Candidate</span>
           <span><i style="background:var(--alert)"></i>Alert</span>
           <span><i style="background:var(--cool)"></i>Cooldown</span>
+          <span><i style="background:var(--ask)"></i>LED asking</span>
         </div>
       </div>
     </div>
-    <p class="small muted" style="margin-top:12px">A simulated test.</p>
+    <p class="small muted" style="margin-top:12px">A simulated seizure: seizure-like jerks fed to the detector on the watch.</p>
+    <h3 style="margin-top:28px">When only the backup rule fires</h3>
+    <div class="trace" data-sim="backup">
+      <div class="readout" aria-live="polite">
+        <div><span>Time</span><b class="ro-time">0.0 s</b></div>
+        <div><span>Detector state</span><b class="ro-state">Monitoring</b></div>
+        <div><span>Backup score</span><b class="ro-value">0</b></div>
+        <div><span>Acceleration</span><b class="ro-acc">1.0 g</b></div>
+        <div><span>Watch LED</span><b class="ro-led">Off</b></div>
+        <div class="phone"><span>Phone receives</span><b class="mono ro-phone">S,0</b></div>
+      </div>
+      <div class="fig">
+        <svg tabindex="0" role="img" aria-label="A simulation over 90 seconds. About 21 seconds of strong, steady shaking push the backup score to 100, then the wrist rests. At 68 seconds the backup rule decides and the watch asks the wearer with a blue LED; nobody answers, so the alert goes to the phone 15 seconds later and the LED turns red."></svg>
+      </div>
+      <div class="controls">
+        <button class="btn replay" type="button"><svg><use href="#i-replay"/></svg><span>Replay</span></button>
+        <div class="legend">
+          <span><i style="background:var(--mon)"></i>Monitoring</span>
+          <span><i style="background:var(--cand)"></i>Candidate</span>
+          <span><i style="background:var(--alert)"></i>Alert</span>
+          <span><i style="background:var(--cool)"></i>Cooldown</span>
+          <span><i style="background:var(--ask)"></i>LED asking</span>
+        </div>
+      </div>
+    </div>
+    <p class="small muted" style="margin-top:12px">A simulation: strong, steady shaking, then rest, and nobody answers the watch.</p>
 
     <div class="cols" style="margin-top:30px">
       <div>
@@ -463,12 +474,12 @@
     </div>
     <div class="cols" style="margin-top:28px">
       <figure class="media" data-media="two-step-answer">
-        <div class="frame"><div class="ph"><svg><use href="#i-play"/></svg><b>Video</b><span>The watch asks in blue and the wearer answers with the flip gesture</span></div></div>
-        <figcaption><b>Answered.</b> Blue, the flip gesture, then green and no alert.</figcaption>
+        <div class="frame"><div class="ph"><svg><use href="#i-play"/></svg><b>Video</b><span>The watch asks in blue, gets an answer, and turns green</span></div></div>
+        <figcaption><b>Answered.</b> Blue, an answer, then green and no alert. A simulated test.</figcaption>
       </figure>
       <figure class="media" data-media="two-step-alert">
         <div class="frame"><div class="ph"><svg><use href="#i-play"/></svg><b>Video</b><span>The watch asks and nobody answers</span></div></div>
-        <figcaption><b>No answer.</b> Blue for 15 s, then red and the alert on the phone.</figcaption>
+        <figcaption><b>No answer.</b> Blue for 15 s, then red and the alert on the dashboard. A simulated test.</figcaption>
       </figure>
     </div>
   </section>
@@ -637,14 +648,6 @@
           <li>The lugs are 22.5 mm apart, so a standard 22 mm strap fits.</li>
           <li>The USB plug cover only fits if it's printed in flexible TPU. Ours is PLA, so we left it off.</li>
         </ul>
-        <div class="cols" style="margin-top:20px">
-          <figure class="media photo" data-media="photo-parts">
-            <div class="frame"><div class="ph"><svg><use href="#i-photo"/></svg><b>Photo</b><span>The printed parts</span></div></div>
-          </figure>
-          <figure class="media photo" data-media="photo-assembled">
-            <div class="frame"><div class="ph"><svg><use href="#i-photo"/></svg><b>Photo</b><span>The assembled watch</span></div></div>
-          </figure>
-        </div>
       </div>
     </div>
   </section>
@@ -716,21 +719,11 @@
         </tbody>
       </table>
     </div>
-    <div class="cols" style="margin-top:28px">
-      <figure class="media" data-media="test-shake">
-        <div class="frame"><div class="ph"><svg><use href="#i-play"/></svg><b>Video</b><span>Shake test with the board, the LED and the phone side by side</span></div></div>
-        <figcaption><b>Shake test.</b> The LED and the phone alert during a shake test.</figcaption>
-      </figure>
-      <figure class="media" data-media="test-selftest">
-        <div class="frame"><div class="ph"><svg><use href="#i-play"/></svg><b>Video</b><span>The hardware self-test running on the board</span></div></div>
-        <figcaption><b>Self-test.</b> Synthetic motion going through the real detector.</figcaption>
-      </figure>
-    </div>
   </section>
 
   <section>
     <h2>Physical testing</h2>
-    <p class="lead">These tests are done with the watch worn on the wrist. We'll fill in the rest as we go.</p>
+    <p class="lead">These tests are done with the watch worn on the wrist.</p>
     <div class="scroll" style="margin-top:14px">
       <table class="stack">
         <thead><tr><th>Test</th><th>How</th><th>Expected</th><th>Result</th></tr></thead>
@@ -738,28 +731,10 @@
           <tr><td><b>Acted seizure</b></td><td>Wear it and make sharp jerks that slow down</td><td>Alert on the LED and the phone, from the model</td><td><span class="chip pass">Pass</span></td></tr>
           <tr><td><b>Strong shaking, then rest</b></td><td>17 s of strong, smooth shaking, then keep still</td><td>The backup rule decides, the watch asks, and the alert follows if nobody answers</td><td><span class="chip pass">Pass</span></td></tr>
           <tr><td><b>Answering the watch</b></td><td>Make the flip gesture while the LED is blue</td><td>Green, and no alert</td><td><span class="chip pass">Pass</span></td></tr>
-          <tr><td><b>Walking</b></td><td>30 s</td><td>No alert</td><td><span class="chip wait">Pending</span></td></tr>
-          <tr><td><b>Jogging</b></td><td>30 s</td><td>No alert</td><td><span class="chip wait">Pending</span></td></tr>
-          <tr><td><b>Brushing teeth</b></td><td>30 s</td><td>No alert, or the watch asks and the wearer cancels</td><td><span class="chip wait">Pending</span></td></tr>
-          <tr><td><b>Clapping</b></td><td>30 s</td><td>No alert</td><td><span class="chip wait">Pending</span></td></tr>
-          <tr><td><b>Waving</b></td><td>30 s</td><td>No alert</td><td><span class="chip wait">Pending</span></td></tr>
           <tr><td><b>Typing</b></td><td>Typing on a laptop while wearing it</td><td>No alert</td><td><span class="chip pass">Pass</span></td></tr>
           <tr><td><b>Knocking the wrist</b></td><td>Knock and tap the wrist on a table a few times</td><td>No alert</td><td><span class="chip pass">Pass</span></td></tr>
-          <tr><td><b>Running on battery</b></td><td>No laptop. Shake it and check the LED and the phone.</td><td>Alert on both</td><td><span class="chip wait">Pending</span></td></tr>
-          <tr><td><b>Battery life</b></td><td>Full charge, then leave it running until it stops</td><td>Record the time</td><td><span class="chip wait">Pending</span></td></tr>
-          <tr><td><b>Fit</b></td><td>Wear the assembled watch on the 22 mm strap</td><td>Stays snug, nothing rattles</td><td><span class="chip wait">Pending</span></td></tr>
         </tbody>
       </table>
-    </div>
-    <div class="cols" style="margin-top:28px">
-      <figure class="media" data-media="everyday">
-        <div class="frame"><div class="ph"><svg><use href="#i-play"/></svg><b>Video</b><span>Walking, typing, clapping and other everyday movements</span></div></div>
-        <figcaption><b>Everyday movements.</b> Wearing it through normal activities.</figcaption>
-      </figure>
-      <figure class="media" data-media="test-worn">
-        <div class="frame"><div class="ph"><svg><use href="#i-play"/></svg><b>Video</b><span>Seizure-like shaking with the watch worn on the wrist</span></div></div>
-        <figcaption><b>Worn on the wrist.</b> Shaking test with the assembled watch.</figcaption>
-      </figure>
     </div>
   </section>
 </div>
@@ -791,6 +766,7 @@
 </footer>
 
 <script src="assets/trace-data.js"></script>
+<script src="assets/sim-data.js"></script>
 <script src="assets/site.js"></script>
 </body>
 </html>

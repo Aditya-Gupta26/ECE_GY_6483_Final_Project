@@ -1,7 +1,7 @@
 /* VOICE   a product demo site for a course project: calm, exact, a little clinical
    IDEA    a medical-device product page whose texture is the device's own signal
    PICTURE the opening band: stacked traces of our real shake-test recording behind the name;
-           inside, a live replay of that recording (motion, score, state)
+           inside, replays of two simulated tests (motion, score, state, LED)
    COLOUR  white ground, deep-to-light blue fields, one orange for "alert"
    TYPE    Geist for everything, Geist Mono for UUIDs and messages
    LAYOUT  laptop: full-width band (about 55% of the screen), names, intro, sticky tabs,
@@ -20,6 +20,7 @@
   --alert: light-dark(#e2470b, #ff6a2b);
   --cand: light-dark(#86abf6, #4a78d8);
   --cool: light-dark(#b8c5da, #3b4c68);
+  --ask: light-dark(#2f6fed, #5b9bff);
   --mon: light-dark(#e4ebf6, #1b2940);
   --pass: light-dark(#17703f, #5fd394);
   --pass-bg: light-dark(#e3f4ea, #12301f);
@@ -190,7 +191,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
 
 /* Replay figure */
 .trace { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: clamp(14px, 2.4vw, 24px); margin-top: 18px; }
-.readout { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px 18px; }
+.readout { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px 18px; }
 .readout div { display: grid; gap: 2px; }
 .readout span { font-size: 13px; color: var(--muted); }
 .readout b { font-size: clamp(20px, 2.2vw, 28px); line-height: 1.1; font-weight: 600; letter-spacing: -.01em; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -201,6 +202,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
 .fig > svg:focus-visible { outline: 2px solid var(--blue); outline-offset: 4px; border-radius: 6px; }
 .fig svg text { font: 13px "Geist", system-ui, sans-serif; fill: var(--muted); paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; }
 .fig svg text.strong { fill: var(--ink); font-weight: 600; }
+.fig svg text.hot { fill: var(--alert); font-weight: 600; }
 .fig svg text.hot { fill: var(--alert); font-weight: 600; }
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin-top: 12px; }
 .btn { appearance: none; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 18px; border-radius: 999px; border: 1px solid var(--blue); background: var(--blue); color: #fff; font: 600 15px/1 inherit; font-family: inherit; cursor: pointer; }

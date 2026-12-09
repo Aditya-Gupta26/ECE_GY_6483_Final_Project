@@ -7,10 +7,14 @@ with four tabs: Product specifications, Technical overview, Design decisions, Te
 |---|---|
 | `index.html` | All the text, the team names and the four tabs |
 | `assets/style.css` | Layout and colours (light and dark) |
-| `assets/site.js` | Tabs, the cover texture, the alert replay, and the `MEDIA` list for videos and photos |
-| `assets/trace-data.js` | 34 s of the real shake test (`data/recordings/2026-12-06_phone_shake_tests.csv`, board time 1722–1756 s) used by the replay and the opening texture |
+| `assets/site.js` | Tabs, the cover texture, the two simulation charts, and the `MEDIA` list for videos and photos |
+| `assets/trace-data.js` | 34 s of a real shake test (`data/recordings/2026-12-06_phone_shake_tests.csv`), used for the opening texture |
+| `assets/sim-data.js` | The two simulation charts: the board's self-test motion (model alert) and strong shaking then rest recorded on the wrist (backup rule, watch asks, no answer), both run through the firmware's detector and two-step alert code at the board's run times |
 | `assets/enclosure-exploded.png` | Case assembly render |
-| `assets/dashboard.jpg` | Screenshot of the web dashboard's demo alert |
+| `assets/dashboard.jpg` | The web dashboard during the simulated test, with live values |
+| `media/demo.mp4` | The demo video: a simulated seizure, the backup rule with no answer, and the backup rule answered (the dashboard with the watch's LED in the corner) |
+| `media/two-step-alert.mp4`, `media/two-step-answer.mp4` | The demo's two backup-rule parts on their own, for the two-step alert section |
+| `media/watch.jpg`, `media/inside.jpg` | Photos of the assembled watch and of the inside of the case (metadata removed) |
 
 ## Preview on your computer
 
