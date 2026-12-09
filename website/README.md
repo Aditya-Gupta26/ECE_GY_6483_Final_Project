@@ -14,6 +14,7 @@ with four tabs: Product specifications, Technical overview, Design decisions, Te
 | `assets/dashboard.jpg` | The web dashboard during the simulated test, with live values |
 | `media/demo.mp4` | The demo video: a simulated seizure, the backup rule with no answer, and the backup rule answered (the dashboard with the watch's LED in the corner) |
 | `media/two-step-alert.mp4`, `media/two-step-answer.mp4` | The demo's two backup-rule parts on their own, for the two-step alert section |
+| `SynapSense_User_Guide.pdf` | The one-page user guide: setup, the lights, what happens during a seizure, specifications |
 | `media/watch.jpg`, `media/inside.jpg` | Photos of the assembled watch and of the inside of the case (metadata removed) |
 
 ## Preview on your computer

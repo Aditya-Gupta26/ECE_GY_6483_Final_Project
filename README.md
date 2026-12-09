@@ -9,6 +9,8 @@ or emergency care.
 
 Project website: <https://aditya-gupta26.github.io/ECE_GY_6483_Final_Project/>
 
+One-page user guide: [SynapSense_User_Guide.pdf](website/SynapSense_User_Guide.pdf)
+
 ## What it can and cannot do
 
 SynapSense looks for the repeated, sharp wrist jerks of a convulsive seizure, which usually
