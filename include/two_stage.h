@@ -32,7 +32,7 @@ struct StageOut {
     bool test = false;         // ...from a test prompt: send "T" instead
     bool afterCancel = false;  // ...after a cancel (the re-alert rule)
     bool episodeOver = false;  // the episode ended: the next one gets a new prompt
-    unsigned score = 0;
+    unsigned score = 0;        // the alert's score: the episode's highest
 };
 
 class TwoStage {
@@ -67,6 +67,7 @@ private:
     bool test_ = false;
     bool holding_ = false;
     unsigned heldScore_ = 0;
+    unsigned peakScore_ = 0;        // highest valid score in this episode
     bool alerted_ = false;
     bool cancelled_ = false;
     bool gesturePending_ = false;

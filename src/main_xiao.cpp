@@ -227,6 +227,20 @@ static void send_live_values(const synapsense::Result &result, const ImuStatus &
 }
 #endif
 
+#if defined(SYNAPSENSE_DETECTION) && SYNAPSENSE_RECORDER && !SYNAPSENSE_TEST_STALL
+// Demo commands: D = a simulated seizure, B = steady strong shaking for the backup rule. Only the
+// detector's window copy changes; the LED, Bluetooth and the dashboard react for real.
+static char s_demo = 0;
+static uint32_t s_demo_start = 0;
+static void demo_inject(ImuSample *w, uint32_t n, uint32_t now)
+{
+    if (!s_demo) return;
+    if (static_cast<int32_t>(now - s_demo_start) > 40000) { s_demo = 0; return; }
+    if (s_demo == 'D') hil_motion_inject_from(w, n, s_demo_start);
+    else hil_shaking_inject(w, n, s_demo_start);
+}
+#endif
+
 #if SYNAPSENSE_TEST_POWER_CUT || SYNAPSENSE_TEST_HIL
 // IMU power-cut fault test. Timeout callbacks run in interrupt context (Recitation 5).
 static mbed::Timeout s_cut;
@@ -421,7 +435,8 @@ void loop()
     }
 #elif defined(SYNAPSENSE_DETECTION)
 #if SYNAPSENSE_RECORDER && !SYNAPSENSE_TEST_STALL
-    // Serial commands, one per line, max 64 chars per pass: M<text> mark, K calibrate, P test prompt.
+    // Serial commands, one per line, max 64 chars per pass: M<text> mark, K calibrate, P test prompt,
+    // D / B demo motion, G a simulated gesture.
     static ImuLineReader s_serial_line{};
     for (int i = 0; i < 64 && Serial.available(); i++) {
         const char *cmd = nullptr;
@@ -435,7 +450,20 @@ void loop()
         if ((cmd[0] == 'K' || cmd[0] == 'k') && cmd[1] == '\0') handle_command("K,start", imu_now_ms());
         else if (cmd[0] == 'K' && cmd[1] == ',') handle_command(cmd, imu_now_ms());
 #endif
+        if ((cmd[0] == 'D' || cmd[0] == 'B') && cmd[1] == '\0') {
+            s_demo = cmd[0];
+            s_demo_start = imu_now_ms() + 1000u;
+            console_printf("demo: %s from t_ms=%lu", cmd[0] == 'D' ? "simulated seizure" : "steady strong shaking",
+                           static_cast<unsigned long>(s_demo_start));
+        }
 #if SYNAPSENSE_TWO_STAGE
+        if (cmd[0] == 'G' && cmd[1] == '\0') {   // demo: a simulated flip gesture
+            const uint32_t at = imu_now_ms();
+            const bool armed = s_stage.promptActive(at);
+            s_stage.onGesture(at);
+            console_printf("demo: simulated gesture at t_ms=%lu (%s)", static_cast<unsigned long>(at),
+                           armed ? "prompt showing: judged at the next detector run" : "no prompt: ignored");
+        }
         if ((cmd[0] == 'P' || cmd[0] == 'p') && cmd[1] == '\0') {
             s_stage.startTestPrompt(imu_now_ms());
             Alerts::sendPrompt();
@@ -471,6 +499,9 @@ void loop()
 #if SYNAPSENSE_TEST_HIL
         hil_inject(s_window, count);
         hil_report();
+#endif
+#if SYNAPSENSE_RECORDER && !SYNAPSENSE_TEST_STALL
+        demo_inject(s_window, count, imu_now_ms());
 #endif
         // Read the clock after the copy, or a sample stored meanwhile looks newer than now.
         const uint32_t windowNow = imu_now_ms();

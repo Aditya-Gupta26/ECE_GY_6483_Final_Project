@@ -87,7 +87,7 @@ Other builds:
 
 | Build | What it is for |
 |---|---|
-| `xiao_integrated_rec` | The full firmware plus a CSV recording of every sample over USB, and serial commands for testing: `M<text>` marks a recording, `P` shows a practice prompt, `K` calibrates |
+| `xiao_integrated_rec` | The full firmware plus a CSV recording of every sample over USB, and serial commands for testing: `M<text>` marks a recording, `P` shows a practice prompt, `K` calibrates, `D` feeds the detector a simulated seizure, `B` simulated strong steady shaking, `G` a simulated answer to the watch's question |
 | `xiao_hil` | A self-test that feeds synthetic seizure motion to the detector, no shaking needed |
 | `xiao` | Sensor recording only, no detection |
 
@@ -135,7 +135,7 @@ They sit in service `c6b1d0e0-3c2a-4b7f-92bc-4a5f35d60a11`.
 | Message | Meaning |
 |---|---|
 | `S,<state>` | 0 monitoring, 1 checking, 2 alert, 3 after an alert, 4 sensor fault; on every change and every 5 s |
-| `E,<seq>,<ms>,<score>` | suspected seizure: sequence number, watch uptime in ms, score 0–100 |
+| `E,<seq>,<ms>,<score>` | suspected seizure: sequence number, watch uptime in ms, the episode's highest score 0–100 |
 | `P,<seq>` | the watch is asking the wearer (blue LED); no alarm yet |
 | `C,<seq>` | the wearer answered with the flip gesture; no alert |
 

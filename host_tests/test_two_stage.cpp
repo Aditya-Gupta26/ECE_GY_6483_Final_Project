@@ -15,6 +15,7 @@
 #include "imu_config.h"
 #include "live_values.h"
 #include "motion_detector.h"
+#include "hil_motion.h"
 #include "two_stage.h"
 
 using synapsense::Result;
@@ -170,6 +171,7 @@ static Motion shaking(double t0, double t1, double hz, double g)
 struct Chain {
     std::vector<double> prompts, cancels, alerts, gestures;
     std::vector<bool> afterCancel;
+    std::vector<unsigned> scores;   // each alert's score
 };
 
 // The board's chain on `seconds` of motion (gravity +Z unless the motion sets it).
@@ -206,7 +208,7 @@ static Chain chain(double seconds, const std::vector<Motion> &parts, double sixd
             const StageOut o = stage.onRun(r, det.lastHit(), det.probability(), det.alertPath(), s[i].t_ms);
             if (o.prompt) c.prompts.push_back(t);
             if (o.cancelled) c.cancels.push_back(t);
-            if (o.alert) { c.alerts.push_back(t); c.afterCancel.push_back(o.afterCancel); }
+            if (o.alert) { c.alerts.push_back(t); c.afterCancel.push_back(o.afterCancel); c.scores.push_back(o.score); }
         }
     }
     return c;
@@ -674,6 +676,63 @@ int main()
 
     // ============================================================ part 3: the chain
     const double thresholds[3] = {0.5, 0.707, 0.866};
+    printf("two-stage: the alert's score is the episode's highest; a test prompt's stays 0\n");
+    {
+        TwoStage st;
+        uint32_t t = 1000;
+        st.onRun(res(State::Candidate, 90), true, 0.0f, 0, t += 1000);
+        st.onRun(res(State::Candidate, 40), false, 0.0f, 0, t += 1000);
+        StageOut o = st.onRun(res(State::Alert, 0, true), false, 0.0f, 4, t += 1000);   // backup, at rest
+        CHECK(o.prompt && !o.alert);
+        bool alerted = false;
+        for (int i = 0; i < 20 && !alerted; i++) {
+            o = st.onRun(res(State::Cooldown, 0), false, 0.0f, 4, t += 1000);
+            alerted = o.alert;
+        }
+        CHECK(alerted && !o.test && o.score == 90);
+
+        TwoStage tp;
+        t = 1000;
+        tp.startTestPrompt(t);
+        bool ended = false;
+        for (int i = 0; i < 20 && !ended; i++) {
+            o = tp.onRun(res(State::Candidate, 80), true, 0.0f, 0, t += 1000);
+            ended = o.alert;
+        }
+        CHECK(ended && o.test && o.score == 0);
+    }
+
+    printf("demo commands: D = a model alert; B then an answer = green, no alert; B alone = asks, then alerts\n");
+    for (int kind = 0; kind < 3; kind++) {   // 0: D, 1: B unanswered, 2: B answered
+        const uint32_t n = 120 * 52, start = 105000u;
+        std::vector<ImuSample> s(n);
+        for (uint32_t i = 0; i < n; i++) {
+            s[i].t_ms = 100000u + static_cast<uint32_t>(i * 1000.0 / 52.0);
+            s[i].acc[0] = s[i].acc[1] = 0;
+            s[i].acc[2] = static_cast<int16_t>(1.0 / imu::kAccGPerLsb);
+            s[i].gyro[0] = s[i].gyro[1] = s[i].gyro[2] = 0;
+        }
+        synapsense::DetectorL2 det;
+        TwoStage st;
+        std::vector<ImuSample> w(imu::kWindowLen);
+        int prompts = 0, alerts = 0, cancels = 0;
+        unsigned path = 0, score = 0;
+        for (uint32_t i = imu::kWindowLen; i < n; i += 52) {
+            std::copy(s.begin() + (i - imu::kWindowLen), s.begin() + i, w.begin());
+            const uint32_t now = s[i - 1].t_ms;
+            if (kind == 0) hil_motion_inject_from(w.data(), imu::kWindowLen, start);
+            else hil_shaking_inject(w.data(), imu::kWindowLen, start);
+            const StageOut o = st.onRun(det.update(w.data(), imu::kWindowLen, now), det.lastHit(), det.probability(),
+                                        det.alertPath(), now);
+            if (o.prompt) { prompts++; if (kind == 2) st.onGesture(now + 500u); }
+            if (o.alert) { alerts++; path = det.alertPath(); score = o.score; }
+            if (o.cancelled) cancels++;
+        }
+        if (kind == 0) CHECK(prompts == 0 && alerts == 1 && path == 1 && score == 100);
+        if (kind == 1) CHECK(prompts == 1 && alerts == 1 && cancels == 0 && score >= 70);
+        if (kind == 2) CHECK(prompts == 1 && alerts == 0 && cancels == 1);
+    }
+
     printf("chain: the gesture motion itself does not look like a seizure (score < 35 after it)\n");
     for (double thr : thresholds) {
         const Chain c = chain(40, {flip_motion(10, 5, 0.7, 0.7, 1)}, thr);
@@ -732,8 +791,11 @@ int main()
         CHECK(c0.prompts.size() == 1 && c0.alerts.size() == 1);
         if (c0.prompts.size() != 1) continue;
         CHECK(c0.alerts.empty() || (c0.alerts[0] - c0.prompts[0] >= 14.5 && c0.alerts[0] - c0.prompts[0] <= 15.5));
-        if (thr == 0.5) printf("    backup rule decides %.1f s after the shaking stops; unanswered alert %.1f s later\n",
-                               c0.prompts[0] - 40, c0.alerts.empty() ? -1.0 : c0.alerts[0] - c0.prompts[0]);
+        // decided at rest (score 0), so the alert reports the shaking's score
+        CHECK(c0.scores.empty() || c0.scores[0] >= 70);
+        if (thr == 0.5) printf("    backup rule decides %.1f s after the shaking stops; unanswered alert %.1f s later, score %u\n",
+                               c0.prompts[0] - 40, c0.alerts.empty() ? -1.0 : c0.alerts[0] - c0.prompts[0],
+                               c0.scores.empty() ? 0u : c0.scores[0]);
         // the same, with the gesture 1 s after the blue LED starts
         const Chain c = chain(120, {shaking(10, 40, 4.3, 2.5), flip_motion(c0.prompts[0] + 1, 5, 0.7, 0.7, 2)}, thr);
         CHECK(c.prompts.size() == 1);

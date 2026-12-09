@@ -5,7 +5,9 @@
 
 #include "imu_config.h"
 
-void hil_motion_inject(ImuSample *w, uint32_t n)
+void hil_motion_inject(ImuSample *w, uint32_t n) { hil_motion_inject_from(w, n, 20000u); }
+
+void hil_motion_inject_from(ImuSample *w, uint32_t n, uint32_t start_ms)
 {
     constexpr uint32_t kStart = 20000u, kEnd = 50000u;
     constexpr unsigned kMaxJerks = 160;
@@ -31,8 +33,10 @@ void hil_motion_inject(ImuSample *w, uint32_t n)
     }
     const float kTwoPi = 6.2831853f;
     for (uint32_t i = 0; i < n; i++) {
-        const uint32_t t = w[i].t_ms;
-        if (t < kStart || t >= kEnd + 200u) continue;
+        // shifted onto the table's own time, so start_ms = 20000 is the self-test exactly
+        if (static_cast<int32_t>(w[i].t_ms - start_ms) < 0) continue;
+        const uint32_t t = w[i].t_ms - start_ms + kStart;
+        if (t >= kEnd + 200u) continue;
         float a[3] = {0.0f, 0.0f, 1.0f}, g = 0.0f;
         for (unsigned k = 0; k < jerks; k++) {
             if (onset_ms[k] > t) break;
@@ -44,5 +48,21 @@ void hil_motion_inject(ImuSample *w, uint32_t n)
         }
         for (unsigned j = 0; j < 3; j++) w[i].acc[j] = static_cast<int16_t>(a[j] / imu::kAccGPerLsb);
         w[i].gyro[0] = static_cast<int16_t>(g / imu::kGyroDpsPerLsb);
+    }
+}
+
+void hil_shaking_inject(ImuSample *w, uint32_t n, uint32_t start_ms)
+{
+    const float kTwoPi = 6.2831853f, kHz = 4.3f, kG = 2.5f;
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t rel = w[i].t_ms - start_ms;
+        if (static_cast<int32_t>(rel) < 0 || rel >= 30000u) continue;
+        const float ph = kTwoPi * kHz * static_cast<float>(rel) / 1000.0f;
+        w[i].acc[0] = static_cast<int16_t>(kG * sinf(ph) / imu::kAccGPerLsb);
+        w[i].acc[1] = static_cast<int16_t>(0.3f * kG * sinf(ph + 1.0f) / imu::kAccGPerLsb);
+        w[i].acc[2] = static_cast<int16_t>(1.0f / imu::kAccGPerLsb);
+        w[i].gyro[0] = 0;
+        w[i].gyro[1] = 0;
+        w[i].gyro[2] = static_cast<int16_t>(250.0f * cosf(ph) / imu::kGyroDpsPerLsb);
     }
 }

@@ -62,6 +62,7 @@ void TwoStage::endEpisode()
     test_ = false;
     holding_ = false;
     heldScore_ = 0;
+    peakScore_ = 0;
     alerted_ = false;
     cancelled_ = false;
     gesturePending_ = false;
@@ -74,6 +75,9 @@ StageOut TwoStage::onRun(const Result &r, bool hit, float probability, unsigned 
 {
     StageOut out;
     if (!inEpisode_ && r.state != State::Monitoring) inEpisode_ = true;
+    // A backup alert can come once the wrist lies still (score 0), so it reports the episode's peak.
+    if (inEpisode_ && r.valid && r.score > peakScore_) peakScore_ = r.score;
+    const unsigned episodeScore = r.score > peakScore_ ? r.score : peakScore_;
     hitRun_ = hit ? hitRun_ + 1u : 0u;
     const bool direct = r.newEvent && cfg_.modelAlertsDirect && path == 1u;
     const bool earlyPrompt = !cfg_.modelAlertsDirect && hitRun_ >= cfg_.promptAfterHits;
@@ -91,17 +95,17 @@ StageOut TwoStage::onRun(const Result &r, bool hit, float probability, unsigned 
             holding_ = false;
             alerted_ = true;
             out.alert = true;
-            out.score = r.score;
+            out.score = episodeScore;
         } else if (cancelled_) {
             // answered: no alert (the re-alert rule below still applies)
         } else if (promptWindowOpen(nowMs)) {
             holding_ = true;
-            heldScore_ = r.score;
+            heldScore_ = episodeScore;
         } else {
             holding_ = false;
             alerted_ = true;
             out.alert = true;
-            out.score = r.score;
+            out.score = episodeScore;
         }
     }
 
@@ -126,7 +130,7 @@ StageOut TwoStage::onRun(const Result &r, bool hit, float probability, unsigned 
         alerted_ = true;
         out.alert = true;
         out.test = test_;
-        out.score = heldScore_;
+        out.score = test_ ? heldScore_ : (heldScore_ > peakScore_ ? heldScore_ : peakScore_);
     }
 
     // After a cancel: alert anyway if the model keeps saying "seizure".
@@ -140,7 +144,7 @@ StageOut TwoStage::onRun(const Result &r, bool hit, float probability, unsigned 
             alerted_ = true;
             out.alert = true;
             out.afterCancel = true;
-            out.score = r.score;
+            out.score = episodeScore;
         }
     }
 
