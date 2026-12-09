@@ -1,10 +1,6 @@
-// test_recorder.cpp - src/recorder.cpp on the host.
-//
-// recorder.cpp is #included; imu_acquisition's reader API is faked with a real
-// SampleRing (lib/imu_core) filled by a 52 Hz producer in simulated time, and
-// board_console_write() is a fake serial port that can be closed, slow or partial.
-//
-//   test_recorder --list | test_recorder <scenario> [output-file]
+// Tests src/recorder.cpp on the host (#included), reading a real SampleRing filled at 52 Hz in
+// simulated time and writing to a fake serial port that can be closed, slow or partial.
+// Usage: test_recorder --list | test_recorder <scenario> [output-file]
 #include "../../src/recorder.cpp"
 
 #include <cstdlib>
@@ -46,11 +42,11 @@ ImuStatus imu_get_status(void)
 }
 uint32_t imu_get_latest(ImuSample *dst, uint32_t n) { return ring_copy_latest(&g_ring, dst, n); }
 bool imu_start(void) { return true; }
-// Same clock as the samples' t_ms (ms since "imu_start" + 1000, see make_sample).
+// Same clock as the samples' t_ms.
 uint32_t imu_now_ms(void) { return (uint32_t)(sim::now_us / 1000) + 1000; }
 
 // Sample k encodes k in its values so every printed line maps back to its index.
-static std::vector<ImuSample> g_pushed;   // every sample produced, by index k
+static std::vector<ImuSample> g_pushed;
 static ImuSample make_sample(uint64_t k, uint64_t t_us)
 {
     ImuSample s;
@@ -74,10 +70,10 @@ static uint64_t index_of(const int v[7])
 }
 
 struct Producer : sim::EventSource {
-    uint64_t k = 0;       // samples produced
-    uint64_t n = 0;       // ticks
+    uint64_t k = 0;
+    uint64_t n = 0;
     uint64_t t0 = 0;
-    std::function<bool(uint64_t)> paused;   // no samples while true (sensor outage)
+    std::function<bool(uint64_t)> paused;
     uint64_t next_event_us() override { return t0 + (n * 1000000ull + 51) / 52; }
     void run_event() override
     {
@@ -98,8 +94,8 @@ const BoardPins kBoard = {"fake-board", 1, 2, 3};
 static bool g_detects_connection = true;
 struct Console {
     std::function<bool(uint64_t)> connected = [](uint64_t) { return true; };
-    std::function<size_t(uint64_t, size_t)> accept;       // optional: bytes accepted (partial writes)
-    std::function<uint64_t(uint64_t)> block_us;            // optional: write blocks this long
+    std::function<size_t(uint64_t, size_t)> accept;       // bytes accepted, for partial writes
+    std::function<uint64_t(uint64_t)> block_us;
     std::string out;
     struct W { uint64_t t; size_t off, len; uint32_t ring_total; uint32_t now_ms; };
     std::vector<W> writes;
@@ -114,7 +110,6 @@ void board_system_reset(void) { sim::violation("board_system_reset from the reco
 void board_console_init(void) {}
 size_t board_console_write(const char *buf, size_t len)
 {
-    // Spec: all recorder output goes through console_write(), i.e. under the console mutex.
     if (sim::mutex_depth < 1) sim::violation("board_console_write called without the console mutex");
     if (!C->connected(sim::now_us)) { C->refused++; return 0; }
     size_t n = C->accept ? C->accept(sim::now_us, len) : len;
@@ -181,8 +176,8 @@ static std::string csv_of(const ImuSample &s)
 
 struct Segment {
     uint64_t header_off;
-    std::vector<uint64_t> idx;           // printed sample indices, in order
-    std::vector<std::string> status;     // status lines
+    std::vector<uint64_t> idx;
+    std::vector<std::string> status;
     std::vector<std::pair<size_t, uint64_t>> skips;   // (position in idx, N)
 };
 
@@ -193,7 +188,6 @@ static std::string expected_header(const char *cause, int ok)
            "\n# columns=t_ms,ax,ay,az,gx,gy,gz\n";
 }
 
-// Parse CSV output into segments; every check of line syntax is counted.
 static std::vector<Segment> parse_output(const std::string &out, const char *cause, int ok, long &bad_lines)
 {
     std::vector<Segment> segs;
@@ -245,7 +239,6 @@ static void setup_world(uint64_t end_us)
     C = new Console();
 }
 
-// Total pushed before simulated time t (producer schedule).
 static uint64_t pushed_before(uint64_t t_us)
 {
     uint64_t k = 0;
@@ -265,7 +258,7 @@ static void check_contiguous(const Segment &s, const std::string &ctx)
     CHECK_MSG(gaps == 0, ctx + ": " + std::to_string(gaps) + " places where samples are missing, repeated or out of order");
 }
 
-// Spec: a status line's t_ms is imu_now_ms() when it is written (current time).
+// A status line's t_ms must be imu_now_ms() at the time it is written.
 static void check_status_times(const std::string &ctx)
 {
     long n = 0, bad = 0;
@@ -314,7 +307,7 @@ static void sc_normal(const char *outpath)
     const Segment &s = segs[0];
     CHECK_EQ(s.header_off, (uint64_t)0);
     auto lines = split_lines(C->out);
-    CHECK(lines.size() > 4 && lines[3].text.compare(0, 9, "# status ") == 0);   // status right after the header
+    CHECK(lines.size() > 4 && lines[3].text.compare(0, 9, "# status ") == 0);
     // Starts from the newest sample at header time, then every sample exactly once.
     uint32_t total_at_header = C->writes.empty() ? 0 : C->writes[0].ring_total;
     CHECK(!s.idx.empty() && (s.idx[0] == total_at_header || s.idx[0] + 1 == total_at_header));
@@ -355,7 +348,7 @@ static void sc_reconnect(const char *outpath)
     long bad = 0;
     auto segs = parse_output(C->out, "watchdog", 0, bad);
     CHECK_EQ(bad, 0L);
-    CHECK_EQ(segs.size(), (size_t)2);   // header re-sent after the reconnect
+    CHECK_EQ(segs.size(), (size_t)2);
     for (auto &w : C->writes) {
         bool conn = (w.t >= 3 * S && w.t < 10 * S) || w.t >= 14 * S;
         CHECK_MSG(conn, "wrote while disconnected at " + std::to_string(w.t));
@@ -399,7 +392,7 @@ static void sc_fall_behind(const char *outpath)
     if (segs.size() != 1) return;
     const Segment &s = segs[0];
     CHECK_EQ(s.skips.size(), (size_t)1);
-    check_contiguous(s, "fall behind");   // printed + skipped cover every index exactly once
+    check_contiguous(s, "fall behind");
     uint64_t sum = 0;
     for (auto &sk : s.skips) sum += sk.second;
     // 12 s at 52 Hz = 624 new samples, the ring keeps 520: ~104 lost.
@@ -438,12 +431,10 @@ static void sc_teleplot(const char *)
     CHECK_EQ(bad, 0L);
     CHECK(names.size() % 6 == 0 && names.size() > 6 * 300);
     const char *nm[6] = {"ax_mg", "ay_mg", "az_mg", "gx_mdps", "gy_mdps", "gz_mdps"};
-    // Map back to sample indices via the az/gy values is ambiguous; instead check the
-    // sequence against consecutive samples from the first one that matches.
+    // az/gy values are ambiguous, so match consecutive samples from the first that fits.
     long name_bad = 0;
     for (size_t i = 0; i < names.size(); i++) if (names[i] != nm[i % 6]) name_bad++;
     CHECK_EQ(name_bad, 0L);
-    // Find k0 such that sample k0 matches the first group.
     auto mg = [](int c) { long ug = (long)c * 488; long a = ug < 0 ? -ug : ug; long q = (a + 500) / 1000; return ug < 0 ? -q : q; };
     uint64_t k0 = 0;
     bool found = false;
@@ -466,9 +457,7 @@ static void sc_teleplot(const char *)
 #endif
 }
 
-// Informational: a partial write (board.h allows "number of bytes accepted"). Neither
-// board's console returns a partial count in practice (Arduino USB CDC write() is
-// all-or-nothing, BufferedSerial blocks), so this only prints what would happen.
+// Informational only: prints what a partial console write would do (neither board returns one).
 static void sc_partial_info(const char *outpath)
 {
     SECTION("recorder partial write (informational)");
@@ -525,14 +514,13 @@ static void sc_uart_header_repeat(const char *outpath)
     long bad = 0;
     auto segs = parse_output(C->out, "reset-pin", 1, bad);
     CHECK_EQ(bad, 0L);
-    CHECK_EQ(segs.size(), (size_t)3);   // headers at ~0, ~60 and ~120 s
+    CHECK_EQ(segs.size(), (size_t)3);
     std::vector<uint64_t> hdr_t;
     for (auto &w : C->writes) if (C->out.compare(w.off, 23, "# synapsense-imu-csv v1") == 0) hdr_t.push_back(w.t);
     CHECK_EQ(hdr_t.size(), (size_t)3);
     for (size_t i = 1; i < hdr_t.size(); i++)
         CHECK_MSG(hdr_t[i] - hdr_t[i - 1] >= 60 * S && hdr_t[i] - hdr_t[i - 1] <= 60 * S + 60 * MS,
                   "header interval " + std::to_string((hdr_t[i] - hdr_t[i - 1]) / 1000) + " ms");
-    // Across the repeated headers: no sample skipped or repeated.
     Segment all{0, {}, {}, {}};
     for (auto &sg : segs) {
         for (auto &sk : sg.skips) all.skips.push_back({all.idx.size() + sk.first, sk.second});

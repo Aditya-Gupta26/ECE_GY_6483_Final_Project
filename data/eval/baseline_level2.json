@@ -1,0 +1,728 @@
+{
+ "data/recordings/2026-12-05_integrated_final_rest_desk.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "negative",
+  "latency_s": []
+ },
+ "data/recordings/2026-12-05_integrated_rest_desk.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "negative",
+  "latency_s": []
+ },
+ "data/recordings/2026-12-05_selftest_hil_1.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "negative",
+  "latency_s": []
+ },
+ "data/recordings/2026-12-06_fixed_soak_ble_desk.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "negative",
+  "latency_s": []
+ },
+ "data/recordings/2026-12-06_phone_shake_tests.csv": {
+  "check_alerts": 1,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "check",
+  "latency_s": []
+ },
+ "data/recordings/2026-12-08_wrist_gesture_accepted.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "negative",
+  "latency_s": []
+ },
+ "data/recordings/2026-12-08_wrist_gesture_attempt.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "negative",
+  "latency_s": []
+ },
+ "data/recordings/2026-12-08_wrist_native_functions_1.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "negative",
+  "latency_s": []
+ },
+ "data/recordings/2026-12-08_wrist_native_functions_2.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "negative",
+  "latency_s": []
+ },
+ "synthetic/brushing_gentle_01.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "brushing_gentle",
+  "latency_s": []
+ },
+ "synthetic/brushing_gentle_02.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "brushing_gentle",
+  "latency_s": []
+ },
+ "synthetic/brushing_gentle_03.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "brushing_gentle",
+  "latency_s": []
+ },
+ "synthetic/brushing_normal_01.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "brushing_normal",
+  "latency_s": []
+ },
+ "synthetic/brushing_normal_02.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "brushing_normal",
+  "latency_s": []
+ },
+ "synthetic/brushing_normal_03.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "brushing_normal",
+  "latency_s": []
+ },
+ "synthetic/brushing_vigorous_01.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "brushing_vigorous",
+  "latency_s": []
+ },
+ "synthetic/brushing_vigorous_02.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "brushing_vigorous",
+  "latency_s": []
+ },
+ "synthetic/brushing_vigorous_03.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "brushing_vigorous",
+  "latency_s": []
+ },
+ "synthetic/car_ride_01.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "car_ride",
+  "latency_s": []
+ },
+ "synthetic/car_ride_02.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "car_ride",
+  "latency_s": []
+ },
+ "synthetic/car_ride_03.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "car_ride",
+  "latency_s": []
+ },
+ "synthetic/clapping_01.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "clapping",
+  "latency_s": []
+ },
+ "synthetic/clapping_02.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "clapping",
+  "latency_s": []
+ },
+ "synthetic/clapping_03.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "clapping",
+  "latency_s": []
+ },
+ "synthetic/cycling_01.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "cycling",
+  "latency_s": []
+ },
+ "synthetic/cycling_02.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "cycling",
+  "latency_s": []
+ },
+ "synthetic/cycling_03.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "cycling",
+  "latency_s": []
+ },
+ "synthetic/eating_01.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "eating",
+  "latency_s": []
+ },
+ "synthetic/eating_02.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "eating",
+  "latency_s": []
+ },
+ "synthetic/eating_03.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "eating",
+  "latency_s": []
+ },
+ "synthetic/hair_brushing_01.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "hair_brushing",
+  "latency_s": []
+ },
+ "synthetic/hair_brushing_02.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "hair_brushing",
+  "latency_s": []
+ },
+ "synthetic/hair_brushing_03.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "hair_brushing",
+  "latency_s": []
+ },
+ "synthetic/hammering_01.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "hammering",
+  "latency_s": []
+ },
+ "synthetic/hammering_02.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "hammering",
+  "latency_s": []
+ },
+ "synthetic/hammering_03.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "hammering",
+  "latency_s": []
+ },
+ "synthetic/hand_shake_01.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "hand_shake",
+  "latency_s": []
+ },
+ "synthetic/hand_shake_02.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "hand_shake",
+  "latency_s": []
+ },
+ "synthetic/hand_shake_03.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "hand_shake",
+  "latency_s": []
+ },
+ "synthetic/rest_01.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "rest",
+  "latency_s": []
+ },
+ "synthetic/rest_02.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "rest",
+  "latency_s": []
+ },
+ "synthetic/rest_03.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "rest",
+  "latency_s": []
+ },
+ "synthetic/running_01.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "running",
+  "latency_s": []
+ },
+ "synthetic/running_02.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "running",
+  "latency_s": []
+ },
+ "synthetic/running_03.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "running",
+  "latency_s": []
+ },
+ "synthetic/scrubbing_01.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "scrubbing",
+  "latency_s": []
+ },
+ "synthetic/scrubbing_02.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "scrubbing",
+  "latency_s": []
+ },
+ "synthetic/scrubbing_03.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "scrubbing",
+  "latency_s": []
+ },
+ "synthetic/seizure_001.csv": {
+  "check_alerts": 0,
+  "detected": [
+   true
+  ],
+  "false_alarms": 0,
+  "kind": "seizure",
+  "latency_s": [
+   8.06
+  ]
+ },
+ "synthetic/seizure_002.csv": {
+  "check_alerts": 0,
+  "detected": [
+   true
+  ],
+  "false_alarms": 0,
+  "kind": "seizure",
+  "latency_s": [
+   8.11
+  ]
+ },
+ "synthetic/seizure_003.csv": {
+  "check_alerts": 0,
+  "detected": [
+   true
+  ],
+  "false_alarms": 0,
+  "kind": "seizure",
+  "latency_s": [
+   7.2
+  ]
+ },
+ "synthetic/seizure_004.csv": {
+  "check_alerts": 0,
+  "detected": [
+   true
+  ],
+  "false_alarms": 0,
+  "kind": "seizure",
+  "latency_s": [
+   9.08
+  ]
+ },
+ "synthetic/seizure_005.csv": {
+  "check_alerts": 0,
+  "detected": [
+   true
+  ],
+  "false_alarms": 0,
+  "kind": "seizure",
+  "latency_s": [
+   8.52
+  ]
+ },
+ "synthetic/seizure_006.csv": {
+  "check_alerts": 0,
+  "detected": [
+   true
+  ],
+  "false_alarms": 0,
+  "kind": "seizure",
+  "latency_s": [
+   7.3
+  ]
+ },
+ "synthetic/seizure_007.csv": {
+  "check_alerts": 0,
+  "detected": [
+   true
+  ],
+  "false_alarms": 0,
+  "kind": "seizure",
+  "latency_s": [
+   8.06
+  ]
+ },
+ "synthetic/seizure_008.csv": {
+  "check_alerts": 0,
+  "detected": [
+   true
+  ],
+  "false_alarms": 0,
+  "kind": "seizure",
+  "latency_s": [
+   7.47
+  ]
+ },
+ "synthetic/seizure_009.csv": {
+  "check_alerts": 0,
+  "detected": [
+   true
+  ],
+  "false_alarms": 0,
+  "kind": "seizure",
+  "latency_s": [
+   7.23
+  ]
+ },
+ "synthetic/seizure_010.csv": {
+  "check_alerts": 0,
+  "detected": [
+   true
+  ],
+  "false_alarms": 0,
+  "kind": "seizure",
+  "latency_s": [
+   8.97
+  ]
+ },
+ "synthetic/seizure_011.csv": {
+  "check_alerts": 0,
+  "detected": [
+   true
+  ],
+  "false_alarms": 0,
+  "kind": "seizure",
+  "latency_s": [
+   7.35
+  ]
+ },
+ "synthetic/seizure_012.csv": {
+  "check_alerts": 0,
+  "detected": [
+   true
+  ],
+  "false_alarms": 0,
+  "kind": "seizure",
+  "latency_s": [
+   7.67
+  ]
+ },
+ "synthetic/seizure_013.csv": {
+  "check_alerts": 0,
+  "detected": [
+   true
+  ],
+  "false_alarms": 0,
+  "kind": "seizure",
+  "latency_s": [
+   7.32
+  ]
+ },
+ "synthetic/seizure_014.csv": {
+  "check_alerts": 0,
+  "detected": [
+   true
+  ],
+  "false_alarms": 0,
+  "kind": "seizure",
+  "latency_s": [
+   7.59
+  ]
+ },
+ "synthetic/seizure_015.csv": {
+  "check_alerts": 0,
+  "detected": [
+   true
+  ],
+  "false_alarms": 0,
+  "kind": "seizure",
+  "latency_s": [
+   7.62
+  ]
+ },
+ "synthetic/seizure_016.csv": {
+  "check_alerts": 0,
+  "detected": [
+   true
+  ],
+  "false_alarms": 0,
+  "kind": "seizure",
+  "latency_s": [
+   7.6
+  ]
+ },
+ "synthetic/seizure_017.csv": {
+  "check_alerts": 0,
+  "detected": [
+   true
+  ],
+  "false_alarms": 0,
+  "kind": "seizure",
+  "latency_s": [
+   8.12
+  ]
+ },
+ "synthetic/seizure_018.csv": {
+  "check_alerts": 0,
+  "detected": [
+   true
+  ],
+  "false_alarms": 0,
+  "kind": "seizure",
+  "latency_s": [
+   8.14
+  ]
+ },
+ "synthetic/seizure_019.csv": {
+  "check_alerts": 0,
+  "detected": [
+   true
+  ],
+  "false_alarms": 0,
+  "kind": "seizure",
+  "latency_s": [
+   7.79
+  ]
+ },
+ "synthetic/seizure_020.csv": {
+  "check_alerts": 0,
+  "detected": [
+   true
+  ],
+  "false_alarms": 0,
+  "kind": "seizure",
+  "latency_s": [
+   7.33
+  ]
+ },
+ "synthetic/seizure_021.csv": {
+  "check_alerts": 0,
+  "detected": [
+   true
+  ],
+  "false_alarms": 0,
+  "kind": "seizure",
+  "latency_s": [
+   7.3
+  ]
+ },
+ "synthetic/seizure_022.csv": {
+  "check_alerts": 0,
+  "detected": [
+   true
+  ],
+  "false_alarms": 0,
+  "kind": "seizure",
+  "latency_s": [
+   7.53
+  ]
+ },
+ "synthetic/seizure_023.csv": {
+  "check_alerts": 0,
+  "detected": [
+   true
+  ],
+  "false_alarms": 0,
+  "kind": "seizure",
+  "latency_s": [
+   7.36
+  ]
+ },
+ "synthetic/seizure_024.csv": {
+  "check_alerts": 0,
+  "detected": [
+   true
+  ],
+  "false_alarms": 0,
+  "kind": "seizure",
+  "latency_s": [
+   7.35
+  ]
+ },
+ "synthetic/sleep_01.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "sleep",
+  "latency_s": []
+ },
+ "synthetic/sleep_02.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "sleep",
+  "latency_s": []
+ },
+ "synthetic/sleep_03.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "sleep",
+  "latency_s": []
+ },
+ "synthetic/stirring_01.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "stirring",
+  "latency_s": []
+ },
+ "synthetic/stirring_02.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "stirring",
+  "latency_s": []
+ },
+ "synthetic/stirring_03.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "stirring",
+  "latency_s": []
+ },
+ "synthetic/typing_01.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "typing",
+  "latency_s": []
+ },
+ "synthetic/typing_02.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "typing",
+  "latency_s": []
+ },
+ "synthetic/typing_03.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "typing",
+  "latency_s": []
+ },
+ "synthetic/walking_01.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "walking",
+  "latency_s": []
+ },
+ "synthetic/walking_02.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "walking",
+  "latency_s": []
+ },
+ "synthetic/walking_03.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "walking",
+  "latency_s": []
+ },
+ "synthetic/water_off_01.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "water_off",
+  "latency_s": []
+ },
+ "synthetic/water_off_02.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "water_off",
+  "latency_s": []
+ },
+ "synthetic/water_off_03.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "water_off",
+  "latency_s": []
+ },
+ "synthetic/wrist_drops_01.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "wrist_drops",
+  "latency_s": []
+ },
+ "synthetic/wrist_drops_02.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "wrist_drops",
+  "latency_s": []
+ },
+ "synthetic/wrist_drops_03.csv": {
+  "check_alerts": 0,
+  "detected": [],
+  "false_alarms": 0,
+  "kind": "wrist_drops",
+  "latency_s": []
+ }
+}

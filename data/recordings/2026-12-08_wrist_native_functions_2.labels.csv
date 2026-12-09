@@ -1,0 +1,6 @@
+start_ms,end_ms,label
+288209,292000,rest
+292500,311000,wrist_palm_turns
+315500,327000,watch_check_raise
+327000,333000,wrist_tap_table
+338000,385210,rest

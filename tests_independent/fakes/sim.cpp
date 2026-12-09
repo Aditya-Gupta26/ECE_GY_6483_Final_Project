@@ -1,4 +1,4 @@
-// sim.cpp - implementation of the fake Mbed API on top of the event simulator.
+// The fake Mbed API on top of the event simulator (sim.h).
 #include "sim.h"
 
 #include <algorithm>
@@ -129,7 +129,6 @@ static void blocking_point(const char *what)
 
 }  // namespace sim
 
-// ---------------------------------------------------------------- mbed::
 namespace mbed {
 
 I2C::I2C(PinName sda, PinName scl) : sda_(sda), scl_(scl)
@@ -186,7 +185,6 @@ std::chrono::microseconds LowPowerTimer::elapsed_time() const
 
 }  // namespace mbed
 
-// ---------------------------------------------------------------- rtos::
 namespace rtos {
 
 Kernel::Clock::time_point Kernel::Clock::now()

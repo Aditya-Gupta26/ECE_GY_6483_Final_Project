@@ -1,0 +1,5 @@
+start_ms,end_ms,label
+118679,121716,rest
+121716,128700,watch_prompt_reading
+128700,138200,flip_gesture
+138200,161674,hand_movements

@@ -1,0 +1,774 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SynapSense</title>
+<meta name="claude:search" content="Project website for SynapSense, a wrist-worn seizure detection and alerting prototype built for an embedded systems course. Opens on a blue band of stacked motion-sensor traces with the product name, then the team and four tabs: product specifications, technical overview, design decisions and testing. Includes an interactive replay of a real recorded alert and placeholders for demo videos and photos.">
+<meta name="description" content="SynapSense: a wrist-worn system for seizure detection and alerting, built on the XIAO nRF52840 Sense for the Embedded Systems course at NYU.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=Inter:wght@800&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<!-- Icons, used with <use href="#..."> -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 48 48"><circle cx="24" cy="24" r="22" fill="none" stroke="currentColor" stroke-width="2"/><path d="M19 15.5v17l14-8.5z" fill="currentColor"/></symbol>
+  <symbol id="i-photo" viewBox="0 0 48 48"><rect x="4" y="12" width="40" height="28" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 12l3-5h10l3 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="24" cy="26" r="8" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="i-chip" viewBox="0 0 34 34"><rect x="8" y="8" width="18" height="18" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M13 8V3M21 8V3M13 31v-5M21 31v-5M8 13H3M8 21H3M31 13h-5M31 21h-5" stroke="currentColor" stroke-width="2"/><circle cx="17" cy="17" r="3" fill="currentColor"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 34 34"><path d="M19 3L7 19h9l-2 12 13-17h-9z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-thread" viewBox="0 0 34 34"><path d="M4 9h26M4 17h18M4 25h22" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="28" cy="17" r="3" fill="currentColor"/></symbol>
+  <symbol id="i-ring" viewBox="0 0 34 34"><circle cx="17" cy="17" r="12" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="4 3"/><path d="M17 5a12 12 0 0 1 12 12" fill="none" stroke="currentColor" stroke-width="4"/></symbol>
+  <symbol id="i-wave" viewBox="0 0 34 34"><path d="M2 17h5l3-9 4 18 4-14 3 9 3-4h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 34 34"><path d="M9 24V15a8 8 0 0 1 16 0v9l3 3H6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M14 30h6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-check" viewBox="0 0 34 34"><rect x="4" y="6" width="26" height="22" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M11 17l4 4 8-8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-steps" viewBox="0 0 34 34"><circle cx="7" cy="17" r="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="27" cy="17" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M11 17h12M19 13l4 4-4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-radio" viewBox="0 0 34 34"><path d="M10 8l14 12-7 6V4l7 6-14 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 34 34"><rect x="9" y="3" width="16" height="28" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15 27h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-replay" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></symbol>
+</svg>
+
+<header class="hero">
+  <svg class="hero-art" aria-hidden="true"></svg>
+  <h1>SynapSense<span class="dot">.</span></h1>
+</header>
+
+<div class="wrap">
+  <div class="team">
+    <b>Aditya Gupta</b>
+    <b>Hongrui Zhuang</b>
+    <b>Tianqi Zhen</b>
+  </div>
+  <p class="uni">New York University</p>
+  <div class="intro">
+    <p>This is our project for the Embedded Systems course (ECE-GY 6483) at NYU on developing <strong>SynapSense, a wrist-worn system for seizure detection and alerting</strong>.</p>
+    <p class="note">A student prototype from Fall 2026, not a medical device.</p>
+  </div>
+</div>
+
+<nav class="tabbar" aria-label="Sections">
+  <div class="wrap">
+    <span class="brand">SynapSense</span>
+    <div class="tabs" role="tablist">
+      <a class="tab" role="tab" id="tab-specs" href="#specs" aria-controls="specs" aria-selected="true"><span class="long">Product specifications</span><span class="short">Specs</span></a>
+      <a class="tab" role="tab" id="tab-technical" href="#technical" aria-controls="technical" aria-selected="false" tabindex="-1"><span class="long">Technical overview</span><span class="short">Technical</span></a>
+      <a class="tab" role="tab" id="tab-design" href="#design" aria-controls="design" aria-selected="false" tabindex="-1"><span class="long">Design decisions</span><span class="short">Design</span></a>
+      <a class="tab" role="tab" id="tab-testing" href="#testing" aria-controls="testing" aria-selected="false" tabindex="-1"><span class="long">Testing</span><span class="short">Testing</span></a>
+    </div>
+  </div>
+</nav>
+
+<main>
+
+<!-- ============================== PRODUCT SPECIFICATIONS ============================== -->
+<div class="panel wrap" id="specs" role="tabpanel" aria-labelledby="tab-specs">
+
+  <section>
+    <h2>What SynapSense does</h2>
+    <p class="lead">SynapSense is a small watch that looks for the jerking you see in a convulsive (tonic–clonic) seizure. A small machine-learning model on the watch recognises the jerks and alerts a phone over Bluetooth straight away. A backup rule catches other strong, rhythmic movement, but it asks the wearer first, so someone who is fine can cancel it with a turn of the wrist.</p>
+    <p style="margin-top:16px"><a class="btn" href="SynapSense_User_Guide.pdf">Read the one-page user guide (PDF)</a></p>
+    <div class="wide-left" style="margin-top:22px">
+      <figure class="media" data-media="demo">
+        <div class="frame"><div class="ph"><svg><use href="#i-play"/></svg><b>Demo video</b><span>A simulated seizure, the backup rule with no answer, and the backup rule answered, with the watch's LED and the dashboard</span></div></div>
+        <figcaption><b>Demo.</b> A simulated test: simulated motion is fed to the detector on the watch, and the LED and the dashboard react for real. Seizures acted by hand on the wrist were detected too.</figcaption>
+      </figure>
+      <div class="stack-figs">
+        <div><b>≈ 8 s</b><span>from the start of seizure jerking to the alert (synthetic seizures)</span></div>
+        <div><b>52 Hz</b><span>sampling rate for the accelerometer and gyroscope</span></div>
+        <div><b>15 s</b><span>for the wearer to cancel a backup-rule alert with a flip of the wrist</span></div>
+        <div><b>8</b><span>alerts saved if the phone isn't connected</span></div>
+        <div><b>2 s</b><span>watchdog timeout, the board restarts if the firmware hangs</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>What it can and can't detect</h2>
+    <div class="cols" style="margin-top:18px">
+      <div>
+        <h3>Can detect</h3>
+        <ul class="clean ticks">
+          <li>Generalized tonic–clonic seizures, where the wrist shakes hard 1.5 to 6 times a second for several seconds</li>
+          <li>The convulsive part of focal-to-bilateral tonic–clonic seizures</li>
+          <li>Problems with the device itself, like a dead sensor or missing data. These show up as a fault, not as a seizure.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Can't detect</h3>
+        <ul class="clean crosses">
+          <li>Seizures without much wrist movement, such as absence seizures and most focal seizures</li>
+          <li>Anything before the shaking starts, so there's no early warning</li>
+          <li>Every vigorous rhythmic activity. Brushing teeth can still make the backup rule ask, and the wearer then cancels it.</li>
+          <li>How well it does on real seizures. It has been tested on synthetic seizures, 45 hours of other people's everyday activity and acted seizures, never on a real one.</li>
+          <li>Anything about the brain. It only measures movement and can't diagnose epilepsy.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Specifications</h2>
+    <div class="wide-left" style="margin-top:18px">
+      <div class="spec">
+        <h3>Hardware</h3>
+        <dl>
+        <div class="row"><dt>Controller</dt><dd>Seeed Studio XIAO nRF52840 Sense (Nordic nRF52840, 64 MHz Arm Cortex-M4F, 256 KB RAM, 1 MB flash)</dd></div>
+        <div class="row"><dt>Motion sensor</dt><dd>LSM6DS3TR-C on the board, with a 3-axis accelerometer and a 3-axis gyroscope. We don't use the microphone.</dd></div>
+        <div class="row"><dt>Wireless</dt><dd>Bluetooth Low Energy</dd></div>
+        <div class="row"><dt>On-device alert</dt><dd>RGB LED: red for an alert, blue while the watch asks the wearer, green when they answer</dd></div>
+        <div class="row"><dt>Battery</dt><dd>3.7 V LiPo, size 502020 (20 × 20 × 5 mm, 220 mAh), charged through the board's USB-C port</dd></div>
+        <div class="row"><dt>Battery level</dt><dd>Voltage, an approximate percentage and whether it's charging, read every 10 s and shown on the dashboard</dd></div>
+        </dl>
+        <h3>Physical</h3>
+        <dl>
+        <div class="row"><dt>Case</dt><dd>3D-printed PLA, 40.8 × 28.0 × 14.7 mm</dd></div>
+        <div class="row"><dt>Strap</dt><dd>Standard 22 mm watch strap on spring bars</dd></div>
+        </dl>
+        <h3>Sensing</h3>
+        <dl>
+        <div class="row"><dt>Sample rate</dt><dd>52 Hz (we measured 52.64 Hz). Each reading is triggered by the sensor's data-ready interrupt.</dd></div>
+        <div class="row"><dt>Range</dt><dd>±16 g and ±2000 °/s. Our hardest shaking peaked at 11.8 g and 2,059 °/s, still inside the range.</dd></div>
+        <div class="row"><dt>Memory</dt><dd>Keeps the last 10 s of readings (520 samples). The detector looks at the newest 4 s once a second.</dd></div>
+        <div class="row"><dt>Built-in functions</dt><dd>The sensor removes the gyroscope's offset itself and counts free-falls, impacts, orientation changes, tilts and steps</dd></div>
+        </dl>
+        <h3>Detection</h3>
+        <dl>
+        <div class="row"><dt>Looks for</dt><dd>Seizure jerking, recognised by a logistic-regression model from 21 features of the last 4 s of movement</dd></div>
+        <div class="row"><dt>Model alert</dt><dd>A probability of 50% or more in 8 of the last 10 seconds</dd></div>
+        <div class="row"><dt>Backup rule</dt><dd>Strong rhythmic movement in 16 of the last 20 seconds, then what a seizure does next: the jerks slowing down, the wrist lying still, or 5 minutes of rhythm</dd></div>
+        <div class="row"><dt>Time to alert</dt><dd>About 8 s after the jerking starts (median 7.6 s on synthetic seizures)</dd></div>
+        <div class="row"><dt>Confidence</dt><dd>A score from 0 to 100, sent with every alert: the highest of the episode</dd></div>
+        <div class="row"><dt>Repeat alerts</dt><dd>Only one per episode, even if the shaking pauses. It re-arms after 10 s of calm.</dd></div>
+        <div class="row"><dt>Calibration</dt><dd>15 s of rest the first time it's worn. It only changes how the watch tells that the wrist is still, never how strong a movement has to be.</dd></div>
+        </dl>
+        <h3>Alerts</h3>
+        <dl>
+        <div class="row"><dt>LED</dt><dd>Blinks red for 6 s on an alert</dd></div>
+        <div class="row"><dt>Asking first</dt><dd>A backup-rule alert waits 15 s with the LED blinking blue. The wearer answers by turning the wrist palm up, palm down, twice. If nobody answers, the alert goes out.</dd></div>
+        <div class="row"><dt>Phone</dt><dd>A notification in any BLE app (we used nRF Connect) or in our web dashboard</dd></div>
+        <div class="row"><dt>Phone not connected</dt><dd>Up to 8 alerts are saved and sent when the phone reconnects</dd></div>
+        <div class="row"><dt>Status</dt><dd>Sent when the state changes and every 5 s</dd></div>
+        </dl>
+        <h3>Reliability</h3>
+        <dl>
+        <div class="row"><dt>Watchdog</dt><dd>Hardware watchdog with two channels, one for the sensor thread and one for the main loop. If either stops for 2 s, the board restarts.</dd></div>
+        <div class="row"><dt>Sensor faults</dt><dd>Detected and reported to the phone. The firmware tries to recover the sensor on its own.</dd></div>
+        </dl>
+        <h3>Firmware</h3>
+        <dl>
+        <div class="row"><dt>Built with</dt><dd>PlatformIO, Seeed's Mbed-based Arduino core (Mbed OS 6) and ArduinoBLE</dd></div>
+        <div class="row"><dt>Size</dt><dd>Uses 98 KB of RAM (42%) and 335 KB of flash (42%)</dd></div>
+        </dl>
+      </div>
+      <div class="side">
+        <figure class="media photo" data-media="photo-watch">
+          <div class="frame"><div class="ph"><svg><use href="#i-photo"/></svg><b>Photo</b><span>The assembled watch, a blue printed case on a brown 22 mm leather strap</span></div></div>
+          <figcaption>The assembled watch on a 22 mm strap.</figcaption>
+        </figure>
+        <figure class="media tall" data-media="photo-inside">
+          <div class="frame"><div class="ph"><svg><use href="#i-photo"/></svg><b>Photo</b><span>The open case with the XIAO board inside and the battery lifted out</span></div></div>
+          <figcaption>Inside the case: the XIAO, with the battery lifted out.</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Getting alerts on a phone</h2>
+    <div class="cols" style="margin-top:18px">
+      <div>
+        <h3>Using nRF Connect (free on iPhone and Android)</h3>
+        <ol class="steps">
+          <li>Scan and connect to <b>SynapSense</b>.</li>
+          <li>Open the service that starts with <code>C6B1D0E0</code>.</li>
+          <li>Turn on notifications for the characteristic that starts with <code>C6B1D0E1</code>.</li>
+          <li>Change the value display to text (UTF-8). You should see <code>S,0</code> every 5 s.</li>
+        </ol>
+      </div>
+      <div>
+        <h3>What the messages mean</h3>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>Message</th><th>Meaning</th></tr></thead>
+            <tbody>
+              <tr><td><code>S,0</code></td><td>Monitoring</td></tr>
+              <tr><td><code>S,1</code></td><td>Possible seizure movement, still checking</td></tr>
+              <tr><td><code>S,2</code></td><td>Alert</td></tr>
+              <tr><td><code>S,3</code></td><td>After an alert, waiting for things to calm down</td></tr>
+              <tr><td><code>S,4</code></td><td>Sensor fault or missing data (not a seizure)</td></tr>
+              <tr><td><code class="nowrap">E,n,t,c</code></td><td>Suspected seizure number <i>n</i>, <i>t</i> ms after the device started, with confidence <i>c</i> (0–100, the highest of the episode)</td></tr>
+              <tr><td><code>P,n</code></td><td>The watch is asking the wearer (blue LED). No alarm yet.</td></tr>
+              <tr><td><code>C,n</code></td><td>The wearer answered on the watch. No alert.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div class="cols" style="margin-top:36px;align-items:center">
+      <figure class="media shot">
+        <img src="assets/dashboard.jpg" alt="The SynapSense web dashboard during an alert: the status reads Motion alert, the battery is at 43 percent and charging, the live values show an alert score of 100, a model probability of 100 percent and 0.61 g of movement, and a toast reports a suspected motion event." width="900" height="956" loading="lazy">
+        <figcaption>The dashboard during the simulated test: an alert, with live values from the watch.</figcaption>
+      </figure>
+      <div>
+        <h3>Using our web dashboard</h3>
+        <p>Our dashboard connects to the watch from the browser using Web Bluetooth. It shows the current state, pops up with a sound when there's an alert, and keeps a history of events that you can export as CSV. When the wearer answers the watch, the status turns green.</p>
+        <p>It also shows live values every second (the alert score, the model's probability, movement, rhythm, the sensor's health and its own counters) with a 60-second chart, the battery level, and the Calibrate button. There's a demo button if you want to see an alert without the board.</p>
+        <p class="small muted">It works in Chrome or Edge on a laptop and in Chrome on Android. Safari on iPhone doesn't support Web Bluetooth, so use nRF Connect there.</p>
+        <a class="btn" href="dashboard/">Open the live dashboard</a>
+      </div>
+    </div>
+  </section>
+
+</div>
+
+<!-- ============================== TECHNICAL OVERVIEW ============================== -->
+<div class="panel wrap" id="technical" role="tabpanel" aria-labelledby="tab-technical">
+
+  <section>
+    <h2>Architecture</h2>
+    <p class="lead">The firmware runs on the XIAO's nRF52840 under Mbed OS and is split into three parts. Each part passes a small, fixed chunk of data to the next one, which made it easier for us to build and test them separately.</p>
+    <div class="arch">
+      <div class="zone">
+        <h3>Motion sensing and acquisition</h3>
+        <p class="zsub">Reads every sample from the IMU and keeps the last 10 seconds.</p>
+        <ol class="chain">
+          <li><svg class="ic"><use href="#i-chip"/></svg><div><b>Motion sensor</b><span>LSM6DS3TR-C, 6 axes at 52 Hz. Its INT1 pin goes high when new data is ready, and its built-in functions spot falls, impacts and turns.</span></div></li>
+          <li><svg class="ic"><use href="#i-bolt"/></svg><div><b>Interrupt and acquisition thread</b><span>The interrupt releases a semaphore, and a high-priority thread reads and checks the sample.</span></div></li>
+          <li><svg class="ic"><use href="#i-ring"/></svg><div><b>Ring buffer</b><span>520 samples (10 s) in static memory, protected by a mutex.</span></div></li>
+        </ol>
+      </div>
+      <div class="link"><span>latest 4 s <br>(208 samples), every second</span></div>
+      <div class="zone">
+        <h3>Seizure detection</h3>
+        <p class="zsub">Checks once a second whether the motion looks like a seizure.</p>
+        <ol class="chain">
+          <li><svg class="ic"><use href="#i-check"/></svg><div><b>Window check</b><span>Makes sure the 4 s window has no gaps and is up to date. If not, it reports a fault.</span></div></li>
+          <li><svg class="ic"><use href="#i-wave"/></svg><div><b>Features and model</b><span>21 numbers describe the movement, and a logistic-regression model turns them into a probability of seizure jerking.</span></div></li>
+          <li><svg class="ic"><use href="#i-steps"/></svg><div><b>Backup rule and states</b><span>A rule-based intensity × rhythm score that waits for a seizure's next step. Monitoring, Candidate, Alert and Cooldown.</span></div></li>
+        </ol>
+      </div>
+      <div class="link"><span>event, state, score, <br>which rule fired</span></div>
+      <div class="zone hot">
+        <h3>Alerts and connectivity</h3>
+        <p class="zsub">Lets the wearer and the phone know, and asks the wearer first when only the backup rule fired.</p>
+        <ol class="chain">
+          <li><svg class="ic"><use href="#i-bell"/></svg><div><b>LED</b><span>Red on an alert, blue while the watch asks, green when the wearer answers. Works without a phone.</span></div></li>
+          <li><svg class="ic"><use href="#i-radio"/></svg><div><b>Bluetooth LE</b><span>Alerts and the state, live values every second, and commands such as Calibrate.</span></div></li>
+          <li><svg class="ic"><use href="#i-phone"/></svg><div><b>Phone</b><span>nRF Connect or our Web Bluetooth dashboard.</span></div></li>
+        </ol>
+      </div>
+    </div>
+    <div class="cols" style="margin-top:30px">
+      <div>
+        <h3>How they run together</h3>
+        <p>The acquisition thread runs on its own whenever the sensor has new data, and it also follows the wearer's flip gesture sample by sample. The main loop runs every 10 ms. It handles Bluetooth and the LED, and once a second it copies the latest window, runs the detector and hands the result to the alert code.</p>
+        <p>Each of the two feeds its own watchdog channel, so if either one gets stuck for 2 s the board restarts.</p>
+      </div>
+      <div class="scroll">
+        <table class="stack">
+          <thead><tr><th>Thread</th><th>Priority</th><th>Runs</th></tr></thead>
+          <tbody>
+            <tr><td><b>INT1 interrupt</b></td><td>Interrupt</td><td>Every sample (52 Hz)</td></tr>
+            <tr><td><b>Acquisition</b></td><td>High</td><td>Each time the semaphore is released</td></tr>
+            <tr><td><b>Main loop</b></td><td>Normal</td><td>Every 10 ms, detector once a second</td></tr>
+            <tr><td><b>Recorder</b></td><td>Below normal</td><td>Test builds only, sends every sample as CSV over USB</td></tr>
+          </tbody>
+        </table>
+        <p class="small muted" style="margin-top:10px">We gave the task with the shortest period the highest priority (rate-monotonic scheduling). All threads block while they wait, so the CPU can sleep instead of busy-waiting.</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Motion sensing and acquisition</h2>
+    <p class="lead">This part reads the IMU, timestamps and checks each sample, and keeps the last 10 seconds in memory for the detector.</p>
+    <div class="cols" style="margin-top:18px">
+      <div>
+        <h3>How a sample is read</h3>
+        <ol class="steps">
+          <li>When a new reading is ready, the sensor sets INT1 high. We configured it to stay high until the data is read, so we can't miss it.</li>
+          <li>The interrupt handler just counts the pulse and releases a binary semaphore. All the I2C work happens outside the interrupt.</li>
+          <li>The acquisition thread wakes up, reads the status and the built-in function flags, and reads all six axes (12 bytes) in one I2C burst.</li>
+          <li>It timestamps the sample with the low-power timer, checks for gaps, clipping or a frozen sensor, and adds it to the ring buffer under the mutex.</li>
+          <li>Then it feeds its watchdog channel and waits for the next one. If no interrupt arrives within 24 ms (1.25 sample periods), it reads the sensor anyway. If that keeps happening, it switches to checking every 7 ms so samples aren't lost.</li>
+        </ol>
+      </div>
+      <div>
+        <h3>Sensor configuration</h3>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>Register</th><th>Value</th><th>What it sets</th></tr></thead>
+            <tbody>
+              <tr><td><code>CTRL3_C</code></td><td><code>0x44</code></td><td>Block data update and address auto-increment</td></tr>
+              <tr><td><code>CTRL1_XL</code></td><td><code>0x34</code></td><td>Accelerometer at 52 Hz, ±16 g</td></tr>
+              <tr><td><code>CTRL2_G</code></td><td><code>0x3C</code></td><td>Gyroscope at 52 Hz, ±2000 °/s</td></tr>
+              <tr><td><code>DRDY_PULSE_CFG_G</code></td><td><code>0x00</code></td><td>Data-ready stays high (latched) instead of pulsing</td></tr>
+              <tr><td><code>INT1_CTRL</code></td><td><code>0x01</code></td><td>Accelerometer data-ready on INT1</td></tr>
+              <tr><td><code>CTRL7_G</code></td><td><code>0x40</code></td><td>Gyroscope high-pass filter (16 mHz), which removes its offset</td></tr>
+              <tr><td><code>TAP_CFG</code></td><td><code>0x80</code></td><td>Built-in functions on</td></tr>
+              <tr><td><code>TAP_THS_6D</code></td><td><code>0x40</code></td><td>6D orientation at 60°</td></tr>
+              <tr><td><code>WAKE_UP_THS</code></td><td><code>0x06</code></td><td>Impact: a change of more than 3 g between samples</td></tr>
+              <tr><td><code>FREE_FALL</code></td><td><code>0x33</code></td><td>Free-fall: under 312 mg for 6 samples</td></tr>
+              <tr><td><code>CTRL10_C</code></td><td><code>0x1C</code></td><td>Embedded functions, tilt and step counter</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="small muted" style="margin-top:10px">We read back each register after writing it to make sure it took. On the XIAO the IMU is powered from P1.08, uses I2C on P0.07 and P0.27 at address 0x6A, and INT1 is wired to P0.11.</p>
+      </div>
+    </div>
+    <div class="cols" style="margin-top:28px">
+      <div>
+        <h3>What the detector gets</h3>
+        <p>Each sample is 16 bytes, a millisecond timestamp plus six raw readings (0.488 mg and 0.07 °/s per count). The detector calls <code>imu_get_latest()</code> to get a copy of the newest 208 samples. <code>imu_get_status()</code> returns the health counters and <code>imu_now_ms()</code> gives the same clock.</p>
+      </div>
+      <div>
+        <h3>Health and recovery</h3>
+        <ul class="clean">
+          <li>We keep counters for samples, missed samples, clipped readings, polled samples, bus errors, stalls, frozen periods and recoveries.</li>
+          <li>We treat it as a fault if there's no data for 100 ms, the readings stay identical for 3 s, or there are 5 bus errors in a row. The phone gets a fault message.</li>
+          <li>To recover, the sensor is re-initialised after 200 ms, then 1 s, then every 5 s. After 6 failed tries the board resets once.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="cols" style="margin-top:28px">
+      <div>
+        <h3>The sensor's built-in functions</h3>
+        <p>If the LSM6DS3TR-C can do something in hardware, we use it instead of writing code. Its high-pass filter removes the gyroscope's offset, and its free-fall, wake-up (impact), 6D orientation, tilt and step functions count events. These counts go to the dashboard, and the 6D orientation tells the flip gesture which way the palm faces.</p>
+      </div>
+      <div>
+        <h3>Counted on the rising edge</h3>
+        <p>On the XIAO these functions aren't routed to an interrupt pin, so the chip doesn't latch their flags. A flag is only up while its event lasts, and the tilt flag for just 38 ms. We read them with every sample and count an event when a flag goes from down to up. Counting every read instead would turn one drop into 11 free-falls.</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Seizure detection</h2>
+    <p class="lead">Every second the detector takes the latest 4 seconds of data. A small model looks for seizure jerking, and a rule-based score, intensity × rhythm, stays on as a backup. The two charts below replay simulated tests through the watch's own code. You can drag across them or press replay.</p>
+    <h3 style="margin-top:28px">When the model recognises it</h3>
+    <div class="trace" data-sim="model">
+      <div class="readout" aria-live="polite">
+        <div><span>Time</span><b class="ro-time">0.0 s</b></div>
+        <div><span>Detector state</span><b class="ro-state">Monitoring</b></div>
+        <div><span>Model probability</span><b class="ro-value">0%</b></div>
+        <div><span>Acceleration</span><b class="ro-acc">1.0 g</b></div>
+        <div><span>Watch LED</span><b class="ro-led">Off</b></div>
+        <div class="phone"><span>Phone receives</span><b class="mono ro-phone">S,0</b></div>
+      </div>
+      <div class="fig">
+        <svg tabindex="0" role="img" aria-label="A simulated seizure over 44 seconds. Seizure-like jerks start at 6 seconds; the model's probability reaches 100 percent 4 seconds later, and the alert goes to the phone at 17 seconds, 11 seconds after the jerks began. The watch's LED blinks red for 6 seconds."></svg>
+      </div>
+      <div class="controls">
+        <button class="btn replay" type="button"><svg><use href="#i-replay"/></svg><span>Replay</span></button>
+        <div class="legend">
+          <span><i style="background:var(--mon)"></i>Monitoring</span>
+          <span><i style="background:var(--cand)"></i>Candidate</span>
+          <span><i style="background:var(--alert)"></i>Alert</span>
+          <span><i style="background:var(--cool)"></i>Cooldown</span>
+          <span><i style="background:var(--ask)"></i>LED asking</span>
+        </div>
+      </div>
+    </div>
+    <p class="small muted" style="margin-top:12px">A simulated seizure: seizure-like jerks fed to the detector on the watch.</p>
+    <h3 style="margin-top:28px">When only the backup rule fires</h3>
+    <div class="trace" data-sim="backup">
+      <div class="readout" aria-live="polite">
+        <div><span>Time</span><b class="ro-time">0.0 s</b></div>
+        <div><span>Detector state</span><b class="ro-state">Monitoring</b></div>
+        <div><span>Backup score</span><b class="ro-value">0</b></div>
+        <div><span>Acceleration</span><b class="ro-acc">1.0 g</b></div>
+        <div><span>Watch LED</span><b class="ro-led">Off</b></div>
+        <div class="phone"><span>Phone receives</span><b class="mono ro-phone">S,0</b></div>
+      </div>
+      <div class="fig">
+        <svg tabindex="0" role="img" aria-label="A simulation over 90 seconds. About 21 seconds of strong, steady shaking push the backup score to 100, then the wrist rests. At 68 seconds the backup rule decides and the watch asks the wearer with a blue LED; nobody answers, so the alert goes to the phone 15 seconds later and the LED turns red."></svg>
+      </div>
+      <div class="controls">
+        <button class="btn replay" type="button"><svg><use href="#i-replay"/></svg><span>Replay</span></button>
+        <div class="legend">
+          <span><i style="background:var(--mon)"></i>Monitoring</span>
+          <span><i style="background:var(--cand)"></i>Candidate</span>
+          <span><i style="background:var(--alert)"></i>Alert</span>
+          <span><i style="background:var(--cool)"></i>Cooldown</span>
+          <span><i style="background:var(--ask)"></i>LED asking</span>
+        </div>
+      </div>
+    </div>
+    <p class="small muted" style="margin-top:12px">A simulation: strong, steady shaking, then rest, and nobody answers the watch.</p>
+
+    <div class="cols" style="margin-top:30px">
+      <div>
+        <h3>How it decides</h3>
+        <ol class="steps">
+          <li><b>Check the window.</b> It needs 208 samples (4 s), no gaps, and a newest sample no older than 250 ms.</li>
+          <li><b>Features.</b> 21 numbers: how strong the movement is, whether it repeats and how fast, how sharp the jerks are and whether they're slowing down, and whether the wrist is still. They don't depend on the watch's angle on the wrist.</li>
+          <li><b>Model.</b> A logistic regression turns the features into a probability of seizure jerking. 50% or more in 8 of the last 10 seconds is an alert.</li>
+          <li><b>Backup rule.</b> A rule-based score, 100 × intensity × rhythm. When it stays at 70 or more for 16 of 20 seconds, the rule waits for the jerks to slow down, the wrist to lie still for 20 s, or 5 minutes of rhythm.</li>
+        </ol>
+      </div>
+      <div class="callout">
+        <h3>Why we use both</h3>
+        <p>The model is what recognises seizure jerking. On 45 hours of other people's everyday activity it raised 1 false alarm, where the rule-based score on its own raised 25. But it has only ever seen synthetic seizures, so the backup rule stays on for strong, rhythmic movement the model might miss.</p>
+        <p>Brushing teeth is strong and rhythmic too, so the backup rule doesn't alert straight away. It waits for what a seizure does next, and then the watch asks the wearer first.</p>
+      </div>
+    </div>
+
+    <div class="cols" style="margin-top:30px">
+      <div>
+        <h3>Parameters</h3>
+        <div class="scroll">
+          <table class="stack">
+            <thead><tr><th>Parameter</th><th>Value</th></tr></thead>
+            <tbody>
+              <tr><td>Window</td><td>4 s (208 samples), checked every 1 s</td></tr>
+              <tr><td>Model</td><td>Logistic regression on 21 features, trained on synthetic data</td></tr>
+              <tr><td>Model alert</td><td>Probability of 0.5 or more in 8 of the last 10 runs</td></tr>
+              <tr><td>Backup score</td><td>100 × intensity × rhythm. Intensity: 0.65 × acceleration (RMS 0.20 to 0.95 g) + 0.35 × rotation (RMS 30 to 145 °/s). Rhythm: autocorrelation peak from 0.25 to 0.72 at 1.5–6 Hz.</td></tr>
+              <tr><td>Backup alert</td><td>Score of 70 or more in 16 of 20 runs, then slowing jerks, stillness within 30 s that lasts 20 s, or 5 minutes</td></tr>
+              <tr><td>Candidate</td><td>Any run with a model or backup hit. Gives up after 5 runs without one.</td></tr>
+              <tr><td>Alert state</td><td>At least 2 s</td></tr>
+              <tr><td>Re-arm</td><td>10 s without hits and a backup score of 35 or less</td></tr>
+              <tr><td>Reported score</td><td>The larger of 100 × probability and the backup score</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div>
+        <h3>What gets passed to the alert code</h3>
+        <p>Each update returns four values: <code>newEvent</code> (true only when entering Alert), <code>state</code>, <code>score</code>, and <code>valid</code> (false while starting up or when the data can't be trusted). The alert code also asks which rule fired, because the model's alerts go out at once and the backup rule's ask the wearer first.</p>
+        <p>We check the C code against Python on a laptop. On the board the model gives the same probability as scikit-learn to within 0.0000014, and the backup rule gives the same alerts as its Python version on all 90 test recordings.</p>
+      </div>
+    </div>
+
+    <h3 style="margin-top:34px">The state machine</h3>
+    <div class="states">
+      <div class="state"><div class="pill"><i class="dot" style="background:var(--mon);border:1px solid var(--cool)"></i>Monitoring<span class="code">S,0</span></div><p>Normal wear.</p><span class="go">a model or backup hit</span></div>
+      <div class="state"><div class="pill"><i class="dot" style="background:var(--cand)"></i>Candidate<span class="code">S,1</span></div><p>Might be a seizure. Back to Monitoring after 5 s without a hit, unless the backup rule is waiting.</p><span class="go">8 of 10 model hits, or the backup rule's evidence</span></div>
+      <div class="state"><div class="pill"><i class="dot" style="background:var(--alert)"></i>Alert<span class="code">S,2</span></div><p>Sends the event to the phone (or asks the wearer first), blinks the LED and saves the 4 s window.</p><span class="go">after 2 s</span></div>
+      <div class="state"><div class="pill"><i class="dot" style="background:var(--cool)"></i>Cooldown<span class="code">S,3</span></div><p>Same episode, so no second alert even if the shaking pauses.</p><span class="go">10 s without hits, score 35 or less</span></div>
+    </div>
+    <div class="loop" aria-hidden="true"></div>
+    <p class="loopnote">Then back to Monitoring. Using different levels to trigger and reset means we get one alert per episode.</p>
+    <div class="fault"><span class="chip wait">S,4</span><span><b>Fault</b> can happen at any time, if the sensor fails, data is missing or the window is out of date. It's reported separately from seizure alerts.</span></div>
+  </section>
+
+  <section>
+    <h2>The two-step alert</h2>
+    <p class="lead">When only the backup rule decides, the watch asks the wearer before alarming anyone. The model's alerts go out at once, because a real seizure should never wait on a question.</p>
+    <div class="cols" style="margin-top:18px">
+      <div>
+        <h3>What happens</h3>
+        <ol class="steps">
+          <li>The LED blinks blue, fast, for 15 s. The phone gets a quiet <code>P</code> message and stays silent.</li>
+          <li>A wearer who is fine turns the wrist palm up, palm down, palm up, palm down, holding each position still for about a second.</li>
+          <li>The LED shows green, the phone gets <code>C</code>, the dashboard turns green, and no alert is sent.</li>
+          <li>If nobody answers, the LED blinks red and the phone alarms. Someone having a tonic–clonic seizure can't make still, deliberate turns.</li>
+        </ol>
+      </div>
+      <div class="callout">
+        <h3>The safety rules</h3>
+        <p>The sensor's 6D orientation tells palm up from palm down. Each hold has to be still (under 40 °/s for 0.5 s), and the turns have to finish within 10 s. A gesture only counts while the question is showing, and only once the rhythmic movement has stopped. Lying still is never an answer.</p>
+        <p>If the model still says seizure in 18 of the next 20 seconds after a cancel, the alert goes out anyway, since a seizure can start while the person is still aware. We didn't use the sensor's double tap, because a clonic jerk can look like a tap.</p>
+      </div>
+    </div>
+    <div class="cols" style="margin-top:28px">
+      <figure class="media" data-media="two-step-answer">
+        <div class="frame"><div class="ph"><svg><use href="#i-play"/></svg><b>Video</b><span>The watch asks in blue, gets an answer, and turns green</span></div></div>
+        <figcaption><b>Answered.</b> Blue, an answer, then green and no alert. A simulated test.</figcaption>
+      </figure>
+      <figure class="media" data-media="two-step-alert">
+        <div class="frame"><div class="ph"><svg><use href="#i-play"/></svg><b>Video</b><span>The watch asks and nobody answers</span></div></div>
+        <figcaption><b>No answer.</b> Blue for 15 s, then red and the alert on the dashboard. A simulated test.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>First-wear calibration</h2>
+    <p class="lead">The first time someone wears it, they rest the forearm on a table, palm down, press Calibrate on the dashboard and keep still for 15 seconds.</p>
+    <div class="cols" style="margin-top:18px">
+      <div>
+        <h3>What it measures</h3>
+        <ul class="clean">
+          <li>How the sensor reads at rest, which has to be between 0.95 and 1.05 g.</li>
+          <li>How much the arm trembles. The stillness limit is 1.5 times the 95th percentile of the rotation, kept between 8 and 20 °/s.</li>
+          <li>A run with movement, a reading out of range or too few samples is refused, and the old values stay.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>What it changes</h3>
+        <p>Only how the watch tells that the wrist is still. The model uses that, and so does the backup rule's "lying still afterwards". It never changes how strong a movement has to be to count as a seizure, so a bad calibration can't hide one.</p>
+        <p>The values are saved in flash with a checksum and loaded at every start. On our board it measured 1.013 g and kept the 8 °/s limit, and the values survived a firmware update.</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Alerts and connectivity</h2>
+    <p class="lead">This part turns the detector output into an LED blink and Bluetooth messages. The messages are plain text, so any BLE app can show them and we didn't need to write a phone app.</p>
+    <div class="cols" style="margin-top:18px">
+      <div>
+        <h3>What each result does</h3>
+        <div class="scroll">
+          <table class="stack">
+            <thead><tr><th>Detector result</th><th>What happens</th></tr></thead>
+            <tbody>
+              <tr><td>New event from the model</td><td>Sends an <code>E</code> message, blinks the LED red for 6 s and sets the state to Alert. After that, the 4 s of data behind it is saved.</td></tr>
+              <tr><td>New event from the backup rule</td><td>Asks the wearer first (above), then the same as a model alert if nobody answers</td></tr>
+              <tr><td>Valid, no new event</td><td>Sends the state (Monitoring, Candidate, Alert or Cooldown)</td></tr>
+              <tr><td>Sensor fault, gap or old data</td><td>Fault (<code>S,4</code>)</td></tr>
+              <tr><td>First 4 s after power-on</td><td>Nothing yet, the window is still filling up</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div>
+        <h3>Bluetooth interface</h3>
+        <div class="scroll">
+          <table>
+            <tbody>
+              <tr><td class="muted">Device name</td><td><b>SynapSense</b></td></tr>
+              <tr><td class="muted">Service</td><td><code>c6b1d0e0-3c2a-4b7f-92bc-4a5f35d60a11</code></td></tr>
+              <tr><td class="muted">Alerts</td><td><code>c6b1d0e1-3c2a-4b7f-92bc-4a5f35d60a11</code> (read and notify)</td></tr>
+              <tr><td class="muted">Commands</td><td><code>c6b1d0e2-3c2a-4b7f-92bc-4a5f35d60a11</code> (write): <code>K,start</code> calibrates</td></tr>
+              <tr><td class="muted">Live values</td><td><code>c6b1d0e3-3c2a-4b7f-92bc-4a5f35d60a11</code> (read and notify), six lines a second</td></tr>
+              <tr><td class="muted">Messages</td><td>Plain text, max 20 bytes. The longest one, <code>E,999,4294967295,100</code>, is exactly 20.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div class="cols" style="margin-top:28px">
+      <div>
+        <h3>If the phone isn't connected</h3>
+        <ul class="clean">
+          <li>The characteristic always holds the latest message, so just reading it shows the current state.</li>
+          <li>Alerts that happen while no phone is subscribed are saved (up to 8) and sent in order when one subscribes. We send the state 5 s later so it doesn't immediately replace the alert in nRF Connect.</li>
+          <li>If the Bluetooth controller has no free buffer, we hold the message instead of blocking. If the link stays stuck for 3 s, we drop it so the phone can reconnect.</li>
+          <li>If Bluetooth fails to start, we retry every 5 s. The LED works either way.</li>
+          <li>Live values have their own characteristic and only go out when buffers are free, so they can never delay an alert.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Dashboard and saved data</h3>
+        <p>Our web dashboard (<code>web/index.html</code>) uses Web Bluetooth with the same service and messages. It shows the state, plays a sound and vibrates on an alert, and keeps an event history you can export as CSV. It also shows the live values, the battery, and the question and answer on the watch, and it starts the calibration.</p>
+        <p>The brief asks for a short window of sensor data to be saved with each event, so we write out the 4 s behind every alert along with its timestamp.</p>
+        <a class="btn" href="dashboard/">Open the live dashboard</a>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Reliability</h2>
+    <div class="cols" style="margin-top:18px">
+      <ul class="clean">
+        <li><b>Two-channel watchdog (2 s).</b> The acquisition thread and the main loop each feed their own channel. If either one stops, the board resets, so a stuck detector or Bluetooth stack gets caught too.</li>
+        <li><b>Sensor recovery.</b> Stalls, bus errors and frozen readings are detected and the sensor is restarted, as described above.</li>
+      </ul>
+      <ul class="clean">
+        <li><b>USB output with a time limit.</b> If the computer stops reading the serial port, for example when a laptop goes to sleep, we drop the output after 20 ms instead of waiting.</li>
+        <li><b>Bluetooth with a time limit.</b> We check for a free buffer before sending and drop a link that's stuck, since the library would otherwise wait forever.</li>
+        <li><b>Safe battery reading.</b> The battery divider's enable pin (P0.14) is held low from start-up, because Seeed warns that P0.31 must never see more than 3.6 V.</li>
+      </ul>
+    </div>
+  </section>
+
+</div>
+
+<!-- ============================== DESIGN DECISIONS ============================== -->
+<div class="panel wrap" id="design" role="tabpanel" aria-labelledby="tab-design">
+
+  <section>
+    <h2>Design decisions</h2>
+    <p class="lead">Here's why we made the main choices. Most of them come from the project brief, the lectures and recitations, or things we noticed while testing on the board.</p>
+
+    <h3 style="margin-top:28px">Motion sensing and acquisition</h3>
+    <div class="decisions">
+      <div class="decision"><b>Sample at 52 Hz</b><p>Seizure jerks repeat a few times a second. The vigorous shaking we measured was at 4.7 Hz, with 99% of its energy under 10 Hz. At 52 Hz we get about ten samples per jerk, we're well above Nyquist, and it costs half as much as 104 Hz.</p></div>
+      <div class="decision"><b>±16 g and ±2000 °/s</b><p>We didn't want strong shaking to clip. Our highest readings were 11.8 g and 2,059 °/s, which fit, and the resolution is still more than enough.</p></div>
+      <div class="decision"><b>Latched data-ready interrupt</b><p>The sensor's own clock decides when we sample, and every reading is read exactly once. On the nRF52, Mbed's InterruptIn can miss a short pulse, so we keep the line high until it's read and also have a fallback check.</p></div>
+      <div class="decision"><b>The interrupt only releases a semaphore</b><p>I2C reads block and use a lock, which you can't do inside an interrupt. Using a binary semaphore also means extra pulses can't cause the same sample to be read twice.</p></div>
+      <div class="decision"><b>Highest-priority acquisition thread</b><p>It has the shortest period, so it gets the highest priority (rate-monotonic). Detection and Bluetooth can't delay a sample.</p></div>
+      <div class="decision"><b>One 12-byte burst read</b><p>With block data update and auto-increment turned on, all six axes come from the same sample and are read in one I2C transaction.</p></div>
+      <div class="decision"><b>Static ring buffer with a mutex</b><p>Fixed memory with no malloc, and the detector always gets a consistent copy. Mbed's mutex also has priority inheritance.</p></div>
+      <div class="decision"><b>Use the sensor's built-in functions</b><p>If the chip does something in hardware, we don't code it again: the gyroscope's high-pass filter, free-fall, impacts, orientation, tilt and steps. The features and the model have to be software, since this chip has no machine-learning core.</p></div>
+      <div class="decision"><b>Count flags on their rising edge</b><p>Without an interrupt pin the chip doesn't latch these flags. Our earlier code counted every read and turned one drop into 11 falls. We found it on the wrist and now count each event once.</p></div>
+    </div>
+
+    <h3 style="margin-top:36px">Seizure detection</h3>
+    <div class="decisions">
+      <div class="decision"><b>Rules first, then a model</b><p>The brief suggests a staged rule-based detector before machine learning, so we built that first. It missed weak seizures and jerks that change direction, so a small model now does the detecting and the rules stay on as a backup.</p></div>
+      <div class="decision"><b>The simplest model</b><p>We also tried random forests, boosting and a neural network. With weaker features they learned our synthetic data and did worse on real activity, and with the final ones they did about the same. Logistic regression is small and every weight can be read.</p></div>
+      <div class="decision"><b>Features that don't depend on direction</b><p>The rule-based rhythm measure only recognises jerks that repeat in the same direction. The new features use the size of the movement and the timing of the jerks, so the watch's angle doesn't matter.</p></div>
+      <div class="decision"><b>8 of the last 10 seconds</b><p>One high second isn't enough. The model has to agree for most of 10 s, which costs a few seconds but stops short movements from alerting.</p></div>
+      <div class="decision"><b>The backup waits for the next step</b><p>Strong rhythm alone also fits brushing or jogging. So the backup rule waits for the jerks to slow down, which healthy people can't fake, for stillness afterwards, or for 5 minutes of rhythm.</p></div>
+      <div class="decision"><b>Rhythm between 1.5 and 6 Hz</b><p>This covers clonic jerking. Walking and running arm swing are below 1.5 Hz so they don't count, and we only use actual autocorrelation peaks so slow, smooth motion isn't mistaken for rhythm.</p></div>
+      <div class="decision"><b>Calibration can't lower sensitivity</b><p>The first-wear calibration only changes what counts as still. The thresholds for seizure movement never change, so a bad calibration can't hide a seizure.</p></div>
+      <div class="decision"><b>Trigger at 70, reset at 35, 10 s to re-arm</b><p>This gives us hysteresis and a cooldown, so one episode gives one alert even if the shaking stops and starts.</p></div>
+      <div class="decision"><b>Clipped readings still count</b><p>Otherwise the most violent shaking would show up as a sensor fault instead of an alert.</p></div>
+      <div class="decision"><b>Faults reported separately</b><p>A dead sensor or missing data shows <code>S,4</code> and never a seizure alert.</p></div>
+    </div>
+
+    <h3 style="margin-top:36px">Alerts and connectivity</h3>
+    <div class="decisions">
+      <div class="decision"><b>Short plain-text messages</b><p>Any BLE app can show them (the brief says we don't have to write an app), and each one fits in a single notification.</p></div>
+      <div class="decision"><b>LED on the board</b><p>The brief requires a local alert, and the LED works even without a phone.</p></div>
+      <div class="decision"><b>Save alerts when no phone is listening</b><p>We didn't want to lose an alert just because the phone was out of range or the app was closed. Up to 8 are kept, and the oldest is dropped first.</p></div>
+      <div class="decision"><b>Send the alert first, then save the data</b><p>Writing out the 4 s window over USB takes about 90 ms, and we didn't want the phone notification to wait for that.</p></div>
+      <div class="decision"><b>Send the state 5 s after a saved alert</b><p>nRF Connect only shows the latest value. When we tested on an iPhone, sending the state right away replaced the alert before we could see it.</p></div>
+      <div class="decision"><b>Model alerts go out at once</b><p>A real seizure should never wait on a question, and the model is what recognises seizure jerking. Only the backup rule can be fooled by brushing, so only its alerts ask first.</p></div>
+      <div class="decision"><b>A flip of the wrist to cancel</b><p>It needs still, deliberate holds, which someone having a convulsion can't make. No button and no app needed. We rejected double tap because a clonic jerk can look like a tap.</p></div>
+      <div class="decision"><b>Live values on their own channel</b><p>A separate Bluetooth characteristic, sent only when buffers are free, so the live values can never overwrite or delay an alert.</p></div>
+    </div>
+
+    <h3 style="margin-top:36px">Reliability and power</h3>
+    <div class="decisions">
+      <div class="decision"><b>Two-channel watchdog</b><p>We wanted a stuck detector or Bluetooth stack to reset the board as well, not just a stuck sensor thread.</p></div>
+      <div class="decision"><b>Time limits on Bluetooth and USB</b><p>Both libraries can wait forever in some situations, so we added limits.</p></div>
+      <div class="decision"><b>Threads block when idle</b><p>Sampling is interrupt-driven and the main loop sleeps 10 ms between passes, so the CPU isn't busy-waiting.</p></div>
+      <div class="decision"><b>52 Hz, burst reads, low-power timer</b><p>Fewer wake-ups and bus transactions per second. The LowPowerTimer keeps running in sleep.</p></div>
+      <div class="decision"><b>Microphone off</b><p>The brief says audio shouldn't be used as a trigger (privacy), and leaving it off saves power.</p></div>
+      <div class="decision"><b>Battery divider pin held low</b><p>Seeed warns that the battery pin P0.31 must never see more than 3.6 V, so the divider's enable pin is driven low from start-up and kept there.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>The enclosure</h2>
+    <div class="wide-left" style="margin-top:18px">
+      <figure class="media" style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px">
+        <img src="assets/enclosure-exploded.png" alt="Exploded view of the case: the body upside down, the button plunger, the XIAO board face down, the 502020 battery, and the snap-on bottom cover." loading="lazy" width="1500" height="1640">
+      </figure>
+      <div>
+        <p>We printed the case design the course staff gave us, in PLA. Before ordering a battery we checked what would fit in the CAD model.</p>
+        <ul class="clean">
+          <li>The XIAO sits face down in the top pocket with the USB-C port at the side opening.</li>
+          <li>The battery bay only fits a 20 × 20 mm cell up to 5.2 mm thick, so we picked a 502020 LiPo (220 mAh).</li>
+          <li>To assemble it, turn the body upside down, put in the button plunger, then the board, then the battery, and snap the bottom cover on.</li>
+          <li>The lugs are 22.5 mm apart, so a standard 22 mm strap fits.</li>
+          <li>The USB plug cover only fits if it's printed in flexible TPU. Ours is PLA, so we left it off.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>What we'd do next</h2>
+    <div class="cols" style="margin-top:18px">
+      <ul class="clean">
+        <li><b>Real seizure data.</b> Everything so far is synthetic or acted. Recordings from an epilepsy monitoring unit would show how well it really works.</li>
+        <li><b>Battery life.</b> Measure the current draw and how long a charge lasts.</li>
+      </ul>
+      <ul class="clean">
+        <li><b>Telling a carer.</b> A message to someone's phone when an alert goes unanswered. We tried email and set it aside for now.</li>
+        <li><b>Loose-fit detection.</b> Notice when the watch is loose or not being worn.</li>
+      </ul>
+    </div>
+  </section>
+</div>
+
+<!-- ============================== TESTING ============================== -->
+<div class="panel wrap" id="testing" role="tabpanel" aria-labelledby="tab-testing">
+
+  <section>
+    <h2>Testing</h2>
+    <p class="lead">We tested the code on a laptop first, then on the board, and finally with the watch worn on the wrist.</p>
+  </section>
+
+  <section>
+    <h2>Detector tests on recorded and synthetic motion</h2>
+    <p class="lead">We replay every recording through the real detector code on a laptop, and any change that loses a seizure or adds a false alarm fails the checks. The synthetic seizures follow published descriptions of tonic–clonic seizures, so these numbers compare versions of the detector. They don't show how often it would catch a real seizure.</p>
+    <div class="scroll" style="margin-top:14px">
+      <table class="stack">
+        <thead><tr><th>Case</th><th>Rule-based score alone</th><th>Model with the backup rule</th></tr></thead>
+        <tbody>
+          <tr><td>Synthetic seizure sequences (24)</td><td>6 detected, 4–7 s after the jerking started</td><td>24 detected, median 7.6 s, at most 9.1 s</td></tr>
+          <tr><td>Synthetic everyday activities (19 kinds), false alarms</td><td>9</td><td>0</td></tr>
+          <tr><td>Real everyday activity from 51 people's smartwatches (WISDM, 45 h), false alarms</td><td>25 (0.55 per hour)</td><td>1 (0.02 per hour, jogging)</td></tr>
+          <tr><td>Our own recordings, false alarms</td><td>0</td><td>0</td></tr>
+          <tr><td>The backup rule alone, model switched off</td><td></td><td>2 of 24 seizures (by the jerks slowing), 0 false alarms</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="small muted" style="margin-top:12px">Before adding the model, we had already tuned the rule-based score on synthetic motion: shaking water off the hands, shaking on and off, running and slow arm motion stopped alerting. That revision is still part of the backup rule.</p>
+  </section>
+
+  <section>
+    <h2>Tests on the board</h2>
+    <div class="scroll" style="margin-top:14px">
+      <table class="stack">
+        <thead><tr><th>Test</th><th>What we did</th><th>Result</th><th></th></tr></thead>
+        <tbody>
+          <tr><td><b>Sample rate</b></td><td>18 min at rest</td><td>52.64 Hz, and all 56,995 interrupts gave exactly one sample</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>No lost data</b></td><td>10 min at rest, then 20 min with Bluetooth advertising</td><td>No missed samples and no false alarms</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Sensor power cut</b></td><td>Cut power to the sensor for 2 s while running</td><td>Reported a fault, recovered on its own, and counted the gap correctly</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Watchdog</b></td><td>Made the firmware hang on purpose</td><td>The board reset and started again</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Self-test</b></td><td>Fed 30 s of synthetic seizure-like jerking through the real detector on the board</td><td>One alert at 31.2 s, from the model. The laptop replay matched all 85 of the board's decisions.</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Shaking by hand</b></td><td>Shook the board with an iPhone connected in nRF Connect (rule-based score only, before the model)</td><td>Alert about 4 s after the shaking started, one per episode, back to monitoring 10 s after stopping</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Phone not listening</b></td><td>Turned notifications off while shaking, then back on</td><td>The saved alert arrived once notifications were back on</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Bluetooth from a Mac</b></td><td>Connected, read, subscribed, unsubscribed and reconnected</td><td>Found in under 2 s, reads always showed the current state, and a saved alert arrived 3 ms after subscribing</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Bluetooth buffers full</b></td><td>Forced all Bluetooth buffers to look busy</td><td>No freeze. The link was dropped after 3 s and the saved alert arrived 2 ms after reconnecting.</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Long run</b></td><td>15 min with three Bluetooth sessions</td><td>46,744 samples, none missed, 140 notifications, no resets</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Laptop asleep</b></td><td>The laptop went to sleep for 59 s and then 145 s while connected over USB</td><td>Kept running with no reset and no missed samples</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Watch asks, no answer</b></td><td>Started a practice question and didn't answer</td><td>The alert came 15.2 and 15.4 s after the question and the LED went red</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Watch asks, answered</b></td><td>Answered with the flip gesture on the wrist</td><td><code>C</code> reached the Mac and the dashboard, the LED went green, no alert</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Built-in sensor functions</b></td><td>Palm turns, forearm raises, knocks, taps, stepping and typing on the wrist</td><td>Orientation changes counted correctly and tilts only with real movement. The detector stayed in Monitoring (highest score 36).</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Calibration</b></td><td>Calibrated from the dashboard with the forearm on a table</td><td>1.013 g at rest and an 8 °/s limit, saved in flash and still there after a firmware update</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Battery reading</b></td><td>Read the battery while it charged</td><td>4,110 mV, which fits a LiPo on charge</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Web dashboard</b></td><td>Connected from Chrome: live values, the question and the answer, calibration and battery</td><td>All of them showed up, including the green "wearer answered" status</td><td><span class="chip pass">Pass</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>Physical testing</h2>
+    <p class="lead">These tests are done with the watch worn on the wrist.</p>
+    <div class="scroll" style="margin-top:14px">
+      <table class="stack">
+        <thead><tr><th>Test</th><th>How</th><th>Expected</th><th>Result</th></tr></thead>
+        <tbody>
+          <tr><td><b>Acted seizure</b></td><td>Wear it and make sharp jerks that slow down</td><td>Alert on the LED and the phone, from the model</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Strong shaking, then rest</b></td><td>17 s of strong, smooth shaking, then keep still</td><td>The backup rule decides, the watch asks, and the alert follows if nobody answers</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Answering the watch</b></td><td>Make the flip gesture while the LED is blue</td><td>Green, and no alert</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Typing</b></td><td>Typing on a laptop while wearing it</td><td>No alert</td><td><span class="chip pass">Pass</span></td></tr>
+          <tr><td><b>Knocking the wrist</b></td><td>Knock and tap the wrist on a table a few times</td><td>No alert</td><td><span class="chip pass">Pass</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div>
+      <b>SynapSense</b>
+      <p>A wrist-worn system for seizure detection and alerting. Embedded Challenge, ECE-GY 6483, NYU Tandon School of Engineering, Fall 2026.</p>
+      <p>This is a student prototype, not a medical device. It can't diagnose epilepsy and shouldn't replace supervision or emergency care.</p>
+    </div>
+    <div>
+      <b>Team</b>
+      <ul>
+        <li>Aditya Gupta</li>
+        <li>Hongrui Zhuang</li>
+        <li>Tianqi Zhen</li>
+      </ul>
+    </div>
+    <div>
+      <b>Links</b>
+      <ul>
+        <li><a href="https://github.com/Aditya-Gupta26/ECE_GY_6483_Final_Project">Source code on GitHub</a></li>
+        <li><a href="dashboard/">Live web dashboard</a></li>
+        <li><a href="SynapSense_User_Guide.pdf">One-page user guide (PDF)</a></li>
+      </ul>
+    </div>
+  </div>
+</footer>
+
+<script src="assets/trace-data.js"></script>
+<script src="assets/sim-data.js"></script>
+<script src="assets/site.js"></script>
+</body>
+</html>

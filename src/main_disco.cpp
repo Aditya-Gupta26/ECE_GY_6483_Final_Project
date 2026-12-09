@@ -25,6 +25,6 @@ int main()
     (void)imu_ok;
 #endif
     while (true) {
-        rtos::ThisThread::sleep_for(std::chrono::seconds(1));   // all work happens in threads
+        rtos::ThisThread::sleep_for(std::chrono::seconds(1));
     }
 }

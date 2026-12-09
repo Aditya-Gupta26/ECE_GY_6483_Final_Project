@@ -1,23 +1,6 @@
-// test_acquisition.cpp - src/imu_acquisition.cpp on the host.
-//
-// The .cpp is #included so its static state is reachable. It runs against the fake
-// Mbed API (fakes/mbed.h), the real src/lsm6.cpp driver, and a simulated LSM6
-// (fakes/lsm6_sim.*) with LATCHED data-ready: the INT1 line rises when new data
-// arrives and stays high until the data is read, calling the code's own ISR on each
-// rising edge. The thread loop runs synchronously and ends via sim::Stop.
-//
-// Recovery/escalation expectations follow the updated specification:
-//   attempts = re-initialisations since the last "changing data" (a stored sample whose
-//   six values differ from the previous stored sample since the last re-init); the
-//   imu_start() configuration counts as attempt 1 if it failed. On first detection of
-//   a fault the next re-init is at detection + (attempts == 0 ? 0 : backoff(attempts));
-//   after the Nth failed attempt the wait is backoff(N); backoff = 200, 1000, 5000 ms.
-//   When a re-init is due with attempts >= 6 and changing data was ever seen since
-//   boot, board_system_reset() is called instead; never if no changing data was seen.
-// These rules are implemented below as an independent model (check_schedule) fed by
-// what the fakes observe, and compared with what the code did.
-//
-// One scenario per process:  test_acquisition --list  |  test_acquisition <name>
+// Tests for src/imu_acquisition.cpp on the host. The .cpp is #included to reach its static
+// state and runs on fakes/mbed.h, the real src/lsm6.cpp and a simulated LSM6 (fakes/lsm6_sim.*).
+// Usage: test_acquisition --list | test_acquisition <name>  (one scenario per process)
 #include "../../src/imu_acquisition.cpp"
 
 #include <cmath>
@@ -40,7 +23,7 @@ static bool g_reset_called = false;
 static uint64_t g_reset_at = 0;
 static ImuStatus g_status_at_reset;
 
-// One record per loop iteration (board_watchdog_kick is the last call of each pass).
+// One record per loop pass (board_watchdog_kick ends each pass).
 struct Kick { uint64_t t, wake; bool ok; uint32_t rec, total; };
 static std::vector<Kick> g_klog;
 static bool g_log_kicks = true;
@@ -79,7 +62,7 @@ const char *board_reset_cause(void) { return "power-on"; }
 // ---------------------------------------------------------------- helpers
 static const uint64_t MS = 1000, S = 1000000;
 static const uint32_t P = imu::kPeriodUs;
-static const uint32_t kResetAttempts = 6;   // spec: escalate when attempts >= 6
+static const uint32_t kResetAttempts = 6;
 
 static uint64_t mix(uint64_t z)
 {
@@ -132,7 +115,7 @@ static uint32_t expected_t(uint64_t at_us)
     return (uint32_t)(((at_us - sim::timer_start_us) + sim::timer_offset_us) / 1000u);
 }
 
-static uint64_t backoff_ms(uint32_t n)   // wait after n attempts (n >= 1): 200, 1000, 5000...
+static uint64_t backoff_ms(uint32_t n)   // 200, 1000, 5000 ms after n attempts
 {
     return n == 1 ? 200 : n == 2 ? 1000 : 5000;
 }
@@ -173,7 +156,7 @@ static void setup(uint64_t end_us)
     sim::reset_all();
     W = new World();
     g_sensor = &W->sensor;
-    W->sensor.powered = false;   // board_imu_power_on() switches it on
+    W->sensor.powered = false;
     W->sensor.gen = default_gen;
     sim::i2c_dev = &W->sensor;
     sim::add_source(&W->sensor);
@@ -197,6 +180,7 @@ static bool same6(const ImuSample &a, const ImuSample &b)
 }
 
 // ---------------------------------------------------------------- the recovery model
+// Independent model of the re-init backoff and the reset rule (>= 6 attempts, after changing data).
 struct Sched {
     int attempts = 0, detections = 0;
     long bad = 0;
@@ -304,8 +288,7 @@ static uint64_t sum_ref_missed(const std::vector<ImuSample> &v)
     return m;
 }
 
-// Failed reads during normal acquisition: NACKed register-address phases of a STATUS
-// or burst read that happened outside every re-initialisation pass.
+// NACKed STATUS or burst reads outside every re-initialisation pass.
 static long runtime_read_failures()
 {
     // Re-initialisation passes: [wake, end] of the iterations whose recoveries went up.
@@ -326,12 +309,87 @@ static long runtime_read_failures()
             inside = true;
         if (inside) continue;
         if (!t.is_write || t.acked || t.data.size() != 1 || !t.repeated) continue;
-        if (t.data[0] == R::STATUS_REG || t.data[0] == R::OUTX_L_G) n++;
+        // Status read (4 bytes from 0x1B), data burst, FUNC_SRC1 (0x53) and step counter (0x4B).
+        if (t.data[0] == R::STATUS_REG || t.data[0] == R::OUTX_L_G || t.data[0] == 0x1B ||
+            t.data[0] == 0x53 || t.data[0] == 0x4B) n++;
     }
     return n;
 }
 
 // ================================================================ scenarios
+// Built-in functions: flags are unlatched (nothing is routed to a pin), so one event must count once.
+static void sc_builtin()
+{
+    SECTION("built-in functions: free-fall, impact, orientation, tilt, steps counted once each");
+    setup(12 * S);
+    const uint64_t sample = 1000000 / 52, tilt_pulse = 1000000 / 26;
+    W->script.at(3 * S + 500, [] { W->sensor.raise_flag(0x1B, 0x20, 200000); });   // free fall, up ~0.2 s
+    W->script.at(4 * S + 500, [=] { W->sensor.raise_flag(0x1B, 0x08, 2 * sample); });   // impact: 2 samples over the threshold
+    W->script.at(5 * S + 500, [=] { W->sensor.raise_flag(0x1B, 0x08, 2 * sample); });
+    W->script.at(6 * S + 500, [=] { W->sensor.regs[0x1D] = 0x02; W->sensor.raise_flag(0x1D, 0x40, sample); });   // 6D to XH for one sample
+    W->script.at(7 * S + 500, [=] { W->sensor.raise_flag(0x53, 0x20, tilt_pulse); });   // tilt: 1/26 s, between two once-a-second reads
+    W->script.at(9 * S + 300000, [=] { W->sensor.raise_flag(0x53, 0x20, tilt_pulse); });
+    W->script.at(8 * S + 500, [] { W->sensor.regs[0x4B] = 0x34; W->sensor.regs[0x4C] = 0x12; });
+    CHECK(start());
+    CHECK_EQ((int)W->sensor.regs[0x16], 0x40);   // gyro high-pass filter on, 16 mHz
+    CHECK_EQ((int)W->sensor.regs[0x58], 0x80);   // functions on, unlatched (latching needs a pin)
+    CHECK_EQ((int)W->sensor.regs[0x5E] | W->sensor.regs[0x5F], 0);
+    CHECK_EQ((int)W->sensor.regs[0x5B], 6);      // wake-up slope 1.5 g
+    CHECK_EQ((int)W->sensor.regs[0x19], 0x1C);   // embedded functions: pedometer, tilt
+    CHECK_EQ((int)W->sensor.regs[R::INT1_CTRL], 0x01);   // INT1 still data-ready only
+    CHECK(sim::run_thread(0));
+    W->col.poll();
+    const ImuStatus st = imu_get_status();
+    CHECK_EQ(st.free_falls, 1u);
+    CHECK_EQ(st.impacts, 2u);
+    CHECK_EQ(st.orientation_changes, 1u);
+    CHECK_EQ((int)st.orientation, 0x02);
+    CHECK_EQ(st.tilts, 2u);
+    CHECK_EQ(st.steps, 0x1234u);
+    CHECK_EQ(st.i2c_errors, 0u);
+    auto del = delivered();
+    CHECK(del.size() > 500);
+    CHECK_EQ(W->col.got.size(), del.size());
+    CHECK_EQ(st.samples_missed, 0u);
+    common_end_checks();
+}
+
+// The flip gesture (lib/imu_core/src/flip_gesture.h), from D6D_SRC and the gyro.
+static void sc_gesture()
+{
+    SECTION("flip gesture: counted once, from the 6D position and the gyro of every sample");
+    setup(14 * S);
+    W->sensor.gen = [](uint64_t k, uint32_t e, uint64_t t, int16_t g[3], int16_t a[3], bool *gda) {
+        default_gen(k, e, t, g, a, gda);
+        // 0-3 s still face up, then 0.6 s holds and turns (up, down, up, down, up), then still.
+        const double x = (double)t / 1e6;
+        uint8_t pos = 0x20;
+        bool turning = false;
+        if (x >= 3.6 && x < 3.6 + 4 * 1.2) {
+            const double u = std::fmod(x - 3.6, 1.2);
+            const int step = (int)((x - 3.6) / 1.2);
+            turning = u < 0.6;
+            const uint8_t from = step % 2 == 0 ? 0x20 : 0x10, to = step % 2 == 0 ? 0x10 : 0x20;
+            pos = turning ? (u < 0.3 ? from : 0x04) : to;
+        }
+        W->sensor.regs[0x1D] = (uint8_t)((W->sensor.regs[0x1D] & 0xC0) | pos);
+        // Small noise only: default_gen's spikes would break a hold.
+        for (int i = 0; i < 3; i++) g[i] = (int16_t)((int)((k * 7 + (uint64_t)i * 3) % 11) - 5);
+        if (turning) g[0] = (int16_t)(300.0 / 0.070);
+        a[0] = 0; a[1] = 0; a[2] = (int16_t)(pos == 0x10 ? -2048 : 2048);
+    };
+    CHECK(start());
+    CHECK(sim::run_thread(0));
+    W->col.poll();
+    const ImuStatus st = imu_get_status();
+    CHECK_EQ(st.gestures, 1u);
+    CHECK_EQ(st.i2c_errors, 0u);
+    auto del = delivered();
+    CHECK_EQ(W->col.got.size(), del.size());
+    CHECK_EQ(st.samples_missed, 0u);
+    common_end_checks();
+}
+
 static void sc_normal()
 {
     SECTION("normal stream (latched data-ready)");
@@ -342,7 +400,7 @@ static void sc_normal()
     CHECK(start());
     CHECK_EQ(g_power_calls, 1L);
     CHECK_MSG(sim::i2c_constructed_at >= g_power_at, "I2C bus created before the IMU was powered");
-    CHECK_EQ((int)W->sensor.regs[R::DRDY_PULSE_CFG_G], 0x00);   // latched
+    CHECK_EQ((int)W->sensor.regs[R::DRDY_PULSE_CFG_G], 0x00);
     CHECK_EQ((int)W->sensor.regs[R::INT1_CTRL], 0x01);
     CHECK_EQ(sim::threads.size(), (size_t)1);
     CHECK(!sim::thread_prios.empty() && sim::thread_prios[0] == osPriorityHigh);
@@ -408,7 +466,7 @@ static void sc_int1_dead()
     ImuStatus st = imu_get_status();
     long not_ok = 0;
     for (auto &s : snaps) not_ok += !s.sensor_ok;
-    CHECK_EQ(not_ok, 0L);           // data keeps flowing: no fault
+    CHECK_EQ(not_ok, 0L);
     CHECK_EQ(st.stalls, 0u);
     CHECK_EQ(st.recoveries, 0u);
     CHECK_EQ(st.spurious_wakeups, 0u);
@@ -593,7 +651,7 @@ static void sc_i2c_outage()
     ImuStatus st = imu_get_status();
     for (auto &s : snaps) CHECK(!s.sensor_ok);
     CHECK(st.sensor_ok);
-    CHECK_EQ((long)st.i2c_errors, runtime_read_failures());   // spec 5: only normal-acquisition reads
+    CHECK_EQ((long)st.i2c_errors, runtime_read_failures());
     CHECK(st.i2c_errors >= 1);
     CHECK_EQ((uint64_t)st.samples_missed, sum_ref_missed(W->col.got));
     CHECK(!W->col.got.empty() && W->col.got.back().t_ms >= expected_t(22 * S));
@@ -673,7 +731,6 @@ static void sc_sensor_hang()
     CHECK(sim::run_thread(0));
     sim::on_block = nullptr;
     W->col.poll();
-    // Stall = no stored sample for 100 ms.
     uint32_t last_sample = W->col.got.empty() ? 0 : W->col.got.back().t_ms;
     CHECK_MSG(first_stall_t >= last_sample + imu::kStallTimeoutMs && first_stall_t <= last_sample + imu::kStallTimeoutMs + imu::kPollTimeoutMs + 1,
               "stall detected " + std::to_string((long)first_stall_t - (long)last_sample) + " ms after the last sample");
@@ -758,7 +815,7 @@ static void sc_boot_no_sensor_forever()
     CHECK(!start());
     CHECK(sim::run_thread(0));
     ImuStatus st = imu_get_status();
-    // imu_start (attempt 1) at ~0.02 s, then +0.2, +1.0, +5 s...: 2 + (150 - 1.2) / 5 = ~31 more.
+    // Backoff 0.2 s, 1 s, then every 5 s: about 31 recoveries in 150 s.
     std::printf("  recoveries in 150 s: %u\n", st.recoveries);
     CHECK(st.recoveries >= 30 && st.recoveries <= 33);
     CHECK(!g_reset_called);
@@ -852,6 +909,8 @@ static void sc_long_uptime()
 struct Scenario { const char *name; void (*fn)(); };
 static const Scenario kScenarios[] = {
     {"normal", sc_normal},
+    {"builtin", sc_builtin},
+    {"gesture", sc_gesture},
     {"int1_dead", sc_int1_dead},
     {"edge_drop", sc_edge_drop},
     {"first_edge_lost", sc_first_edge_lost},

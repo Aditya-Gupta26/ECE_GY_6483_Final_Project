@@ -1,8 +1,5 @@
-// check.h - tiny assertion counter shared by the independent C++ tests.
-//
-// CHECK(cond) / CHECK_EQ(actual, expected) count every check, print the first
-// failures with file:line and the current SECTION, and chk::report() returns the
-// process exit code (0 = all passed).
+// Assertion counter for the C++ tests: CHECK / CHECK_EQ count checks and print the first failures
+// with file:line and SECTION; chk::report() returns the exit code.
 #pragma once
 #include <cstdio>
 #include <cstdint>

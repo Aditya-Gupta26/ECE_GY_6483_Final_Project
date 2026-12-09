@@ -1,12 +1,9 @@
-// imu_format.cpp - see imu_format.h
-//
-// Format strings avoid field widths, precision and floats so they behave the same
-// under Mbed's minimal-printf (course board) and newlib (XIAO).
+// imu_format.cpp - see imu_format.h. No field widths, precision or floats, so the output is
+// the same under Mbed's minimal-printf (course board) and newlib (XIAO).
 #include <stdio.h>
 #include "imu_format.h"
 #include "imu_config.h"
 
-// snprintf returns the length it wanted to write; anything >= cap means truncated.
 static int finish(char *buf, size_t cap, int n)
 {
     if (n < 0 || (size_t)n >= cap) {
@@ -72,7 +69,8 @@ int imu_format_status(char *buf, size_t cap, uint32_t now_ms, const ImuStatus *s
                      "# status t_ms=%lu ok=%d addr=0x%x who=0x%x total=%lu missed=%lu"
                      " saturated=%lu polled=%lu i2c_errors=%lu stalls=%lu recoveries=%lu frozen=%lu"
                      " spurious=%lu gyro_late=%lu int1_pulses=%lu rate_mhz=%lu"
-                     " recorder_skipped=%lu\n",
+                     " recorder_skipped=%lu free_falls=%lu impacts=%lu orient=0x%02x"
+                     " orient_changes=%lu tilts=%lu steps=%lu gestures=%lu\n",
                      (unsigned long)now_ms, st->sensor_ok ? 1 : 0,
                      (unsigned)st->i2c_addr7, (unsigned)st->who_am_i,
                      (unsigned long)st->samples_total, (unsigned long)st->samples_missed,
@@ -81,6 +79,40 @@ int imu_format_status(char *buf, size_t cap, uint32_t now_ms, const ImuStatus *s
                      (unsigned long)st->stalls, (unsigned long)st->recoveries,
                      (unsigned long)st->frozen_events, (unsigned long)st->spurious_wakeups,
                      (unsigned long)st->gyro_late, (unsigned long)st->int1_pulses,
-                     (unsigned long)st->rate_millihz, (unsigned long)recorder_skipped);
+                     (unsigned long)st->rate_millihz, (unsigned long)recorder_skipped,
+                     (unsigned long)st->free_falls, (unsigned long)st->impacts,
+                     (unsigned)st->orientation, (unsigned long)st->orientation_changes,
+                     (unsigned long)st->tilts, (unsigned long)st->steps, (unsigned long)st->gestures);
     return finish(buf, cap, n);
+}
+
+int imu_format_mark(char *buf, size_t cap, uint32_t t_ms, const char *text)
+{
+    char clean[IMU_MARK_TEXT_MAX + 1];
+    size_t n = 0;
+    if (text) {
+        while (*text == ' ') text++;
+        for (; *text && n < IMU_MARK_TEXT_MAX; text++) {
+            const char c = *text;
+            const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                            c == '_' || c == '.' || c == ':' || c == '-';
+            clean[n++] = ok ? c : '_';
+        }
+    }
+    if (n == 0) clean[n++] = '-';
+    clean[n] = '\0';
+    return finish(buf, cap, snprintf(buf, cap, "# mark t_ms=%lu text=%s\n", (unsigned long)t_ms, clean));
+}
+
+bool ImuLineReader::push(char c, const char **line)
+{
+    if (c == '\n' || c == '\r') {
+        if (len == 0) return false;          // empty line, or the second half of "\r\n"
+        buf[len] = '\0';
+        len = 0;
+        *line = buf;
+        return true;
+    }
+    if (len < sizeof(buf) - 1) buf[len++] = c;
+    return false;
 }

@@ -1,19 +1,11 @@
-// console.h - the one safe way to print to the serial console.
-//
-// Every write happens under one mutex, so lines from different threads never get
-// mixed together (Lecture 11). That matters because the recorder streams CSV over
-// the same port: a debug line landing inside a CSV line would corrupt B's recording.
-//
-// On the XIAO, plain printf() does NOT go to the USB port. Use console_printf().
-// Both functions may block while a computer is connected but not reading, so don't
-// call them from time-critical code, and never from an ISR.
+// console.h - the safe way to print: one mutex keeps lines from different threads, and the
+// recorder's CSV, from mixing (Lecture 11). On the XIAO plain printf() does not reach USB.
+// May wait up to ~20 ms for a slow reader, then drops the rest; never call from an ISR.
 #pragma once
 #include <stddef.h>
 
-// Write all of buf as one piece. False if nobody is listening (XIAO USB port closed).
+// Write all of buf as one piece. False if nobody is listening.
 bool console_write(const char *buf, size_t len);
 
-// For debug messages from any thread: writes one line starting with "# " (so the
-// recording tools skip it), adding the newline if missing. Longer than ~250
-// characters gets cut off. Returns false if nobody is listening.
+// One debug line, prefixed "# " so recording tools skip it; newline added, cut at ~250 chars.
 bool console_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
