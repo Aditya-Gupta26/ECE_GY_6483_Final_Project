@@ -190,7 +190,7 @@ def run_rule(sec, gate, model_on=True, tau_max=SLOW_TAU, change_max=SLOW_CHANGE,
                 if waiting:
                     if n and slowing(rates, tau_max, change_max) and confirmed(fdoms, confirm):
                         nxt, path = "alert", 2
-                    elif t - wait_since >= LONG_MS:
+                    elif s["valid"] and t - wait_since >= LONG_MS:   # invalid window: a fault, not an alert
                         nxt, path = "alert", 3
                     else:
                         # stillness that began while the net was still waiting

@@ -163,7 +163,7 @@ constexpr float kSlowTau = -0.6f;                      // Kendall's tau at or be
 constexpr float kSlowChange = 0.85f;                   // fitted change over the history at or below
 constexpr unsigned kRatedMinOnsets = 4;
 constexpr float kRateAgree = 0.25f;
-constexpr uint32_t kLongWaitMs = 300000;               // 5 minutes of rhythm: alert regardless
+constexpr uint32_t kLongWaitMs = 300000;               // 5 minutes of rhythm: alert on the next usable window
 constexpr uint32_t kWaitMs = 30000;                    // stillness may start this long after the last net hit
 constexpr uint32_t kStillForMs = 20000;                // stillness that lasts this long: alert
 
@@ -287,7 +287,8 @@ Result DetectorL2::update(const ImuSample* samples, unsigned count, uint32_t now
                     rhythm_frequency_falling(fdoms_, kRateHistory)) {
                     next = State::Alert;
                     path_ = 2;
-                } else if (nowMs - waitSince_ >= kLongWaitMs) {
+                } else if (valid && nowMs - waitSince_ >= kLongWaitMs) {
+                    // An invalid window is a sensor fault, not an alert; wait for usable data.
                     next = State::Alert;
                     path_ = 3;
                 } else {

@@ -172,6 +172,41 @@ int main()
             CHECK(r.events_s[0] - 10 >= 300.0 + 15.0 && r.events_s[0] - 10 <= 300.0 + 22.0);
         }
     }
+    printf("the same 6 minutes, the window invalid when the 5 minutes run out: no alert until the data is good\n");
+    {
+        const auto s = record(380, shaking(10, 370, 4.0));
+        size_t due = 0;   // the run the 5-minute alert comes on with a healthy sensor
+        {
+            DetectorL2 d;
+            for (size_t n = imu::kWindowLen; n <= s.size() && !due; n += 52) {
+                if (d.update(&s[n - imu::kWindowLen], imu::kWindowLen, s[n - 1].t_ms).newEvent) due = n;
+            }
+        }
+        CHECK(due != 0);
+        DetectorL2 d;
+        unsigned events = 0;
+        for (size_t n = imu::kWindowLen; n <= s.size(); n += 52) {
+            const ImuSample *w = &s[n - imu::kWindowLen];
+            std::vector<ImuSample> gapped(w, w + imu::kWindowLen);
+            for (size_t i = imu::kWindowLen / 2; i < imu::kWindowLen; i++) gapped[i].t_ms += 100;   // samples missed
+            const bool sensorFault = n == due, missing = n == due + 52 || n == due + 104;
+            const auto res = d.update(sensorFault ? nullptr : missing ? gapped.data() : w, imu::kWindowLen,
+                                      s[n - 1].t_ms);
+            if (sensorFault || missing) {
+                CHECK(!res.valid);
+                CHECK(!res.newEvent);
+                CHECK(res.state == State::Candidate);
+                CHECK(d.netWaiting());
+            }
+            if (res.newEvent) {
+                events++;
+                CHECK(res.valid);
+                CHECK(n == due + 156);   // the first good window after the fault
+                CHECK(d.alertPath() == 3);
+            }
+        }
+        CHECK(events == 1);
+    }
     printf("smooth shaking speeding up from 3.5 to 5.5 Hz: not mistaken for slowing jerks\n");
     {
         // The onset counter sees two peaks per cycle below ~4.5 Hz, one above: its rate falls here.
