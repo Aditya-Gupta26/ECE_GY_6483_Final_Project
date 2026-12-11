@@ -61,11 +61,11 @@ alert when 8 of the last 10 runs are 0.5 or more), and we count seizures detecte
 and false alarms for each activity.
 
 The synthetic test set is too easy: every model detects all 100 test seizures with no false
-alarms. So the models are also run on 44 hours of real everyday activity from other people's
+alarms. So the models are also run on 45 hours of real everyday activity from other people's
 smartwatches (WISDM 2019, below). Nobody in it had a seizure, so every alert is a false
 alarm.
 
-| Detector | False alarms in 44 h of real activity |
+| Detector | False alarms in 45 h of real activity |
 |---|---|
 | Rule-based score alone | 25 (clapping, dribbling, jogging, brushing teeth) |
 | Logistic regression (in the firmware) | 1 (jogging) |
@@ -102,6 +102,11 @@ false alarms:
 
 Once converted, `tools/run_eval.py` also replays the detector on these recordings. They were
 sampled at 20 Hz, so the fast detail in a jerk is weaker than the board would measure.
+
+The 907 recordings add up to 45.3 hours, which is what `tools/run_eval.py` reports.
+`eval_external.py` reports 44.1 hours because it counts from each recording's first full
+4-second window, about 5 seconds in. The false alarms are the same either way, since
+nothing can alert before the first window.
 
 ## The safety net's rules
 
