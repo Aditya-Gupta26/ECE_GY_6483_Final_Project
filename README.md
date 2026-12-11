@@ -81,9 +81,10 @@ pio run -e xiao_integrated -t upload
 ```
 
 `xiao_integrated` is the full firmware: detection, LED and Bluetooth alerts, the dashboard's
-live values, calibration and battery. With the watchdog running, the first upload attempt
-usually fails and a second one succeeds; the upload script retries by itself. If all three
-attempts fail, double-press the XIAO's reset button and upload again.
+live values, calibration and battery. It is the default build, so the PlatformIO toolbar's
+Upload button and a plain `pio run -t upload` flash it too. With the watchdog running, the
+first upload attempt usually fails and a second one succeeds; the upload script retries by
+itself. If all three attempts fail, double-press the XIAO's reset button and upload again.
 
 Other builds:
 
