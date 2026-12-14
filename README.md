@@ -143,6 +143,11 @@ They sit in service `c6b1d0e0-3c2a-4b7f-92bc-4a5f35d60a11`.
 | `P,<seq>` | the watch is asking the wearer (blue LED); no alarm yet |
 | `C,<seq>` | the wearer answered with the flip gesture; no alert |
 
+An alert as nRF Connect shows it on an iPhone (from a simulated seizure, with the watch
+plugged in): alert 7, sent 583.8 s after the watch started, with confidence 100.
+
+<img src="website/assets/nrf-alert.png" alt="nRF Connect on an iPhone showing the alert E,7,583838,100" width="420">
+
 Messages about one episode share a sequence number. Writing `K,start` starts the
 calibration, `K,get` reports it and `K,clear` resets it; the replies start with `K,`. The
 live-value lines are listed in `lib/imu_core/src/live_values.h`.
